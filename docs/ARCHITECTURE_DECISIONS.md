@@ -1029,4 +1029,17 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit`, `npx vitest run`, and read-only compatibility check across all 19 projects + 1 series in `prisma/dev.db`.
 
+## ADR-056: Phase 2 Object-to-Dish Transformation Engine & Versioned Approval Gate
+- **Date**: 2026-11-27 · **Status**: Implemented & Verified
+- **Context**:
+  - Prior Inedible Kitchen generation hardcoded fixed 5-scene or 8-scene templates and allowed screenplay/story option generation to proceed directly from a raw one-line prompt without explicit review of object breakdown, component-to-ingredient lineage, unknown object gaps, or fictional safety boundaries.
+  - At the same time, introducing a Transformation Design stage needed zero database migrations, strict episode isolation in Series, zero interference with non-Inedible genres (Ghibli, Documentary, Wildlife, General Cinema, real cooking), and strict version-bound approval.
+- **Decision**:
+  1. **Zero-Migration Artifact Versioning (`src/lib/workflows/inedible/transformation-service.ts`)**: Reused existing `StoryArtifact` (`artifactType: "TRANSFORMATION_DESIGN"`) and `ArtifactVersion` (`approvedAt`, `approvedByUserId`, `currentVersionId`, `approvalStatus`). Because each episode in a `Series` is an independent `Project` row, `TRANSFORMATION_DESIGN` is isolated per episode with zero schema changes.
+  2. **Version-Specific Approval & CAS Guard (`expectedVersionId`)**: Editing or regenerating a `TransformationDesign` creates a new `ArtifactVersion` (`DRAFT`) and resets `StoryArtifact.approvalStatus = "DRAFT"`. Downstream authorization requires `currentVersionId === latest.id && approvalStatus === "APPROVED" && approvedAt != null && approvedByUserId != null && validation.isValid`. Stale approval payloads targeting older version IDs fail with `STALE_VERSION`.
+  3. **Explicit Auto-Approve (5-Step Validation, Never Bypass)**: When explicitly requested, `enforceTransformationGateForProject` retrieves/discovers a draft, validates component traceability, zero `UNKNOWN_NEEDS_INPUT` markers, and contextual fictional safety, approves via CAS, and re-verifies before authorizing generation. Unfamiliar objects or unapproved external ingredients halt in `DRAFT` for manual review.
+  4. **Workflow Isolation & Safety Policy Propagation**: Non-`inedible-kitchen` projects bypass `enforceTransformationGateForProject` (`required: false, authorized: true`). Approved designs inject structured transformation lineage + `FictionalSafetyPolicy` (`CONCEPTUAL ARTWORK & ASMR ENTERTAINMENT ONLY`) into story/screenplay prompts and `generateScenesFromTransformationDesign` (`Step -> Scene -> Clip` station grouping without modifying shot/video/image execution handlers).
+- **Verification**:
+  - `npx tsc --noEmit`, `npx vitest run`, `npm run build`, and live HTTP verification against a temporary `prisma/dev.db` copy leaving `prisma/dev.db` untouched.
+
 

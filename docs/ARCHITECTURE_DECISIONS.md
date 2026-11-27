@@ -1016,4 +1016,17 @@ Ensures characters have authentic voices and narrative sound without paid API de
   - `npx tsc --noEmit`: `0` errors.
   - `npx vitest run`: `17` test files / `107` tests passed.
 
+## ADR-055: Database Baseline Reconciliation & Phase 1 CreativeProfile / WorkflowModule Isolation
+- **Date**: 2026-11-27 · **Status**: Implemented & Verified
+- **Context**:
+  - `prisma/migrations/` only recorded 3 migrations from `2026-10-24`, while `Series`, `ProjectChatMessage`, `DirectorThread`, and `DirectorMessage` were applied earlier via `prisma db push` into `prisma/dev.db`.
+  - Inedible Kitchen defaults and heuristics risked leaking into Ghibli, Historical Documentary, Wildlife Documentary, and real-food Culinary projects.
+- **Decision**:
+  1. **Non-Destructive Database Baseline**: Created and verified `prisma/backups/dev.db.pre-baseline-20261127.db`, generated `20261127000000_baseline_series_director/migration.sql`, and marked it applied via `prisma migrate resolve --applied` without executing SQL against `dev.db`.
+  2. **Phase 1 Additive Schema (`20261127000100_phase1_workflow_profiles`)**: Added strictly nullable `workflowModule` and `creativeProfileJson` columns on `Series` and `Project` via `prisma migrate deploy` (preserving all 1 existing series, 19 projects, 100 scenes, and 119 shots untouched).
+  3. **Modular Workflow Architecture (`src/lib/workflows/`)**: Introduced `CreativeProfile`, 4 independent `AudioMode` policies (`PURE_ASMR_FOLEY`, `VOICEOVER`, `CHARACTER_DIALOGUE`, `HYBRID`), `WorkflowModule`, `WorkflowRegistry`, `inedible-kitchen`, lightweight declarative modules (`ghibli-storytelling`, `historical-documentary`, `wildlife-documentary`, `general-cinema`), custom workflow adapter (`createCustomWorkflowModule`), and backward-compatible `resolveProjectCreativeProfile` / `resolveSeriesCreativeProfile` resolvers.
+  4. **Legacy Project Disambiguation**: Routed `The Potter's Clay` (`#4`) and `Midnight Garlic Butter Ribeye` (`#8`) to `general-cinema` (never receiving Inedible Kitchen rules), and `Kumki Kaleem Memorial` (`#14`) to `wildlife-documentary`, while keeping `inedible-tech-asmr` and Episodes 1–8 on `inedible-kitchen` (`PURE_ASMR_FOLEY`).
+- **Verification**:
+  - `npx tsc --noEmit`, `npx vitest run`, and read-only compatibility check across all 19 projects + 1 series in `prisma/dev.db`.
+
 

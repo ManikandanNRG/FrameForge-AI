@@ -3,20 +3,28 @@ import { apiHandler } from "@/lib/api/handler";
 import { badRequest } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
+import {
+  CreativeProfileOverridesSchema,
+  getWorkflowModule,
+  resolveSeriesCreativeProfile,
+} from "@/lib/workflows";
 
 const createSeriesSchema = z.object({
   title: z.string().min(1).max(200),
   slug: z.string().min(1).max(100).regex(/^[a-z0-9-]+$/i, "Slug must be alphanumeric and dashes only"),
   description: z.string().max(2000).optional(),
-  visualStyle: z.string().default("CULINARY_MACRO_ASMR"),
-  genre: z.string().default("Culinary & Cooking ASMR"),
-  tone: z.string().default("Satisfying, Crisp & Hypnotic"),
-  dialogueMode: z.string().default("PURE_ASMR_FOLEY"),
-  aspectRatio: z.string().default("PORTRAIT_9_16"),
-  targetRuntime: z.number().int().min(15).max(7200).default(20),
-  storyLanguage: z.string().default("en"),
+  visualStyle: z.string().optional(),
+  genre: z.string().max(100).optional(),
+  tone: z.string().max(100).optional(),
+  dialogueMode: z.string().optional(),
+  aspectRatio: z.string().optional(),
+  targetRuntime: z.number().int().min(15).max(7200).optional(),
+  storyLanguage: z.string().optional(),
   defaultStudioEnvironment: z.string().max(500).optional(),
   defaultChefWardrobe: z.string().max(500).optional(),
+  workflowModule: z.string().min(1).max(100).optional(),
+  creativeProfile: CreativeProfileOverridesSchema.optional(),
+  creativeProfileJson: z.string().max(20000).optional(),
 });
 
 export const GET = apiHandler(async () => {
@@ -59,24 +67,44 @@ export const POST = apiHandler(async (req) => {
     throw badRequest(`A series with slug "${parsed.data.slug}" already exists.`);
   }
 
+  const moduleDefaults = parsed.data.workflowModule
+    ? getWorkflowModule(parsed.data.workflowModule)?.defaultProfile
+    : undefined;
+
+  let serializedProfileJson: string | undefined = parsed.data.creativeProfileJson;
+  if (parsed.data.creativeProfile) {
+    serializedProfileJson = JSON.stringify(parsed.data.creativeProfile);
+  } else if (serializedProfileJson) {
+    try {
+      const check = CreativeProfileOverridesSchema.safeParse(JSON.parse(serializedProfileJson));
+      if (!check.success) throw badRequest("Invalid creativeProfileJson", check.error.issues);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") throw err;
+      throw badRequest("creativeProfileJson must be valid JSON");
+    }
+  }
+
   const series = await prisma.series.create({
     data: {
       ownerId,
       title: parsed.data.title,
       slug: parsed.data.slug.toLowerCase(),
       description: parsed.data.description,
-      visualStyle: parsed.data.visualStyle,
-      genre: parsed.data.genre,
-      tone: parsed.data.tone,
-      dialogueMode: parsed.data.dialogueMode,
-      aspectRatio: parsed.data.aspectRatio,
-      targetRuntime: parsed.data.targetRuntime,
-      storyLanguage: parsed.data.storyLanguage,
+      visualStyle: parsed.data.visualStyle ?? moduleDefaults?.visualStyle ?? "CULINARY_MACRO_ASMR",
+      genre: parsed.data.genre ?? moduleDefaults?.genre ?? "Culinary & Cooking ASMR",
+      tone: parsed.data.tone ?? "Satisfying, Crisp & Hypnotic",
+      dialogueMode: parsed.data.dialogueMode ?? moduleDefaults?.legacyDialogueMode ?? "PURE_ASMR_FOLEY",
+      aspectRatio: parsed.data.aspectRatio ?? moduleDefaults?.platformAspectRatio ?? "PORTRAIT_9_16",
+      targetRuntime: parsed.data.targetRuntime ?? moduleDefaults?.durationPolicy.defaultEpisodeSeconds ?? 20,
+      storyLanguage: parsed.data.storyLanguage ?? "en",
       defaultStudioEnvironment: parsed.data.defaultStudioEnvironment,
       defaultChefWardrobe: parsed.data.defaultChefWardrobe,
+      workflowModule: parsed.data.workflowModule,
+      creativeProfileJson: serializedProfileJson,
     },
     include: { episodes: true },
   });
 
-  return { ok: true, series };
+  const resolved = resolveSeriesCreativeProfile(series);
+  return { ok: true, series, creativeProfile: resolved.profile };
 });

@@ -3,6 +3,11 @@ import { apiHandler } from "@/lib/api/handler";
 import { badRequest } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
+import {
+  CreativeProfileOverridesSchema,
+  getWorkflowModule,
+  resolveProjectCreativeProfile,
+} from "@/lib/workflows";
 
 const createSchema = z.object({
   title:         z.string().min(1, "title is required").max(200),
@@ -16,6 +21,9 @@ const createSchema = z.object({
   aspectRatio:   z.string().optional(),
   audience:      z.string().max(200).optional(),
   storyLanguage: z.string().max(10).optional(),
+  workflowModule: z.string().min(1).max(100).optional(),
+  creativeProfile: CreativeProfileOverridesSchema.optional(),
+  creativeProfileJson: z.string().max(20000).optional(),
 });
 
 export const GET = apiHandler(async () => {
@@ -31,10 +39,49 @@ export const POST = apiHandler(async (req) => {
   const ownerId = await requireUserId();
   const parsed = createSchema.safeParse(await req.json());
   if (!parsed.success) throw badRequest("Invalid project", parsed.error.issues);
-  const { title, sourceIdea, description, genre, tone, visualStyle, dialogueMode, targetRuntime, aspectRatio, audience, storyLanguage } = parsed.data;
+  const {
+    title, sourceIdea, description, genre, tone, visualStyle, dialogueMode,
+    targetRuntime, aspectRatio, audience, storyLanguage, workflowModule,
+    creativeProfile, creativeProfileJson,
+  } = parsed.data;
+
+  const moduleDefaults = workflowModule
+    ? getWorkflowModule(workflowModule)?.defaultProfile
+    : undefined;
+
+  let serializedProfileJson: string | undefined = creativeProfileJson;
+  if (creativeProfile) {
+    serializedProfileJson = JSON.stringify(creativeProfile);
+  } else if (serializedProfileJson) {
+    try {
+      const check = CreativeProfileOverridesSchema.safeParse(JSON.parse(serializedProfileJson));
+      if (!check.success) throw badRequest("Invalid creativeProfileJson", check.error.issues);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") throw err;
+      throw badRequest("creativeProfileJson must be valid JSON");
+    }
+  }
 
   const project = await prisma.project.create({
-    data: { ownerId, title, sourceIdea, description, genre, tone, visualStyle, dialogueMode, targetRuntime, aspectRatio, audience, storyLanguage },
+    data: {
+      ownerId,
+      title,
+      sourceIdea,
+      description,
+      genre: genre ?? moduleDefaults?.genre,
+      tone,
+      visualStyle: visualStyle ?? moduleDefaults?.visualStyle,
+      dialogueMode: dialogueMode ?? (moduleDefaults?.legacyDialogueMode as any),
+      targetRuntime: targetRuntime ?? moduleDefaults?.durationPolicy.defaultEpisodeSeconds,
+      aspectRatio: aspectRatio ?? moduleDefaults?.platformAspectRatio,
+      audience: audience ?? moduleDefaults?.targetAudience,
+      storyLanguage,
+      workflowModule,
+      creativeProfileJson: serializedProfileJson,
+    },
   });
-  return { project };
+  return {
+    project,
+    creativeProfile: resolveProjectCreativeProfile(project).profile,
+  };
 });

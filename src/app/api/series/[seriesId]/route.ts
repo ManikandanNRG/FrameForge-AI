@@ -3,6 +3,7 @@ import { apiHandler } from "@/lib/api/handler";
 import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
+import { CreativeProfileOverridesSchema, resolveSeriesCreativeProfile } from "@/lib/workflows";
 
 const updateSeriesSchema = z.object({
   title: z.string().min(1).max(200).optional(),
@@ -16,6 +17,9 @@ const updateSeriesSchema = z.object({
   storyLanguage: z.string().max(20).optional(),
   defaultStudioEnvironment: z.string().max(500).optional(),
   defaultChefWardrobe: z.string().max(500).optional(),
+  workflowModule: z.string().min(1).max(100).nullable().optional(),
+  creativeProfile: CreativeProfileOverridesSchema.nullable().optional(),
+  creativeProfileJson: z.string().max(20000).nullable().optional(),
 });
 
 export const GET = apiHandler(async (_req, ctx) => {
@@ -33,7 +37,7 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!series) throw notFound("Series not found");
   if (series.ownerId !== ownerId) throw forbidden();
 
-  return { series };
+  return { series, creativeProfile: resolveSeriesCreativeProfile(series).profile };
 });
 
 export const PATCH = apiHandler(async (req, ctx) => {
@@ -47,9 +51,23 @@ export const PATCH = apiHandler(async (req, ctx) => {
   const parsed = updateSeriesSchema.safeParse(await req.json());
   if (!parsed.success) throw badRequest("Invalid series update", parsed.error.issues);
 
+  const { creativeProfile, ...restData } = parsed.data;
+  const updateData: Record<string, unknown> = { ...restData };
+  if (creativeProfile !== undefined) {
+    updateData.creativeProfileJson = creativeProfile ? JSON.stringify(creativeProfile) : null;
+  } else if (typeof restData.creativeProfileJson === "string") {
+    try {
+      const check = CreativeProfileOverridesSchema.safeParse(JSON.parse(restData.creativeProfileJson));
+      if (!check.success) throw badRequest("Invalid creativeProfileJson", check.error.issues);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") throw err;
+      throw badRequest("creativeProfileJson must be valid JSON");
+    }
+  }
+
   const updated = await prisma.series.update({
     where: { id: seriesId as string },
-    data: parsed.data,
+    data: updateData,
     include: {
       episodes: {
         orderBy: { episodeNumber: "asc" },
@@ -57,7 +75,7 @@ export const PATCH = apiHandler(async (req, ctx) => {
     },
   });
 
-  return { ok: true, series: updated };
+  return { ok: true, series: updated, creativeProfile: resolveSeriesCreativeProfile(updated).profile };
 });
 
 export const DELETE = apiHandler(async (_req, ctx) => {

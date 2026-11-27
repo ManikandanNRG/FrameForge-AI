@@ -44,6 +44,8 @@ model Series {
   storyLanguage             String   @default("en")
   defaultStudioEnvironment  String?
   defaultChefWardrobe       String?
+  workflowModule            String?
+  creativeProfileJson       String?
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
 
@@ -81,6 +83,8 @@ model Project {
   storyLanguage        String  @default("en")
   studioEnvironment    String? // Episode-specific studio / workstation environment override
   chefWardrobeOverride String? // Episode-specific wardrobe override
+  workflowModule       String?
+  creativeProfileJson  String?
 
   jobs             GenerationJob[]
   storyArtifacts   StoryArtifact[]

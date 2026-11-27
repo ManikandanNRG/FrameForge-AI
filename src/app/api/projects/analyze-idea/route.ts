@@ -4,6 +4,7 @@ import { badRequest } from "@/lib/errors";
 import { requireUserId } from "@/lib/auth/session";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
+import { recommendWorkflowModuleForIdea } from "@/lib/workflows";
 
 const analyzeSchema = z.object({
   idea: z.string().min(5, "Please enter at least a brief sentence about your idea"),
@@ -177,9 +178,23 @@ Return JSON matching:
       schema: ResultSchema,
     });
 
-    return { analysis: res.data };
+    const recommendedWorkflowModule = recommendWorkflowModuleForIdea(idea, {
+      visualStyle: res.data.visualStyle,
+      genre: res.data.genre,
+    });
+
+    return {
+      analysis: res.data,
+      recommendedWorkflowModule,
+    };
   } catch (err) {
     logger.warn({ err }, "AI idea analysis hit provider error; returning intelligent heuristic defaults");
-    return { analysis: fallbackResult };
+    return {
+      analysis: fallbackResult,
+      recommendedWorkflowModule: recommendWorkflowModuleForIdea(idea, {
+        visualStyle: fallbackResult.visualStyle,
+        genre: fallbackResult.genre,
+      }),
+    };
   }
 });

@@ -769,6 +769,12 @@
       - Extended `ComparisonRow` (`cookingVessel`), `ProposedEpisodePlan` (`equipmentPlan`), AI Director LLM schema & heuristic planner (`src/lib/story/chat-director.ts`), approval schema (`src/lib/story/director-memory.ts`), `CreateSeriesEpisodeInput` / `ReviseSeriesEpisodeInput` (`src/lib/series/episode-service.ts`), and the proposal UI card (`src/components/chat/AiDirectorChatDrawer.tsx`).
       - Cleaned `fluxStillPrompt` (`src/lib/story/prompt-compiler.ts`) by removing "Pink Elephant" food/limb negative blacklists (`NO pork bacon, NO tofu, NO tomatoes, NO cheese, ZERO third hand...`) from the positive Google Flow Image prompt while retaining them inside `universalNegativePrompt` for `--negative`-capable engines.
       - Upgraded Episode 8 Scene 5 in SQLite to match Scenes 6 and 7 with the identical hammered brass `dum handi` pot (`0` `tawa` / `0` `lagan`), added regression tests in `tests/unit/chat-director.test.ts` and `tests/unit/culinary-asmr.test.ts`, and verified `npx tsc --noEmit` (`0` errors) and `npx vitest run` (`17 passed / 107 passed`).
+  33. **Database Baseline & Phase 1 Workflow Profile Architecture (ADR-055) (2026-11-27)**:
+      - Backed up `prisma/dev.db` (`prisma/backups/dev.db.pre-baseline-20261127.db`), baselined existing schema drift via `prisma migrate resolve --applied 20261127000000_baseline_series_director`, and deployed additive Phase 1 migration `20261127000100_phase1_workflow_profiles` (`workflowModule`, `creativeProfileJson` nullable columns on `Series` and `Project`).
+      - Implemented `src/lib/workflows/types.ts`, `src/lib/workflows/modules/inedible-kitchen.ts`, `src/lib/workflows/modules/declarative-modules.ts`, `src/lib/workflows/registry.ts`, `src/lib/workflows/index.ts`, and `src/app/api/workflows/route.ts` with 4 independent `AudioMode` policies (`PURE_ASMR_FOLEY`, `VOICEOVER`, `CHARACTER_DIALOGUE`, `HYBRID`), declarative custom-workflow support, and backward-compatible resolution across all 19 legacy projects and 1 series without modifying historical prompts, scenes, shots, or production-generation services.
+      - Added minimal additive profile support in `src/app/api/series/route.ts`, `src/app/api/series/[seriesId]/route.ts`, `src/app/api/projects/route.ts`, `src/app/api/projects/[projectId]/route.ts`, and `src/app/api/projects/analyze-idea/route.ts`.
+      - Added isolation & compatibility test suite `tests/unit/workflow-profiles.test.ts`.
+
 
 
 

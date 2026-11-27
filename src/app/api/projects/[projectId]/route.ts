@@ -3,6 +3,7 @@ import { apiHandler } from "@/lib/api/handler";
 import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
+import { CreativeProfileOverridesSchema, resolveProjectCreativeProfile } from "@/lib/workflows";
 
 const updateSchema = z.object({
   title:        z.string().min(1).max(200).optional(),
@@ -20,6 +21,9 @@ const updateSchema = z.object({
   episodeNumber: z.number().int().nullable().optional(),
   studioEnvironment: z.string().max(500).nullable().optional(),
   chefWardrobeOverride: z.string().max(500).nullable().optional(),
+  workflowModule: z.string().min(1).max(100).nullable().optional(),
+  creativeProfile: CreativeProfileOverridesSchema.nullable().optional(),
+  creativeProfileJson: z.string().max(20000).nullable().optional(),
 });
 
 export const GET = apiHandler(async (_req, ctx) => {
@@ -45,24 +49,48 @@ export const GET = apiHandler(async (_req, ctx) => {
   });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
-  return { project };
+  return {
+    project,
+    creativeProfile: resolveProjectCreativeProfile(project, project.series).profile,
+  };
 });
 
 export const PATCH = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: { series: true },
+  });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
   const parsed = updateSchema.safeParse(await req.json());
   if (!parsed.success) throw badRequest("Invalid update", parsed.error.issues);
 
+  const { creativeProfile, ...restData } = parsed.data;
+  const updateData: Record<string, unknown> = { ...restData };
+  if (creativeProfile !== undefined) {
+    updateData.creativeProfileJson = creativeProfile ? JSON.stringify(creativeProfile) : null;
+  } else if (typeof restData.creativeProfileJson === "string") {
+    try {
+      const check = CreativeProfileOverridesSchema.safeParse(JSON.parse(restData.creativeProfileJson));
+      if (!check.success) throw badRequest("Invalid creativeProfileJson", check.error.issues);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") throw err;
+      throw badRequest("creativeProfileJson must be valid JSON");
+    }
+  }
+
   const updated = await prisma.project.update({
     where: { id: projectId as string },
-    data:  parsed.data,
+    data: updateData,
+    include: { series: true },
   });
-  return { project: updated };
+  return {
+    project: updated,
+    creativeProfile: resolveProjectCreativeProfile(updated, updated.series).profile,
+  };
 });
 
 export const DELETE = apiHandler(async (_req, ctx) => {

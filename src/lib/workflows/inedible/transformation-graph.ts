@@ -182,13 +182,13 @@ export interface SafetyIssue {
 
 export interface TransformationValidationIssue {
   code:
-    | "NO_SELECTED_COMPONENTS"
-    | "UNTRACED_INGREDIENT"
-    | "UNAPPROVED_EXTERNAL_INGREDIENT"
-    | "BROKEN_STEP_LINEAGE"
-    | "UNKNOWN_FIELDS_REQUIRE_INPUT"
-    | "FICTIONAL_SAFETY_VIOLATION"
-    | "MISSING_SCENE_PLAN";
+  | "NO_SELECTED_COMPONENTS"
+  | "UNTRACED_INGREDIENT"
+  | "UNAPPROVED_EXTERNAL_INGREDIENT"
+  | "BROKEN_STEP_LINEAGE"
+  | "UNKNOWN_FIELDS_REQUIRE_INPUT"
+  | "FICTIONAL_SAFETY_VIOLATION"
+  | "MISSING_SCENE_PLAN";
   fieldPath: string;
   message: string;
 }
@@ -442,10 +442,10 @@ export function planScenesAndClipsFromTransformation(
         first.stageType === "FINAL_REVEAL"
           ? "Macro Reveal Pull to Medium Character Showcase"
           : first.stageType === "OBJECT_REVEAL"
-          ? "Macro Establishing 45-Degree Workbench"
-          : first.stageType === "ASSEMBLE_PLATE"
-          ? "Top-Down Flat Lay / 45-Degree Plating Macro"
-          : "Macro 45-Degree Close-Up";
+            ? "Macro Establishing 45-Degree Workbench"
+            : first.stageType === "ASSEMBLE_PLATE"
+              ? "Top-Down Flat Lay / 45-Degree Plating Macro"
+              : "Macro 45-Degree Close-Up";
 
       return {
         clipOrder: nextClipOrder++,
@@ -542,9 +542,15 @@ export function validateTransformationDesign(
     });
   }
 
-  // Uncertainty transparency check
+  // Uncertainty transparency check (explicit confidence tag OR literal UNKNOWN_NEEDS_INPUT placeholder)
+  const containsUnknownPlaceholder = (...values: Array<string | undefined | null>) =>
+    values.some((v) => typeof v === "string" && v.includes("UNKNOWN_NEEDS_INPUT"));
+
   let hasUnknownFields = false;
-  if (design.heroObject.confidence === "UNKNOWN_NEEDS_INPUT") {
+  if (
+    design.heroObject.confidence === "UNKNOWN_NEEDS_INPUT" ||
+    containsUnknownPlaceholder(design.heroObject.name, design.heroObject.originContext, design.heroObject.notes)
+  ) {
     hasUnknownFields = true;
     warnings.push({
       code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
@@ -553,17 +559,31 @@ export function validateTransformationDesign(
     });
   }
   selectedComponents.forEach((comp, idx) => {
-    if (comp.confidence === "UNKNOWN_NEEDS_INPUT") {
+    if (
+      comp.confidence === "UNKNOWN_NEEDS_INPUT" ||
+      containsUnknownPlaceholder(
+        comp.name,
+        comp.shape,
+        comp.texture,
+        comp.material,
+        comp.color,
+        comp.mechanicalProperty,
+        comp.extractionMethod,
+      )
+    ) {
       hasUnknownFields = true;
       warnings.push({
         code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
         fieldPath: `components[${idx}]`,
-        message: `Component "${comp.name}" is marked UNKNOWN_NEEDS_INPUT and must be reviewed or edited before auto-approval.`,
+        message: `Component "${comp.name}" is marked UNKNOWN_NEEDS_INPUT and must be reviewed or edited before approval.`,
       });
     }
   });
   design.ingredients.forEach((ing, idx) => {
-    if (ing.confidence === "UNKNOWN_NEEDS_INPUT") {
+    if (
+      ing.confidence === "UNKNOWN_NEEDS_INPUT" ||
+      containsUnknownPlaceholder(ing.name, ing.visualStateAfterTransform, ing.creativeJustification)
+    ) {
       hasUnknownFields = true;
       warnings.push({
         code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
@@ -572,7 +592,14 @@ export function validateTransformationDesign(
       });
     }
   });
-  if (design.dish.confidence === "UNKNOWN_NEEDS_INPUT") {
+  if (
+    design.dish.confidence === "UNKNOWN_NEEDS_INPUT" ||
+    containsUnknownPlaceholder(
+      design.dish.dishName,
+      design.dish.culinaryConcept,
+      design.dish.finalVisualAppearance,
+    )
+  ) {
     hasUnknownFields = true;
     warnings.push({
       code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
@@ -679,10 +706,10 @@ export function discoverTransformationDesignDeterministic(params: {
         idx === 0
           ? "BASE"
           : idx === 1
-          ? "PROTEIN_ANALOGUE"
-          : idx === 2
-          ? "SPICE_DUST"
-          : "GLAZE_SAUCE";
+            ? "PROTEIN_ANALOGUE"
+            : idx === 2
+              ? "SPICE_DUST"
+              : "GLAZE_SAUCE";
 
       components.push({
         id: compId,
@@ -717,10 +744,10 @@ export function discoverTransformationDesignDeterministic(params: {
         idx === 0
           ? "BASE"
           : idx === 1
-          ? "PROTEIN_ANALOGUE"
-          : idx === 2
-          ? "SPICE_DUST"
-          : "GLAZE_SAUCE";
+            ? "PROTEIN_ANALOGUE"
+            : idx === 2
+              ? "SPICE_DUST"
+              : "GLAZE_SAUCE";
 
       components.push({
         id: compId,

@@ -631,11 +631,11 @@ export function TransformationDesigner({
                     }
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:border-amber-500 focus:outline-none"
                   />
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       type="text"
                       value={comp.material}
-                      placeholder="Material"
+                      placeholder="Material (e.g. anodized aluminum)"
                       onChange={(e) =>
                         updateDraft((p) => ({
                           ...p,
@@ -655,6 +655,34 @@ export function TransformationDesigner({
                           ...p,
                           components: p.components.map((c, i) =>
                             i === idx ? { ...c, extractionMethod: e.target.value } : c,
+                          ),
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-800 focus:border-amber-500 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={comp.shape}
+                      placeholder="Shape / Dimensions"
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          components: p.components.map((c, i) =>
+                            i === idx ? { ...c, shape: e.target.value } : c,
+                          ),
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-800 focus:border-amber-500 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={comp.texture}
+                      placeholder="Surface Texture"
+                      onChange={(e) =>
+                        updateDraft((p) => ({
+                          ...p,
+                          components: p.components.map((c, i) =>
+                            i === idx ? { ...c, texture: e.target.value } : c,
                           ),
                         }))
                       }
@@ -959,7 +987,7 @@ export function TransformationDesigner({
                 disabled={
                   !state?.latestVersion ||
                   isDirty ||
-                  Boolean(validation && !validation.isValid) ||
+                  Boolean(validation && (!validation.isValid || validation.hasUnknownFields)) ||
                   isApproved
                 }
                 onClick={handleApproveVersion}

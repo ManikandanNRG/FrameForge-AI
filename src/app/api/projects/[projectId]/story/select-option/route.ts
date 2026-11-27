@@ -4,6 +4,7 @@ import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { StoryOptionSchema } from "@/lib/story/schemas";
+import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
 
 const selectOptionSchema = z.object({
   option: StoryOptionSchema,
@@ -20,6 +21,11 @@ export const POST = apiHandler(async (req, ctx) => {
   const body = await req.json().catch(() => ({}));
   const parsed = selectOptionSchema.safeParse(body);
   if (!parsed.success) throw badRequest("Invalid option data");
+
+  await enforceTransformationGateForProject({
+    projectId: project.id,
+    userId: ownerId,
+  });
 
   const option = parsed.data.option;
 

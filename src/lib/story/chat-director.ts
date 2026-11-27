@@ -206,7 +206,6 @@ async function createEpisodeFromDirectorAction({
     equipmentKit: action.equipmentPlan,
     sceneCount: action.sceneCount,
     transformationDesign: action.transformationDesign,
-    transformationApproved: Boolean(action.transformationDesign),
   });
 
   if (!episode) return {};
@@ -323,7 +322,6 @@ export async function executeDirectorActions(
         equipmentKit: act.equipmentPlan,
         sceneCount: act.sceneCount,
         transformationDesign: act.transformationDesign,
-        transformationApproved: Boolean(act.transformationDesign),
       });
 
       executed.push({

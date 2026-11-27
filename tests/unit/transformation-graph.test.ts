@@ -423,7 +423,7 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
     expect(sysPrompt).toContain(design.safetyPolicy.safetyStatement);
   });
 
-  it("isolates episode-scoped TRANSFORMATION_DESIGN records across createSeriesEpisode and AI Director approval", async () => {
+  it("isolates episode-scoped TRANSFORMATION_DESIGN records across createSeriesEpisode and AI Director without bypassing versioned approval", async () => {
     const epADesign = discoverTransformationDesignDeterministic({
       title: "Episode A Keyboard",
       sourceIdea: "Transform a mechanical keyboard into wok stir-fry",
@@ -435,7 +435,9 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
       targetRuntimeSeconds: 20,
     });
 
-    const epA = await createSeriesEpisode({
+    // Even if a caller passes an extra fabricated `transformationApproved: true` flag,
+    // episode creation must ignore it and persist a DRAFT version only.
+    const fabricatedPayload = {
       ownerId,
       seriesId,
       title: "Ep A Keyboard",
@@ -443,7 +445,8 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
       episodeNumber: 101,
       transformationDesign: epADesign,
       transformationApproved: true,
-    });
+    } as Parameters<typeof createSeriesEpisode>[0];
+    const epA = await createSeriesEpisode(fabricatedPayload);
     if (epA.episode) createdProjectIds.push(epA.episode.id);
 
     const dirRes = await executeDirectorActions(
@@ -470,10 +473,81 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
     const stateA = await getTransformationArtifactState(epA.episode!.id);
     const stateB = await getTransformationArtifactState(dirRes.createdEpisode!.id);
 
-    expect(stateA.isLatestVersionApproved).toBe(true);
-    expect(stateB.isLatestVersionApproved).toBe(true);
+    expect(stateA.isLatestVersionApproved).toBe(false);
+    expect(stateA.approvalStatus).toBe("DRAFT");
+    expect(stateA.latestVersion?.approvedAt).toBeNull();
+    expect(stateB.isLatestVersionApproved).toBe(false);
+    expect(stateB.approvalStatus).toBe("DRAFT");
+    expect(stateB.latestVersion?.approvedAt).toBeNull();
     expect(stateA.design?.heroObject.name).toMatch(/keyboard/i);
     expect(stateB.design?.heroObject.name).toMatch(/Game Boy/i);
     expect(stateA.artifactId).not.toBe(stateB.artifactId);
+
+    // Only versioned CAS approval via approveTransformationVersion establishes APPROVED on Ep A,
+    // leaving Ep B untouched in DRAFT.
+    const approvedA = await approveTransformationVersion({
+      projectId: epA.episode!.id,
+      userId: ownerId,
+      expectedVersionId: stateA.latestVersion!.id,
+      expectedVersionNumber: stateA.latestVersion!.versionNumber,
+    });
+    expect(approvedA.isLatestVersionApproved).toBe(true);
+
+    const recheckB = await getTransformationArtifactState(dirRes.createdEpisode!.id);
+    expect(recheckB.isLatestVersionApproved).toBe(false);
+  });
+
+  it("blocks approveTransformationVersion when UNKNOWN_NEEDS_INPUT or fictional safety violations remain", async () => {
+    const unknownProj = await prisma.project.create({
+      data: {
+        ownerId,
+        title: "Antique Gramophone Verification",
+        sourceIdea: "Transform an antique brass gramophone into golden crunch spirals",
+        workflowModule: "inedible-kitchen",
+        visualStyle: "CULINARY_MACRO_ASMR",
+        dialogueMode: "PURE_ASMR_FOLEY",
+      },
+    });
+    createdProjectIds.push(unknownProj.id);
+
+    const unknownDesign = discoverTransformationDesignDeterministic({
+      title: unknownProj.title,
+      sourceIdea: unknownProj.sourceIdea,
+    });
+    const draftState = await saveTransformationDraftVersion({
+      projectId: unknownProj.id,
+      userId: ownerId,
+      design: unknownDesign,
+      source: "USER",
+    });
+
+    await expect(
+      approveTransformationVersion({
+        projectId: unknownProj.id,
+        userId: ownerId,
+        expectedVersionId: draftState.latestVersion!.id,
+      }),
+    ).rejects.toThrow(/TransformationDesign validation failed/);
+
+    const resolvedUnsafe = discoverTransformationDesignDeterministic({
+      title: "Mechanical Keyboard Unsafe",
+      sourceIdea: "Transform a mechanical keyboard into wok stir-fry",
+    });
+    resolvedUnsafe.dish.culinaryConcept =
+      "Chef bites into a crunchy plastic keycap and chews it happily";
+    const unsafeDraft = await saveTransformationDraftVersion({
+      projectId: unknownProj.id,
+      userId: ownerId,
+      design: resolvedUnsafe,
+      source: "USER",
+    });
+
+    await expect(
+      approveTransformationVersion({
+        projectId: unknownProj.id,
+        userId: ownerId,
+        expectedVersionId: unsafeDraft.latestVersion!.id,
+      }),
+    ).rejects.toThrow(/TransformationDesign validation failed/);
   });
 });

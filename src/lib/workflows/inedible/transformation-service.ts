@@ -94,7 +94,8 @@ export async function getTransformationArtifactState(
       artifact.approvalStatus === "APPROVED" &&
       latest.approvedAt !== null &&
       latest.approvedByUserId !== null &&
-      validation?.isValid,
+      validation?.isValid &&
+      !validation?.hasUnknownFields,
   );
 
   return {
@@ -251,9 +252,13 @@ export async function approveTransformationVersion(params: {
     }
 
     const validation = validateTransformationDesign(design);
-    if (!validation.isValid) {
+    if (!validation.isValid || validation.hasUnknownFields) {
+      const reasons = [
+        ...validation.errors.map((e) => e.message),
+        ...validation.warnings.map((w) => w.message),
+      ];
       throw conflict(
-        `TransformationDesign validation failed: ${validation.errors.map((e) => e.message).join("; ")}`,
+        `TransformationDesign validation failed: ${reasons.join("; ")}`,
       );
     }
 

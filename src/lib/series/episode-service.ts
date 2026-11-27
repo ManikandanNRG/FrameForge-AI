@@ -15,11 +15,9 @@ import {
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import {
   discoverTransformationDesignDeterministic,
-  formatTransformationSummaryText,
-  withDesignHash,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
-import { TRANSFORMATION_ARTIFACT_TYPE } from "@/lib/workflows/inedible/transformation-service";
+import { saveTransformationDraftVersion } from "@/lib/workflows/inedible/transformation-service";
 
 export interface CreateSeriesEpisodeInput {
   ownerId: string;
@@ -42,7 +40,6 @@ export interface CreateSeriesEpisodeInput {
   equipmentKit?: Partial<DishEquipmentKit>;
   sceneCount?: number;
   transformationDesign?: TransformationDesign;
-  transformationApproved?: boolean;
 }
 
 export interface ReviseSeriesEpisodeInput {
@@ -56,7 +53,6 @@ export interface ReviseSeriesEpisodeInput {
   equipmentKit?: Partial<DishEquipmentKit>;
   sceneCount?: number;
   transformationDesign?: TransformationDesign;
-  transformationApproved?: boolean;
 }
 
 const DEFAULT_WARDROBE =
@@ -90,7 +86,6 @@ async function persistEpisodeProduction(params: {
   equipmentKit?: Partial<DishEquipmentKit>;
   sceneCount?: number;
   transformationDesign?: TransformationDesign;
-  transformationApproved?: boolean;
   isInedibleWorkflow?: boolean;
   replaceExistingScenes: boolean;
 }) {
@@ -106,7 +101,6 @@ async function persistEpisodeProduction(params: {
     equipmentKit,
     sceneCount,
     transformationDesign,
-    transformationApproved = false,
     isInedibleWorkflow = false,
     replaceExistingScenes,
   } = params;
@@ -275,78 +269,30 @@ async function persistEpisodeProduction(params: {
   });
 
   if (isInedibleWorkflow || transformationDesign) {
-    const episodeDesign = withDesignHash(
+    const episodeDesign =
       transformationDesign ??
-        discoverTransformationDesignDeterministic({
-          title: project.title,
-          sourceIdea: project.sourceIdea,
-          targetRuntimeSeconds: project.targetRuntime,
-          dishNameOverride: dishName,
-          comparisonTable,
-          equipmentKit,
-        }),
-    );
+      discoverTransformationDesignDeterministic({
+        title: project.title,
+        sourceIdea: project.sourceIdea,
+        targetRuntimeSeconds: project.targetRuntime,
+        dishNameOverride: dishName,
+        comparisonTable,
+        equipmentKit,
+      });
 
-    const existingTransformArt = await prisma.storyArtifact.findFirst({
-      where: { projectId: project.id, artifactType: TRANSFORMATION_ARTIFACT_TYPE },
-      include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+    // Security invariant: episode creation/revision always saves a DRAFT version via
+    // saveTransformationDraftVersion and NEVER directly grants approval. Only the versioned
+    // transformation approval service can approve a validated latest ArtifactVersion.
+    await saveTransformationDraftVersion({
+      projectId: project.id,
+      userId: ownerId,
+      design: episodeDesign,
+      source: "AI",
+      changeSummary: transformationDesign
+        ? "Saved episode TransformationDesign draft from proposal"
+        : "Synthesized episode draft TransformationDesign",
+      targetRuntimeSeconds: project.targetRuntime,
     });
-
-    const approvalTimestamp = transformationApproved ? new Date() : null;
-    const targetApprovalStatus = transformationApproved ? "APPROVED" : "DRAFT";
-
-    if (existingTransformArt) {
-      const nextVer = (existingTransformArt.versions[0]?.versionNumber ?? 0) + 1;
-      const version = await prisma.artifactVersion.create({
-        data: {
-          artifactId: existingTransformArt.id,
-          versionNumber: nextVer,
-          contentText: formatTransformationSummaryText(episodeDesign),
-          contentJson: JSON.stringify(episodeDesign),
-          source: "AI",
-          createdByUserId: ownerId,
-          approvedAt: approvalTimestamp,
-          approvedByUserId: transformationApproved ? ownerId : null,
-          changeSummary: transformationApproved
-            ? "Persisted from approved episode TransformationDesign"
-            : "Synthesized episode draft TransformationDesign",
-        },
-      });
-      await prisma.storyArtifact.update({
-        where: { id: existingTransformArt.id },
-        data: {
-          currentVersionId: version.id,
-          approvalStatus: targetApprovalStatus,
-        },
-      });
-    } else {
-      const createdTransformArt = await prisma.storyArtifact.create({
-        data: {
-          projectId: project.id,
-          artifactType: TRANSFORMATION_ARTIFACT_TYPE,
-          approvalStatus: targetApprovalStatus,
-          versions: {
-            create: {
-              versionNumber: 1,
-              contentText: formatTransformationSummaryText(episodeDesign),
-              contentJson: JSON.stringify(episodeDesign),
-              source: "AI",
-              createdByUserId: ownerId,
-              approvedAt: approvalTimestamp,
-              approvedByUserId: transformationApproved ? ownerId : null,
-              changeSummary: transformationApproved
-                ? "Persisted from approved episode TransformationDesign"
-                : "Synthesized episode draft TransformationDesign",
-            },
-          },
-        },
-        include: { versions: true },
-      });
-      await prisma.storyArtifact.update({
-        where: { id: createdTransformArt.id },
-        data: { currentVersionId: createdTransformArt.versions[0]?.id },
-      });
-    }
   }
 
   const completeEpisode = await prisma.project.findUnique({
@@ -474,7 +420,6 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
     equipmentKit: input.equipmentKit,
     sceneCount: input.sceneCount,
     transformationDesign: input.transformationDesign,
-    transformationApproved: input.transformationApproved,
     isInedibleWorkflow: resolvedProfile.module.id === "inedible-kitchen",
     replaceExistingScenes: false,
   });
@@ -549,7 +494,6 @@ export async function reviseSeriesEpisodeInPlace(input: ReviseSeriesEpisodeInput
     equipmentKit: input.equipmentKit,
     sceneCount: input.sceneCount,
     transformationDesign: input.transformationDesign,
-    transformationApproved: input.transformationApproved,
     isInedibleWorkflow: resolvedProfile.module.id === "inedible-kitchen",
     replaceExistingScenes: true,
   });

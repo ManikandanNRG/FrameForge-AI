@@ -1,5 +1,5 @@
 import { apiHandler } from "@/lib/api/handler";
-import { forbidden, notFound, conflict } from "@/lib/errors";
+import { badRequest, forbidden, notFound, conflict } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import {
@@ -21,12 +21,14 @@ export const POST = apiHandler(async (req, ctx) => {
   if (!artifact.currentVersionId) throw conflict("No version to approve");
 
   if (artifact.artifactType === TRANSFORMATION_ARTIFACT_TYPE) {
-    const body = await req.json().catch(() => ({})) as { expectedVersionId?: string };
-    const expectedVersionId = body.expectedVersionId || artifact.currentVersionId;
+    const body = await req.json().catch(() => ({})) as { expectedVersionId?: unknown };
+    if (typeof body?.expectedVersionId !== "string" || !body.expectedVersionId.trim()) {
+      throw badRequest("expectedVersionId is required to approve TRANSFORMATION_DESIGN.");
+    }
     const state = await approveTransformationVersion({
       projectId: artifact.projectId,
       userId: ownerId,
-      expectedVersionId,
+      expectedVersionId: body.expectedVersionId.trim(),
     });
     return {
       ok: true,

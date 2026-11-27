@@ -2,9 +2,13 @@ import { apiHandler } from "@/lib/api/handler";
 import { forbidden, notFound, conflict } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
+import {
+  approveTransformationVersion,
+  TRANSFORMATION_ARTIFACT_TYPE,
+} from "@/lib/workflows/inedible/transformation-service";
 
 /** POST — approve the current version (immutable after this point). */
-export const POST = apiHandler(async (_req, ctx) => {
+export const POST = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { artifactId } = await ctx.params;
 
@@ -15,6 +19,22 @@ export const POST = apiHandler(async (_req, ctx) => {
   if (!artifact) throw notFound();
   if (artifact.project.ownerId !== ownerId) throw forbidden();
   if (!artifact.currentVersionId) throw conflict("No version to approve");
+
+  if (artifact.artifactType === TRANSFORMATION_ARTIFACT_TYPE) {
+    const body = await req.json().catch(() => ({})) as { expectedVersionId?: string };
+    const expectedVersionId = body.expectedVersionId || artifact.currentVersionId;
+    const state = await approveTransformationVersion({
+      projectId: artifact.projectId,
+      userId: ownerId,
+      expectedVersionId,
+    });
+    return {
+      ok: true,
+      artifactId: artifact.id,
+      approvalStatus: state.approvalStatus,
+      versionId: state.latestVersion?.id,
+    };
+  }
 
   // Mark the current version approved (immutable from here — spec AC-03)
   await prisma.artifactVersion.update({

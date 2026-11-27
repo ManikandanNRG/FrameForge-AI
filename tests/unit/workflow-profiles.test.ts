@@ -178,6 +178,34 @@ describe("Phase 1 — Workflow Architecture & Profile Isolation", () => {
     }
   });
 
+  it("prioritizes explicit CreativeProfile audio override > legacy dialogueMode > workflow default without converting DIALOGUE to VOICEOVER", () => {
+    // Legacy DIALOGUE on Ghibli (whose workflow default is VOICEOVER) must stay CHARACTER_DIALOGUE
+    const ghibliWithLegacyDialogue = resolveProjectCreativeProfile({
+      title: "Ghibli Dialogue Test",
+      visualStyle: "GHIBLI_ANIME",
+      dialogueMode: "DIALOGUE",
+    });
+    expect(ghibliWithLegacyDialogue.module.id).toBe("ghibli-storytelling");
+    expect(ghibliWithLegacyDialogue.profile.audio.mode).toBe("CHARACTER_DIALOGUE");
+
+    // Explicit CreativeProfile override takes priority over legacy dialogueMode
+    const ghibliOverridden = resolveProjectCreativeProfile({
+      title: "Ghibli Override Test",
+      visualStyle: "GHIBLI_ANIME",
+      dialogueMode: "DIALOGUE",
+      creativeProfileJson: JSON.stringify({ audio: { mode: "HYBRID" } }),
+    });
+    expect(ghibliOverridden.profile.audio.mode).toBe("HYBRID");
+
+    // Legacy dialogueMode on Inedible Kitchen takes priority over default when present
+    const inedibleExplicitLegacy = resolveProjectCreativeProfile({
+      title: "Inedible Legacy Dialogue Test",
+      workflowModule: "inedible-kitchen",
+      dialogueMode: "VOICEOVER",
+    });
+    expect(inedibleExplicitLegacy.profile.audio.mode).toBe("VOICEOVER");
+  });
+
   it("allows registering and resolving a custom declarative workflow without modifying universal engine files", () => {
     const isolatedRegistry = new WorkflowRegistry();
     for (const m of defaultWorkflowRegistry.list()) {

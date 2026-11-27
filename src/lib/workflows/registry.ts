@@ -351,21 +351,31 @@ export function resolveProjectCreativeProfile(
     ? seriesResolved.profile
     : activeModule.defaultProfile;
 
-  const explicitLegacyDialogue =
-    project.dialogueMode ??
-    (series && seriesResolved?.module.id === activeModule.id ? series.dialogueMode : undefined);
+  const seriesOverrides = series ? parseProfileOverrides(series.creativeProfileJson) : null;
+  const sameModuleAsSeries = Boolean(series && seriesResolved?.module.id === activeModule.id);
 
-  // Enforce Inedible Kitchen audio boundary unless explicitly overridden by projectOverrides
+  // Strict Audio Priority:
+  // 1. Explicit new CreativeProfile audio override (project, or inherited series override)
+  // 2. Existing legacy project/series dialogueMode preference, where present
+  // 3. Workflow module default
   const audioPolicy = projectOverrides?.audio?.mode
     ? buildAudioPolicyForMode(projectOverrides.audio.mode, baseProfile.audio)
-    : activeModule.id === "inedible-kitchen"
-    ? activeModule.defaultProfile.audio
-    : explicitLegacyDialogue
+    : project.dialogueMode
     ? buildAudioPolicyForMode(
-        mapLegacyDialogueModeToAudioMode(explicitLegacyDialogue, activeModule.id),
+        mapLegacyDialogueModeToAudioMode(project.dialogueMode, activeModule.id),
         baseProfile.audio,
       )
-    : baseProfile.audio;
+    : sameModuleAsSeries && seriesOverrides?.audio?.mode
+    ? buildAudioPolicyForMode(seriesOverrides.audio.mode, baseProfile.audio)
+    : sameModuleAsSeries && series?.dialogueMode
+    ? buildAudioPolicyForMode(
+        mapLegacyDialogueModeToAudioMode(series.dialogueMode, activeModule.id),
+        baseProfile.audio,
+      )
+    : activeModule.defaultProfile.audio;
+
+  const explicitLegacyDialogue =
+    project.dialogueMode ?? (sameModuleAsSeries ? series?.dialogueMode : undefined);
 
   const baseWithProjectColumns: CreativeProfile = {
     ...baseProfile,

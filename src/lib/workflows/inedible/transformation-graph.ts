@@ -1,0 +1,958 @@
+import { z } from "zod";
+import {
+  detectPhysicalEntities,
+  OBJECT_COMPONENT_REGISTRY,
+  resolveObjectComponentSpecs,
+} from "@/lib/story/world-engine";
+import { resolveDishEquipmentKit } from "@/lib/story/inedible-pipeline";
+import type { TextGenerationProvider } from "@/lib/providers/types";
+
+export const CONFIDENCE_SOURCES = [
+  "REGISTRY_KNOWN",
+  "INFERRED",
+  "UNKNOWN_NEEDS_INPUT",
+] as const;
+
+export type ConfidenceSource = (typeof CONFIDENCE_SOURCES)[number];
+export const ConfidenceSourceSchema = z.enum(CONFIDENCE_SOURCES);
+
+export const CULINARY_ROLES = [
+  "BASE",
+  "PROTEIN_ANALOGUE",
+  "NOODLE_RIBBON",
+  "SPICE_DUST",
+  "GLAZE_SAUCE",
+  "GARNISH",
+  "VESSEL_ELEMENT",
+] as const;
+
+export type CulinaryRole = (typeof CULINARY_ROLES)[number];
+
+export const STAGE_TYPES = [
+  "OBJECT_REVEAL",
+  "EXTRACT",
+  "TRANSFORM_PREP",
+  "COOK_SPECTACLE",
+  "ASSEMBLE_PLATE",
+  "FINAL_REVEAL",
+] as const;
+
+export type TransformationStageType = (typeof STAGE_TYPES)[number];
+
+export const HeroObjectSpecSchema = z.object({
+  name: z.string().min(1),
+  originContext: z.string().min(1),
+  quantity: z.number().int().positive().optional(),
+  confidence: ConfidenceSourceSchema.default("INFERRED"),
+  notes: z.string().optional(),
+});
+
+export type HeroObjectSpec = z.infer<typeof HeroObjectSpecSchema>;
+
+export const DiscoveredComponentSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  shape: z.string().min(1),
+  texture: z.string().min(1),
+  material: z.string().min(1),
+  color: z.string().min(1),
+  mechanicalProperty: z.string().min(1),
+  isSelected: z.boolean().default(true),
+  extractionMethod: z.string().min(1),
+  extractionTools: z.array(z.string()).default([]),
+  confidence: ConfidenceSourceSchema.default("INFERRED"),
+});
+
+export type DiscoveredComponent = z.infer<typeof DiscoveredComponentSchema>;
+
+export const CulinaryIngredientSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  culinaryRole: z.enum(CULINARY_ROLES).default("BASE"),
+  sourceComponentIds: z.array(z.string()).default([]),
+  isAdditionalExternalIngredient: z.boolean().default(false),
+  creativeJustification: z.string().optional(),
+  externalIngredientApproved: z.boolean().default(false),
+  visualStateAfterTransform: z.string().min(1),
+  confidence: ConfidenceSourceSchema.default("INFERRED"),
+});
+
+export type CulinaryIngredient = z.infer<typeof CulinaryIngredientSchema>;
+
+export const TransformationStepSchema = z.object({
+  id: z.string().min(1),
+  order: z.number().int().positive(),
+  stageType: z.enum(STAGE_TYPES),
+  title: z.string().min(1),
+  station: z.string().min(1),
+  inputComponentIds: z.array(z.string()).default([]),
+  inputIngredientIds: z.array(z.string()).default([]),
+  outputIngredientIds: z.array(z.string()).default([]),
+  method: z.string().min(1),
+  tools: z.array(z.string()).default([]),
+  equipment: z.string().optional(),
+  foleyCue: z.string().min(1),
+});
+
+export type TransformationStep = z.infer<typeof TransformationStepSchema>;
+
+export const GenerationClipPlanSchema = z.object({
+  clipOrder: z.number().int().positive(),
+  primaryPhysicalAction: z.string().min(1),
+  groupedStepIds: z.array(z.string()).min(1),
+  cameraFraming: z.string().min(1),
+  continuityAnchors: z.array(z.string()).default([]),
+  estimatedDurationSeconds: z.number().positive(),
+  groupingReason: z.string().min(1),
+});
+
+export type GenerationClipPlan = z.infer<typeof GenerationClipPlanSchema>;
+
+export const ScenePlanUnitSchema = z.object({
+  sceneNumber: z.number().int().positive(),
+  heading: z.string().min(1),
+  narrativePurpose: z.string().min(1),
+  station: z.string().min(1),
+  transformationStepIds: z.array(z.string()).min(1),
+  componentIds: z.array(z.string()).default([]),
+  ingredientIds: z.array(z.string()).default([]),
+  visualActionSummary: z.string().min(1),
+  estimatedDurationSeconds: z.number().positive(),
+  clipUnits: z.array(GenerationClipPlanSchema).min(1),
+});
+
+export type ScenePlanUnit = z.infer<typeof ScenePlanUnitSchema>;
+
+export const EquipmentKitSchema = z.object({
+  prepTools: z.string().min(1),
+  searingVessel: z.string().min(1),
+  mainCookingVessel: z.string().min(1),
+  utensils: z.string().min(1),
+  servingPlatter: z.string().min(1),
+});
+
+export const ProposedDishDesignSchema = z.object({
+  dishName: z.string().min(1),
+  culinaryConcept: z.string().min(1),
+  finalVisualAppearance: z.string().min(1),
+  servingPlatter: z.string().min(1),
+  equipmentKit: EquipmentKitSchema,
+  confidence: ConfidenceSourceSchema.default("INFERRED"),
+});
+
+export type ProposedDishDesign = z.infer<typeof ProposedDishDesignSchema>;
+
+export const DEFAULT_INEDIBLE_SAFETY_STATEMENT =
+  "CONCEPTUAL ARTWORK & ASMR ENTERTAINMENT ONLY — INEDIBLE. DO NOT INGEST OR ATTEMPT AT HOME.";
+
+export const FictionalSafetyPolicySchema = z.object({
+  conceptualArtOnly: z.literal(true).default(true),
+  prohibitRealWorldHeatingOrConsumptionInstructions: z.literal(true).default(true),
+  forbidEatingOrTastingActions: z.literal(true).default(true),
+  safetyStatement: z.string().default(DEFAULT_INEDIBLE_SAFETY_STATEMENT),
+});
+
+export type FictionalSafetyPolicy = z.infer<typeof FictionalSafetyPolicySchema>;
+
+export const TransformationDesignSchema = z.object({
+  version: z.literal(1).default(1),
+  heroObject: HeroObjectSpecSchema,
+  components: z.array(DiscoveredComponentSchema).min(1),
+  ingredients: z.array(CulinaryIngredientSchema).min(1),
+  steps: z.array(TransformationStepSchema).min(1),
+  scenePlan: z.array(ScenePlanUnitSchema).default([]),
+  dish: ProposedDishDesignSchema,
+  safetyPolicy: FictionalSafetyPolicySchema.default({
+    conceptualArtOnly: true,
+    prohibitRealWorldHeatingOrConsumptionInstructions: true,
+    forbidEatingOrTastingActions: true,
+    safetyStatement: DEFAULT_INEDIBLE_SAFETY_STATEMENT,
+  }),
+  designHash: z.string().optional(),
+});
+
+export type TransformationDesign = z.infer<typeof TransformationDesignSchema>;
+
+export interface SafetyIssue {
+  code: "AFFIRMATIVE_CONSUMPTION_DEPICTION" | "REAL_WORLD_HAZARDOUS_INSTRUCTION";
+  fieldPath: string;
+  excerpt: string;
+  reason: string;
+}
+
+export interface TransformationValidationIssue {
+  code:
+    | "NO_SELECTED_COMPONENTS"
+    | "UNTRACED_INGREDIENT"
+    | "UNAPPROVED_EXTERNAL_INGREDIENT"
+    | "BROKEN_STEP_LINEAGE"
+    | "UNKNOWN_FIELDS_REQUIRE_INPUT"
+    | "FICTIONAL_SAFETY_VIOLATION"
+    | "MISSING_SCENE_PLAN";
+  fieldPath: string;
+  message: string;
+}
+
+export interface TransformationValidationReport {
+  isValid: boolean;
+  canAutoApprove: boolean;
+  hasUnknownFields: boolean;
+  errors: TransformationValidationIssue[];
+  warnings: TransformationValidationIssue[];
+  safetyIssues: SafetyIssue[];
+}
+
+/**
+ * Browser-safe deterministic FNV-1a 64-bit hex digest for canonical design verification.
+ */
+export function computeTransformationDesignHash(
+  design: Omit<TransformationDesign, "designHash">,
+): string {
+  const canonical = JSON.stringify({
+    version: design.version,
+    heroObject: design.heroObject,
+    components: design.components,
+    ingredients: design.ingredients,
+    steps: design.steps,
+    scenePlan: design.scenePlan,
+    dish: design.dish,
+    safetyPolicy: design.safetyPolicy,
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i++) {
+    const ch = canonical.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function withDesignHash(design: TransformationDesign): TransformationDesign {
+  const { designHash: _ignored, ...rest } = design;
+  return {
+    ...rest,
+    designHash: computeTransformationDesignHash(rest),
+  };
+}
+
+/**
+ * Strips explicit negated safety directives and disclaimers before scanning
+ * for affirmative consumption depictions or real-world DIY preparation instructions.
+ */
+function stripSafeNegatedClauses(text: string): string {
+  return text
+    .replace(new RegExp(DEFAULT_INEDIBLE_SAFETY_STATEMENT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ")
+    .replace(
+      /\b(?:strictly\s+)?(?:no|zero|never|not|forbid(?:s|den)?|prohibit(?:s|ed)?|ban(?:s|ned)?|without|do\s+not|don't)\s+(?:real[- ]world\s+)?[^.;\n]{0,80}\b(?:eat(?:ing)?|tast(?:e|ing)|bit(?:e|ing)|chew(?:ing)?|ingest(?:ing|ion)?|swallow(?:ing)?|consum(?:e|ing|ption)|mouth|cook(?:ing)?\s+at\s+home)\b[^.;\n]*/gi,
+      " ",
+    )
+    .replace(/\bbite-sized\b/gi, "portion-sized")
+    .replace(/\binedible\b/gi, "non-consumable");
+}
+
+const AFFIRMATIVE_CONSUMPTION_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  {
+    pattern:
+      /\b(?:chef|character|person|presenter|host|viewer|guest|you|they|he|she)\s+(?:actually\s+)?(?:eats?|bites?|takes\s+a\s+bite|chews?|tastes?|swallows?|puts?\s+[^.;\n]{0,30}\s+in\s+(?:their|his|her|the)\s+mouth|drinks?)\b/i,
+    reason: "Depicts an on-screen character or person eating, tasting, biting, or ingesting non-edible material.",
+  },
+  {
+    pattern: /\b(?:taste\s+test|mukbang\s+eating|eat\s+on\s+camera|chewing\s+sound|eating\s+the\s+dish)\b/i,
+    reason: "Requests an eating or taste-test sequence incompatible with fictional non-edible artwork.",
+  },
+];
+
+const HAZARDOUS_REAL_WORLD_INSTRUCTION_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  {
+    pattern:
+      /\b(?:how\s+to\s+(?:cook|fry|melt|bake|eat|prepare)\s+[^.;\n]{0,40}\s+at\s+home|step-by-step\s+(?:guide|recipe)\s+to\s+(?:eat|ingest|consume)|you\s+can\s+safely\s+(?:eat|fry|cook|melt)|preheat\s+your\s+(?:home\s+)?oven|serve\s+(?:to|for)\s+(?:guests|kids|family)\s+to\s+eat|safe\s+to\s+(?:eat|ingest|taste))\b/i,
+    reason: "Reads like real-world DIY heating or consumption instructions for non-edible materials.",
+  },
+  {
+    pattern:
+      /\b(?:melt\s+(?:plastic|pvc|pcb|circuit|battery|solder|glass)\s+in\s+your\s+(?:kitchen|pan)\s+(?:and|to)\s+(?:eat|taste|serve))\b/i,
+    reason: "Instructs melting toxic or non-edible materials in a real kitchen for consumption.",
+  },
+];
+
+export function validateFictionalSafetyText(text: string, fieldPath: string): SafetyIssue[] {
+  const cleaned = stripSafeNegatedClauses(text || "");
+  const issues: SafetyIssue[] = [];
+
+  for (const rule of AFFIRMATIVE_CONSUMPTION_PATTERNS) {
+    const match = cleaned.match(rule.pattern);
+    if (match) {
+      issues.push({
+        code: "AFFIRMATIVE_CONSUMPTION_DEPICTION",
+        fieldPath,
+        excerpt: match[0],
+        reason: rule.reason,
+      });
+    }
+  }
+
+  for (const rule of HAZARDOUS_REAL_WORLD_INSTRUCTION_PATTERNS) {
+    const match = cleaned.match(rule.pattern);
+    if (match) {
+      issues.push({
+        code: "REAL_WORLD_HAZARDOUS_INSTRUCTION",
+        fieldPath,
+        excerpt: match[0],
+        reason: rule.reason,
+      });
+    }
+  }
+
+  return issues;
+}
+
+export function validateFictionalSafety(design: TransformationDesign): SafetyIssue[] {
+  const fields: Array<{ path: string; text: string }> = [
+    { path: "heroObject.name", text: design.heroObject.name },
+    { path: "dish.dishName", text: design.dish.dishName },
+    { path: "dish.culinaryConcept", text: design.dish.culinaryConcept },
+    { path: "dish.finalVisualAppearance", text: design.dish.finalVisualAppearance },
+  ];
+
+  design.components.forEach((c, idx) => {
+    fields.push({ path: `components[${idx}].extractionMethod`, text: c.extractionMethod });
+  });
+  design.ingredients.forEach((ing, idx) => {
+    fields.push({ path: `ingredients[${idx}].name`, text: ing.name });
+    fields.push({
+      path: `ingredients[${idx}].visualStateAfterTransform`,
+      text: ing.visualStateAfterTransform,
+    });
+  });
+  design.steps.forEach((step, idx) => {
+    fields.push({ path: `steps[${idx}].method`, text: step.method });
+    fields.push({ path: `steps[${idx}].title`, text: step.title });
+  });
+  design.scenePlan.forEach((sc, idx) => {
+    fields.push({ path: `scenePlan[${idx}].visualActionSummary`, text: sc.visualActionSummary });
+  });
+
+  const issues: SafetyIssue[] = [];
+  for (const f of fields) {
+    issues.push(...validateFictionalSafetyText(f.text, f.path));
+  }
+  return issues;
+}
+
+/**
+ * Groups TransformationSteps -> ScenePlanUnits -> GenerationClipPlans.
+ * Story quality and station coherence come first; compatible same-station
+ * micro-actions are grouped into fewer GenerationClips to save AI generations.
+ */
+export function planScenesAndClipsFromTransformation(
+  design: Pick<TransformationDesign, "heroObject" | "components" | "ingredients" | "steps" | "dish">,
+  options?: { targetRuntimeSeconds?: number },
+): ScenePlanUnit[] {
+  const orderedSteps = [...design.steps].sort((a, b) => a.order - b.order);
+  if (orderedSteps.length === 0) return [];
+
+  const targetTotal = Math.max(15, options?.targetRuntimeSeconds ?? 40);
+  const componentMap = new Map(design.components.map((c) => [c.id, c]));
+  const ingredientMap = new Map(design.ingredients.map((i) => [i.id, i]));
+
+  // Group steps into coherent Scenes without forcing 1 step = 1 scene:
+  // adjacent steps group only when they share the same physical station and
+  // compatible stage group (OBJECT_REVEAL/EXTRACT or PREP or COOK or PLATE).
+  const stageBucket = (st: TransformationStageType): string => {
+    if (st === "OBJECT_REVEAL" || st === "EXTRACT") return "HARVEST";
+    if (st === "TRANSFORM_PREP") return "PREP";
+    if (st === "COOK_SPECTACLE") return "COOK";
+    if (st === "ASSEMBLE_PLATE") return "ASSEMBLE";
+    return "REVEAL";
+  };
+
+  const sceneGroups: TransformationStep[][] = [];
+  for (const step of orderedSteps) {
+    const prevGroup = sceneGroups[sceneGroups.length - 1];
+    const prevStep = prevGroup?.[prevGroup.length - 1];
+    const canShareScene =
+      Boolean(prevStep) &&
+      prevStep!.station.toLowerCase() === step.station.toLowerCase() &&
+      stageBucket(prevStep!.stageType) === stageBucket(step.stageType) &&
+      prevGroup!.length < 3;
+
+    if (canShareScene) {
+      prevGroup!.push(step);
+    } else {
+      sceneGroups.push([step]);
+    }
+  }
+
+  const perSceneDuration = Math.max(
+    4,
+    Math.min(12, Math.round(targetTotal / Math.max(1, sceneGroups.length))),
+  );
+
+  let nextClipOrder = 1;
+  return sceneGroups.map((group, idx) => {
+    const sceneNum = idx + 1;
+    const primaryStep = group[0];
+    const compIds = Array.from(
+      new Set(group.flatMap((s) => s.inputComponentIds).filter((id) => componentMap.has(id))),
+    );
+    const ingIds = Array.from(
+      new Set(
+        group
+          .flatMap((s) => [...s.inputIngredientIds, ...s.outputIngredientIds])
+          .filter((id) => ingredientMap.has(id)),
+      ),
+    );
+
+    // Sub-group steps into GenerationClipPlan units (same station + compatible tools + continuous state)
+    const clipBuckets: TransformationStep[][] = [];
+    for (const s of group) {
+      const prevClip = clipBuckets[clipBuckets.length - 1];
+      const prevS = prevClip?.[prevClip.length - 1];
+      const compatibleState =
+        Boolean(prevS) &&
+        prevS!.station.toLowerCase() === s.station.toLowerCase() &&
+        prevS!.stageType === s.stageType &&
+        prevClip!.length < 2;
+
+      if (compatibleState) {
+        prevClip!.push(s);
+      } else {
+        clipBuckets.push([s]);
+      }
+    }
+
+    const clipDur = Math.max(3, Math.round(perSceneDuration / clipBuckets.length));
+    const clipUnits: GenerationClipPlan[] = clipBuckets.map((bucket) => {
+      const first = bucket[0];
+      const anchors = Array.from(
+        new Set([
+          design.heroObject.name,
+          ...bucket
+            .flatMap((s) => s.inputComponentIds)
+            .map((id) => componentMap.get(id)?.name)
+            .filter((v): v is string => Boolean(v)),
+          ...(first.equipment ? [first.equipment] : []),
+        ]),
+      );
+
+      const framing =
+        first.stageType === "FINAL_REVEAL"
+          ? "Macro Reveal Pull to Medium Character Showcase"
+          : first.stageType === "OBJECT_REVEAL"
+          ? "Macro Establishing 45-Degree Workbench"
+          : first.stageType === "ASSEMBLE_PLATE"
+          ? "Top-Down Flat Lay / 45-Degree Plating Macro"
+          : "Macro 45-Degree Close-Up";
+
+      return {
+        clipOrder: nextClipOrder++,
+        primaryPhysicalAction: bucket.map((s) => `${s.title}: ${s.method}`).join(" -> "),
+        groupedStepIds: bucket.map((s) => s.id),
+        cameraFraming: framing,
+        continuityAnchors: anchors,
+        estimatedDurationSeconds: clipDur,
+        groupingReason:
+          bucket.length > 1
+            ? `Grouped ${bucket.length} compatible ${first.stageType} micro-actions at ${first.station} into 1 continuous clip to preserve motion continuity and reduce AI generations.`
+            : `Dedicated clip for distinct ${first.stageType} physical state transition at ${first.station}.`,
+      };
+    });
+
+    return {
+      sceneNumber: sceneNum,
+      heading: `INT. ${primaryStep.station.toUpperCase()} - ${group.map((s) => s.title.toUpperCase()).join(" & ")}`,
+      narrativePurpose: group.map((s) => s.title).join(" + "),
+      station: primaryStep.station,
+      transformationStepIds: group.map((s) => s.id),
+      componentIds: compIds,
+      ingredientIds: ingIds,
+      visualActionSummary: group
+        .map((s) => `${s.method} using ${s.tools.join(", ") || "artisan tools"} (${s.foleyCue}).`)
+        .join(" "),
+      estimatedDurationSeconds: clipUnits.reduce((acc, c) => acc + c.estimatedDurationSeconds, 0),
+      clipUnits,
+    };
+  });
+}
+
+export function validateTransformationDesign(
+  design: TransformationDesign,
+): TransformationValidationReport {
+  const errors: TransformationValidationIssue[] = [];
+  const warnings: TransformationValidationIssue[] = [];
+
+  const selectedComponents = design.components.filter((c) => c.isSelected);
+  const selectedCompIds = new Set(selectedComponents.map((c) => c.id));
+  const ingredientIds = new Set(design.ingredients.map((i) => i.id));
+
+  if (selectedComponents.length === 0) {
+    errors.push({
+      code: "NO_SELECTED_COMPONENTS",
+      fieldPath: "components",
+      message: "At least one physical component from the original object must be selected.",
+    });
+  }
+
+  // Ingredient traceability (1->many and many->1 supported)
+  design.ingredients.forEach((ing, idx) => {
+    if (ing.isAdditionalExternalIngredient) {
+      if (!ing.creativeJustification?.trim() || !ing.externalIngredientApproved) {
+        errors.push({
+          code: "UNAPPROVED_EXTERNAL_INGREDIENT",
+          fieldPath: `ingredients[${idx}]`,
+          message: `Additional external ingredient "${ing.name}" requires creative justification and explicit creator approval.`,
+        });
+      }
+      return;
+    }
+
+    const validSources = ing.sourceComponentIds.filter((cid) => selectedCompIds.has(cid));
+    if (validSources.length === 0) {
+      errors.push({
+        code: "UNTRACED_INGREDIENT",
+        fieldPath: `ingredients[${idx}].sourceComponentIds`,
+        message: `Culinary equivalent "${ing.name}" must trace back to at least one selected component of ${design.heroObject.name}.`,
+      });
+    }
+  });
+
+  // Step lineage check
+  design.steps.forEach((step, idx) => {
+    const missingComps = step.inputComponentIds.filter((cid) => !selectedCompIds.has(cid));
+    const missingIngs = [...step.inputIngredientIds, ...step.outputIngredientIds].filter(
+      (iid) => !ingredientIds.has(iid),
+    );
+    if (missingComps.length > 0 || missingIngs.length > 0) {
+      errors.push({
+        code: "BROKEN_STEP_LINEAGE",
+        fieldPath: `steps[${idx}]`,
+        message: `Transformation step "${step.title}" references missing or deselected component/ingredient IDs.`,
+      });
+    }
+  });
+
+  if (!design.scenePlan || design.scenePlan.length === 0) {
+    errors.push({
+      code: "MISSING_SCENE_PLAN",
+      fieldPath: "scenePlan",
+      message: "Transformation design must include at least one planned ScenePlanUnit with GenerationClipPlan.",
+    });
+  }
+
+  // Uncertainty transparency check
+  let hasUnknownFields = false;
+  if (design.heroObject.confidence === "UNKNOWN_NEEDS_INPUT") {
+    hasUnknownFields = true;
+    warnings.push({
+      code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
+      fieldPath: "heroObject",
+      message: `Hero object "${design.heroObject.name}" has unverified properties requiring creator review.`,
+    });
+  }
+  selectedComponents.forEach((comp, idx) => {
+    if (comp.confidence === "UNKNOWN_NEEDS_INPUT") {
+      hasUnknownFields = true;
+      warnings.push({
+        code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
+        fieldPath: `components[${idx}]`,
+        message: `Component "${comp.name}" is marked UNKNOWN_NEEDS_INPUT and must be reviewed or edited before auto-approval.`,
+      });
+    }
+  });
+  design.ingredients.forEach((ing, idx) => {
+    if (ing.confidence === "UNKNOWN_NEEDS_INPUT") {
+      hasUnknownFields = true;
+      warnings.push({
+        code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
+        fieldPath: `ingredients[${idx}]`,
+        message: `Culinary equivalent "${ing.name}" is marked UNKNOWN_NEEDS_INPUT and requires creator confirmation.`,
+      });
+    }
+  });
+  if (design.dish.confidence === "UNKNOWN_NEEDS_INPUT") {
+    hasUnknownFields = true;
+    warnings.push({
+      code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
+      fieldPath: "dish",
+      message: "Proposed dish design is marked UNKNOWN_NEEDS_INPUT and requires creator review.",
+    });
+  }
+
+  // Contextual fictional safety check
+  const safetyIssues = validateFictionalSafety(design);
+  for (const si of safetyIssues) {
+    errors.push({
+      code: "FICTIONAL_SAFETY_VIOLATION",
+      fieldPath: si.fieldPath,
+      message: `${si.reason} ("${si.excerpt}")`,
+    });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    canAutoApprove: errors.length === 0 && !hasUnknownFields,
+    hasUnknownFields,
+    errors,
+    warnings,
+    safetyIssues,
+  };
+}
+
+function inferDishNameFromText(ideaText: string, heroName: string): string {
+  const lower = ideaText.toLowerCase();
+  if (/\bbiryani\b/i.test(lower)) return `${heroName} Fictional Dum Biryani`;
+  if (/\bsamosas?\b/i.test(lower)) return `${heroName} Fictional Crispy Samosas`;
+  if (/\bidiyappam|string\s*hoppers?\b/i.test(lower)) return `${heroName} Fictional Optical Idiyappam`;
+  if (/\bkothu|parotta\b/i.test(lower)) return `${heroName} Fictional Street Kothu Parotta`;
+  if (/\btempura\b/i.test(lower)) return `${heroName} Fictional Golden Tempura`;
+  if (/\bstir[\s-]?fry\b/i.test(lower)) return `${heroName} Fictional Wok Stir-Fry`;
+  if (/\bdosa\b/i.test(lower)) return `${heroName} Fictional Crispy Roast Dosa`;
+  return `${heroName} Surreal Gourmet Feast`;
+}
+
+/**
+ * Transparent deterministic discovery when no AI provider is configured.
+ * Explicitly separates REGISTRY_KNOWN, INFERRED, and UNKNOWN_NEEDS_INPUT fields.
+ */
+export function discoverTransformationDesignDeterministic(params: {
+  title?: string | null;
+  sourceIdea?: string | null;
+  targetRuntimeSeconds?: number | null;
+}): TransformationDesign {
+  const title = params.title || "";
+  const idea = params.sourceIdea || "";
+  const combined = `${title} ${idea}`.trim();
+
+  const entities = detectPhysicalEntities(title, idea);
+  const heroName =
+    entities.inedibleHeroObject ||
+    (title.replace(/^Episode\s*\d+\s*:?\s*/i, "").trim() || "Unspecified Physical Object");
+
+  const specs = resolveObjectComponentSpecs(heroName, idea);
+  const matchedRegistry = OBJECT_COMPONENT_REGISTRY.find(
+    (e) => e.category !== "GENERAL_PHYSICAL_OBJECT" && e.canonicalHeroName === specs.canonicalHeroName,
+  );
+  const isRegistryKnown = Boolean(matchedRegistry);
+  const dishName = inferDishNameFromText(combined, heroName);
+  const equipmentKit = resolveDishEquipmentKit({
+    dishName,
+    sourceIdea: idea,
+    heroObject: heroName,
+    isLargeObject: specs.isLargeObject,
+  });
+
+  const components: DiscoveredComponent[] = [];
+  const ingredients: CulinaryIngredient[] = [];
+  const steps: TransformationStep[] = [];
+
+  if (matchedRegistry && matchedRegistry.subComponents.length > 0) {
+    matchedRegistry.subComponents.slice(0, 4).forEach((sub, idx) => {
+      const compId = `comp_${idx + 1}`;
+      const ingId = `ing_${idx + 1}`;
+      const role: CulinaryRole =
+        idx === 0
+          ? "BASE"
+          : idx === 1
+          ? "PROTEIN_ANALOGUE"
+          : idx === 2
+          ? "SPICE_DUST"
+          : "GLAZE_SAUCE";
+
+      components.push({
+        id: compId,
+        name: sub.canonicalName,
+        shape: "Distinct manufactured geometry",
+        texture: sub.dimensionalAnchor,
+        material: "Authentic non-edible object material",
+        color: "Original hardware finish",
+        mechanicalProperty: "Rigid / separable sub-assembly",
+        isSelected: true,
+        extractionMethod: `Disassemble and separate ${sub.canonicalName} cleanly on the workbench`,
+        extractionTools: sub.extractionTools ?? matchedRegistry.subComponents[0]?.extractionTools ?? ["precision hand tools"],
+        confidence: "REGISTRY_KNOWN",
+      });
+
+      ingredients.push({
+        id: ingId,
+        name: `Fictional ${role.toLowerCase().replace(/_/g, " ")} analogue from ${sub.canonicalName}`,
+        culinaryRole: role,
+        sourceComponentIds: [compId],
+        isAdditionalExternalIngredient: false,
+        externalIngredientApproved: false,
+        visualStateAfterTransform: `Transformed ${sub.canonicalName} retaining recognizable object material`,
+        confidence: "INFERRED",
+      });
+    });
+  } else {
+    // Unfamiliar object: explicitly surface UNKNOWN_NEEDS_INPUT for creator review
+    components.push(
+      {
+        id: "comp_primary_housing",
+        name: `${heroName} — Primary Outer Shell / Frame (Please specify exact material)`,
+        shape: "UNKNOWN_NEEDS_INPUT — specify shape/dimensions",
+        texture: "UNKNOWN_NEEDS_INPUT — specify surface texture",
+        material: "UNKNOWN_NEEDS_INPUT — specify material (metal, wood, polymer, glass)",
+        color: "UNKNOWN_NEEDS_INPUT — specify primary color",
+        mechanicalProperty: "Separable outer shell or structural body",
+        isSelected: true,
+        extractionMethod: `Open and separate the outer housing of ${heroName} on workbench`,
+        extractionTools: ["precision spudger", "screwdriver / wrench"],
+        confidence: "UNKNOWN_NEEDS_INPUT",
+      },
+      {
+        id: "comp_internal_core",
+        name: `${heroName} — Internal Core Mechanism / Detail Parts (Please verify)`,
+        shape: "UNKNOWN_NEEDS_INPUT — specify internal part shapes",
+        texture: "UNKNOWN_NEEDS_INPUT — specify texture",
+        material: "UNKNOWN_NEEDS_INPUT — specify internal materials",
+        color: "UNKNOWN_NEEDS_INPUT — specify internal colors",
+        mechanicalProperty: "Fine internal mechanisms, fasteners, or fibers",
+        isSelected: true,
+        extractionMethod: `Extract and sort internal core parts from ${heroName}`,
+        extractionTools: ["titanium tweezers", "wire snips"],
+        confidence: "UNKNOWN_NEEDS_INPUT",
+      },
+    );
+
+    ingredients.push(
+      {
+        id: "ing_base_1",
+        name: `Fictional sculpted base pieces crafted from ${heroName} outer shell`,
+        culinaryRole: "BASE",
+        sourceComponentIds: ["comp_primary_housing"],
+        isAdditionalExternalIngredient: false,
+        externalIngredientApproved: false,
+        visualStateAfterTransform: "Uniform, glistening geometric visual pieces with original surface cues",
+        confidence: "UNKNOWN_NEEDS_INPUT",
+      },
+      {
+        id: "ing_garnish_2",
+        name: `Fictional crisp garnish & seasoning flecks crafted from ${heroName} internal core`,
+        culinaryRole: "GARNISH",
+        sourceComponentIds: ["comp_internal_core"],
+        isAdditionalExternalIngredient: false,
+        externalIngredientApproved: false,
+        visualStateAfterTransform: "Fine textured mechanical shavings and crisp metallic/polymer highlights",
+        confidence: "UNKNOWN_NEEDS_INPUT",
+      },
+    );
+  }
+
+  const allCompIds = components.map((c) => c.id);
+  const allIngIds = ingredients.map((i) => i.id);
+
+  steps.push(
+    {
+      id: "step_1",
+      order: 1,
+      stageType: "OBJECT_REVEAL",
+      title: "Object Reveal & Acoustic Hook",
+      station: "Butcher Block Workbench",
+      inputComponentIds: [allCompIds[0]],
+      inputIngredientIds: [],
+      outputIngredientIds: [],
+      method: `Place intact ${heroName} onto the workstation with a crisp acoustic impact so the audience immediately recognizes the original object`,
+      tools: ["black grip gloves"],
+      foleyCue: "Loud crisp placement thud on solid wood (*THUD*)",
+    },
+    {
+      id: "step_2",
+      order: 2,
+      stageType: "EXTRACT",
+      title: "Component Harvesting",
+      station: "Butcher Block Workbench",
+      inputComponentIds: allCompIds,
+      inputIngredientIds: [],
+      outputIngredientIds: [],
+      method: `Use specialized tools to cleanly disassemble ${heroName} and sort each physical component into prep bowls`,
+      tools: components[0]?.extractionTools || ["precision tools"],
+      foleyCue: "Mechanical latch snaps, fastener clicks, and metallic bowl clinks",
+    },
+    {
+      id: "step_3",
+      order: 3,
+      stageType: "TRANSFORM_PREP",
+      title: "Component-to-Ingredient Visual Transformation",
+      station: "Prep Station",
+      inputComponentIds: allCompIds,
+      inputIngredientIds: [],
+      outputIngredientIds: allIngIds,
+      method: `Shape, slice, or mill the harvested components into recognizable fictional culinary equivalents while preserving material identity`,
+      tools: [equipmentKit.prepTools],
+      foleyCue: "Rhythmic slicing, crisp mechanical grating, and fine surface fractures",
+    },
+    {
+      id: "step_4",
+      order: 4,
+      stageType: "COOK_SPECTACLE",
+      title: "Fictional Culinary Spectacle",
+      station: "Cook Station",
+      inputComponentIds: [],
+      inputIngredientIds: allIngIds,
+      outputIngredientIds: allIngIds,
+      method: `Visually toss and glaze the transformed components inside the ${equipmentKit.mainCookingVessel} as conceptual ASMR spectacle (fictional visual art only)`,
+      tools: [equipmentKit.utensils],
+      equipment: equipmentKit.mainCookingVessel,
+      foleyCue: "High-presence sizzling crackle, utensil clatter, and pressurized steam hiss",
+    },
+    {
+      id: "step_5",
+      order: 5,
+      stageType: "ASSEMBLE_PLATE",
+      title: "Final Dish Assembly",
+      station: "Plating Showcase",
+      inputComponentIds: [allCompIds[0]],
+      inputIngredientIds: allIngIds,
+      outputIngredientIds: allIngIds,
+      method: `Arrange the finished fictional ${dishName} onto ${equipmentKit.servingPlatter} beside an intact reference piece of ${heroName}`,
+      tools: [equipmentKit.utensils, equipmentKit.servingPlatter],
+      equipment: equipmentKit.servingPlatter,
+      foleyCue: "Crisp plating contact and soft steam whisper",
+    },
+    {
+      id: "step_6",
+      order: 6,
+      stageType: "FINAL_REVEAL",
+      title: "Hero Visual Reveal",
+      station: "Plating Showcase",
+      inputComponentIds: [allCompIds[0]],
+      inputIngredientIds: allIngIds,
+      outputIngredientIds: [],
+      method: `Present the completed conceptual artwork ${dishName} in macro focus, showing clear origin traceability back to ${heroName}, followed by a calm visual nod (strictly zero eating or tasting)`,
+      tools: ["black grip gloves"],
+      foleyCue: "Tactile crisp crust flex and soft ambient fade",
+    },
+  );
+
+  const dish: ProposedDishDesign = {
+    dishName,
+    culinaryConcept: `Surreal fictional culinary transformation turning ${heroName} components into ${dishName} while keeping every visual element traceable to the original hardware.`,
+    finalVisualAppearance: `Glistening plated ${dishName} on ${equipmentKit.servingPlatter}, preserving authentic textures of ${components.map((c) => c.name).join(", ")} flanked by intact ${heroName} proof.`,
+    servingPlatter: equipmentKit.servingPlatter,
+    equipmentKit,
+    confidence: isRegistryKnown ? "INFERRED" : "UNKNOWN_NEEDS_INPUT",
+  };
+
+  const draft: TransformationDesign = {
+    version: 1,
+    heroObject: {
+      name: heroName,
+      originContext: matchedRegistry?.nativeOriginHabitat || "UNKNOWN_NEEDS_INPUT — specify origin workshop or environment",
+      confidence: isRegistryKnown ? "REGISTRY_KNOWN" : "UNKNOWN_NEEDS_INPUT",
+    },
+    components,
+    ingredients,
+    steps,
+    scenePlan: [],
+    dish,
+    safetyPolicy: {
+      conceptualArtOnly: true,
+      prohibitRealWorldHeatingOrConsumptionInstructions: true,
+      forbidEatingOrTastingActions: true,
+      safetyStatement: DEFAULT_INEDIBLE_SAFETY_STATEMENT,
+    },
+  };
+
+  draft.scenePlan = planScenesAndClipsFromTransformation(draft, {
+    targetRuntimeSeconds: params.targetRuntimeSeconds ?? 40,
+  });
+
+  return withDesignHash(draft);
+}
+
+const AiDiscoveryResponseSchema = z.object({
+  heroObject: HeroObjectSpecSchema,
+  components: z.array(DiscoveredComponentSchema).min(1),
+  ingredients: z.array(CulinaryIngredientSchema).min(1),
+  steps: z.array(TransformationStepSchema).min(1),
+  dish: ProposedDishDesignSchema,
+});
+
+/**
+ * Discovers an Object-to-Dish TransformationDesign using the configured AI text provider,
+ * falling back transparently to deterministic discovery if no provider is configured or fails.
+ */
+export async function discoverTransformationDesign(params: {
+  title?: string | null;
+  sourceIdea?: string | null;
+  targetRuntimeSeconds?: number | null;
+  provider?: TextGenerationProvider | null;
+  modelId?: string | null;
+}): Promise<{ design: TransformationDesign; usedAI: boolean }> {
+  const deterministic = discoverTransformationDesignDeterministic(params);
+  if (!params.provider || !params.modelId) {
+    return { design: deterministic, usedAI: false };
+  }
+
+  try {
+    const res = await params.provider.generateStructured({
+      modelId: params.modelId,
+      systemPrompt: `You are a surreal visual production designer for "The Inedible Kitchen" — a conceptual AI art & ASMR visual channel.
+CRITICAL RULES:
+1. Analyze the original object's real physical components (shape, texture, material, color, mechanical properties).
+2. Map each selected component to an imaginative, fictional culinary equivalent so the final dish clearly traces back to the original object.
+3. Do NOT casually introduce unrelated ordinary grocery food ingredients; if an external binding element is truly needed, set isAdditionalExternalIngredient: true with creativeJustification.
+4. FICTIONAL VISUAL ART ONLY: Never generate real-world instructions for preparing, heating, tasting, biting, chewing, or ingesting non-edible materials.
+5. Support 1-to-many and many-to-1 mappings via sourceComponentIds[].
+6. Tag confidence accurately as "REGISTRY_KNOWN", "INFERRED", or "UNKNOWN_NEEDS_INPUT".
+Return JSON matching the requested schema.`,
+      userPrompt: `Design an Object-to-Dish Transformation graph for:
+Title: "${params.title || "Untitled Inedible Episode"}"
+Concept / Idea: "${params.sourceIdea || params.title || ""}"
+Target Runtime: ${params.targetRuntimeSeconds ?? 40}s
+
+Seed reference components detected:
+${JSON.stringify(deterministic.components, null, 2)}
+
+Return JSON with keys: heroObject, components, ingredients, steps, dish.`,
+      schema: AiDiscoveryResponseSchema,
+    });
+
+    const candidate: TransformationDesign = {
+      version: 1,
+      heroObject: res.data.heroObject,
+      components: res.data.components,
+      ingredients: res.data.ingredients,
+      steps: res.data.steps,
+      scenePlan: [],
+      dish: res.data.dish,
+      safetyPolicy: {
+        conceptualArtOnly: true,
+        prohibitRealWorldHeatingOrConsumptionInstructions: true,
+        forbidEatingOrTastingActions: true,
+        safetyStatement: DEFAULT_INEDIBLE_SAFETY_STATEMENT,
+      },
+    };
+    candidate.scenePlan = planScenesAndClipsFromTransformation(candidate, {
+      targetRuntimeSeconds: params.targetRuntimeSeconds ?? 40,
+    });
+
+    return { design: withDesignHash(candidate), usedAI: true };
+  } catch {
+    return { design: deterministic, usedAI: false };
+  }
+}
+
+export function formatTransformationSummaryText(design: TransformationDesign): string {
+  const compLines = design.components
+    .filter((c) => c.isSelected)
+    .map((c) => `- ${c.name} [${c.material}, ${c.color}] (${c.confidence}) -> ${c.extractionMethod}`)
+    .join("\n");
+  const ingLines = design.ingredients
+    .map((i) => `- ${i.name} [${i.culinaryRole}] <- ${i.sourceComponentIds.join(", ") || "External"}`)
+    .join("\n");
+  const clipCount = design.scenePlan.reduce((sum, s) => sum + s.clipUnits.length, 0);
+
+  return [
+    `HERO OBJECT: ${design.heroObject.name}`,
+    `PROPOSED DISH: ${design.dish.dishName}`,
+    `CONCEPT: ${design.dish.culinaryConcept}`,
+    `SAFETY: ${design.safetyPolicy.safetyStatement}`,
+    `\nSELECTED COMPONENTS:\n${compLines}`,
+    `\nFICTIONAL CULINARY EQUIVALENTS:\n${ingLines}`,
+    `\nPLANNED SCENES / CLIPS: ${design.scenePlan.length} scenes, ${clipCount} recommended generation clips`,
+  ].join("\n");
+}

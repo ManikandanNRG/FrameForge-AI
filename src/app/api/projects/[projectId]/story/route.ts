@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { enqueue } from "@/lib/jobs/queue";
 import { runJobsInBackground } from "@/lib/jobs/run-inline";
+import { resolveTextProvider } from "@/lib/providers/resolve";
+import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
 
 /** GET — retrieve all story artifacts and their current versions. */
 export const GET = apiHandler(async (_req, ctx) => {
@@ -132,6 +134,7 @@ export const GET = apiHandler(async (_req, ctx) => {
 const generateSchema = z.object({
   modelId:  z.string().optional(),
   useMock:  z.boolean().optional(),
+  autoApproveTransformation: z.boolean().optional(),
 });
 
 /** POST /generate — enqueue a STORY generation job. */
@@ -144,7 +147,27 @@ export const POST = apiHandler(async (req, ctx) => {
 
   const parsed = generateSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("Invalid request");
-  const { modelId = "gpt-4o-mini", useMock = false } = parsed.data;
+  const { modelId = "gpt-4o-mini", useMock = false, autoApproveTransformation = false } = parsed.data;
+
+  let gateProvider = null;
+  let gateModelId: string | null = modelId;
+  if (autoApproveTransformation) {
+    try {
+      const resolved = await resolveTextProvider(ownerId, useMock);
+      gateProvider = resolved.provider;
+      gateModelId = resolved.modelId;
+    } catch {
+      // Fall back to deterministic discovery validation inside the gate
+    }
+  }
+
+  await enforceTransformationGateForProject({
+    projectId: project.id,
+    userId: ownerId,
+    autoApproveRequested: autoApproveTransformation,
+    provider: gateProvider,
+    modelId: gateModelId,
+  });
 
   // Check a provider is configured (unless mock)
   if (!useMock) {

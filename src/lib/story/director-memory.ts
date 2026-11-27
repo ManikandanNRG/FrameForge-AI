@@ -10,6 +10,7 @@ import type {
   DirectorAction,
   ProposedEpisodePlan,
 } from "./chat-director";
+import { TransformationDesignSchema } from "@/lib/workflows/inedible/transformation-graph";
 
 export type ThreadScope = "STUDIO" | "PROJECT";
 
@@ -72,6 +73,7 @@ export const chatApprovePlanSchema = z.object({
       servingPlatter: z.string().optional(),
     })
     .optional(),
+  transformationDesign: TransformationDesignSchema.optional(),
 });
 
 export const chatPostSchema = z.object({

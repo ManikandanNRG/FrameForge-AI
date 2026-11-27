@@ -3,6 +3,9 @@ import { prisma } from "@/lib/db/client";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { generateStory } from "@/lib/story/service";
 import type { ProjectBrief } from "@/lib/story/prompts";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
+import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
 
 export async function storyHandler(job: GenerationJob): Promise<{ ok: true }> {
   const payload = JSON.parse(job.requestPayload || "{}") as {
@@ -10,10 +13,24 @@ export async function storyHandler(job: GenerationJob): Promise<{ ok: true }> {
   };
   const { projectId, useMock = false } = payload;
 
-  const project = await prisma.project.findUnique({ where: { id: projectId } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    include: { series: true },
+  });
   if (!project) throw new Error(`Project not found: ${projectId}`);
 
   const { provider, modelId } = await resolveTextProvider(project.ownerId, useMock);
+
+  let transformationSummary: string | undefined;
+  let fictionalSafetyStatement: string | undefined;
+  const resolvedProfile = resolveProjectCreativeProfile(project, project.series);
+  if (resolvedProfile.module.id === "inedible-kitchen") {
+    const state = await getTransformationArtifactState(projectId);
+    if (state.isLatestVersionApproved && state.design) {
+      transformationSummary = formatTransformationSummaryText(state.design);
+      fictionalSafetyStatement = state.design.safetyPolicy.safetyStatement;
+    }
+  }
 
   const brief: ProjectBrief = {
     title:                project.title,
@@ -26,6 +43,8 @@ export async function storyHandler(job: GenerationJob): Promise<{ ok: true }> {
     targetRuntimeSeconds: project.targetRuntime || 60,
     audience:             project.audience ?? undefined,
     storyLanguage:        project.storyLanguage,
+    transformationSummary,
+    fictionalSafetyStatement,
   };
 
   await generateStory(provider, modelId, projectId, brief, job.id);

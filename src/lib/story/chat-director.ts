@@ -20,6 +20,10 @@ import {
   createSeriesEpisode,
   reviseSeriesEpisodeInPlace,
 } from "@/lib/series/episode-service";
+import {
+  discoverTransformationDesignDeterministic,
+  type TransformationDesign,
+} from "@/lib/workflows/inedible/transformation-graph";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
 import { z } from "zod";
@@ -71,6 +75,7 @@ export interface ProposedEpisodePlan {
   targetProjectId?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
+  transformationDesign?: TransformationDesign;
 }
 
 export interface DirectorAction {
@@ -89,6 +94,7 @@ export interface DirectorAction {
   dishName?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
+  transformationDesign?: TransformationDesign;
   targetProjectId?: string;
   proposedEpisodePlan?: ProposedEpisodePlan;
   details?: string;
@@ -199,6 +205,8 @@ async function createEpisodeFromDirectorAction({
     comparisonTable: action.comparisonTable,
     equipmentKit: action.equipmentPlan,
     sceneCount: action.sceneCount,
+    transformationDesign: action.transformationDesign,
+    transformationApproved: Boolean(action.transformationDesign),
   });
 
   if (!episode) return {};
@@ -314,6 +322,8 @@ export async function executeDirectorActions(
         comparisonTable: act.comparisonTable,
         equipmentKit: act.equipmentPlan,
         sceneCount: act.sceneCount,
+        transformationDesign: act.transformationDesign,
+        transformationApproved: Boolean(act.transformationDesign),
       });
 
       executed.push({
@@ -627,6 +637,14 @@ function buildHeuristicEpisodeProposal(
       sceneCount,
       comparisonTable,
       equipmentPlan,
+      transformationDesign: discoverTransformationDesignDeterministic({
+        title: `Episode ${episodeNumber}: Cricket Bat & Leather Ball Feast (ASMR)`,
+        sourceIdea: `The Shadow Alchemist transforms a vintage English willow cricket bat and stitched red leather cricket ball into ${dishName}.`,
+        targetRuntimeSeconds: targetRuntime,
+        dishNameOverride: dishName,
+        comparisonTable,
+        equipmentKit: equipmentPlan,
+      }),
     };
 
     const reply = `Great idea! Before I update **Episode ${episodeNumber}**, let's align on the dish, authentic cooking vessels, and equipment first:
@@ -715,6 +733,14 @@ Would you like to change the dish, swap any components in the table, or adjust t
     sceneCount,
     comparisonTable,
     equipmentPlan,
+    transformationDesign: discoverTransformationDesignDeterministic({
+      title: `Episode ${episodeNumber}: ${formattedSubject} Feast (ASMR)`,
+      sourceIdea: `The Shadow Alchemist transforms ${subject} into ${dishName}.`,
+      targetRuntimeSeconds: targetRuntime,
+      dishNameOverride: dishName,
+      comparisonTable,
+      equipmentKit: equipmentPlan,
+    }),
   };
 
   const reply = `Let's plan **Episode ${episodeNumber}** together before creating any files:
@@ -912,6 +938,7 @@ export async function handleDirectorChat({
         dishName: planToCreate.dishName,
         comparisonTable: planToCreate.comparisonTable,
         equipmentPlan: planToCreate.equipmentPlan,
+        transformationDesign: planToCreate.transformationDesign,
         episodeNumber: planToCreate.episodeNumber,
         targetRuntime: planToCreate.targetRuntime,
         sceneCount: planToCreate.sceneCount,
@@ -925,6 +952,7 @@ export async function handleDirectorChat({
         dishName: planToCreate.dishName,
         comparisonTable: planToCreate.comparisonTable,
         equipmentPlan: planToCreate.equipmentPlan,
+        transformationDesign: planToCreate.transformationDesign,
         episodeNumber: planToCreate.episodeNumber,
         targetRuntime: planToCreate.targetRuntime,
         sceneCount: planToCreate.sceneCount,
@@ -1222,6 +1250,14 @@ Return valid JSON:
             ...res.data.proposedEpisodePlan,
             targetRuntime: adjustedRuntime,
             ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+            transformationDesign: discoverTransformationDesignDeterministic({
+              title: res.data.proposedEpisodePlan.title,
+              sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+              targetRuntimeSeconds: adjustedRuntime,
+              dishNameOverride: res.data.proposedEpisodePlan.dishName,
+              comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
+              equipmentKit: res.data.proposedEpisodePlan.equipmentPlan,
+            }),
             mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
             ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
           };

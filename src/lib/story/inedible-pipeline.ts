@@ -7,6 +7,10 @@
  */
 
 import { resolveObjectComponentSpecs } from "./world-engine";
+import {
+  formatTransformationSummaryText,
+  type TransformationDesign,
+} from "@/lib/workflows/inedible/transformation-graph";
 
 export interface InedibleSceneTemplate {
   num: number;
@@ -111,6 +115,144 @@ export interface InediblePipelineResult {
   equipmentKit: DishEquipmentKit;
 }
 
+function stageCameraDefaults(stageType: string): {
+  shotSize: string;
+  cameraMovement: string;
+} {
+  switch (stageType) {
+    case "OBJECT_REVEAL":
+    case "EXTRACT":
+      return {
+        shotSize: "Extreme Close-Up Macro",
+        cameraMovement: "Rapid Top-Down Macro Snap",
+      };
+    case "TRANSFORM_PREP":
+      return {
+        shotSize: "Macro Close-Up 45-Degree",
+        cameraMovement: "Dynamic Macro Glide",
+      };
+    case "COOK_SPECTACLE":
+      return {
+        shotSize: "Macro Close-Up 45-Degree",
+        cameraMovement: "Low Angle Oil Surface Push",
+      };
+    case "ASSEMBLE_PLATE":
+      return {
+        shotSize: "Top-Down Flat Lay",
+        cameraMovement: "Rapid Dynamic Macro Pan",
+      };
+    case "FINAL_REVEAL":
+    default:
+      return {
+        shotSize: "Extreme Close-Up to Medium Up-Tilt",
+        cameraMovement: "Macro Pull and Slow Tilt Up",
+      };
+  }
+}
+
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem.toString().padStart(2, "0")}`;
+}
+
+/**
+ * Generates dynamic, traceable scenes from an approved TransformationDesign
+ * rather than fixed scene-count templates. Preserves station focus, step ordering,
+ * equipment kit, and FictionalSafetyPolicy.
+ */
+export function generateScenesFromTransformationDesign(
+  design: TransformationDesign,
+  params: {
+    studioEnvironment: string;
+    targetRuntime: number;
+    episodeNumber?: number;
+    seriesTitle?: string;
+  },
+): InediblePipelineResult {
+  const {
+    studioEnvironment,
+    targetRuntime,
+    episodeNumber = 1,
+    seriesTitle = "The Shadow Alchemist — Inedible ASMR",
+  } = params;
+
+  const totalPlanDuration =
+    design.scenePlan.reduce((sum, u) => sum + (u.estimatedDurationSeconds || 0), 0) ||
+    design.scenePlan.length * 4 ||
+    targetRuntime;
+
+  const stepMap = new Map(design.steps.map((s) => [s.id, s]));
+  const totalUnits = design.scenePlan.length;
+
+  let cursorSec = 0;
+  const scenes: InedibleSceneTemplate[] = design.scenePlan.map((unit, idx) => {
+    const isLast = idx === totalUnits - 1;
+    const rawDuration = isLast
+      ? Math.max(2, targetRuntime - cursorSec)
+      : Math.max(
+          2,
+          Math.round((unit.estimatedDurationSeconds / totalPlanDuration) * targetRuntime),
+        );
+    const startClock = formatClock(cursorSec);
+    const endClock = formatClock(isLast ? targetRuntime : cursorSec + rawDuration);
+    cursorSec += rawDuration;
+
+    const unitSteps = unit.transformationStepIds
+      .map((id) => stepMap.get(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+    const stepStageType = unitSteps[0]?.stageType ?? (isLast ? "FINAL_REVEAL" : "TRANSFORM_PREP");
+    const cam = stageCameraDefaults(stepStageType);
+
+    const stepMethods = unitSteps.map((s) => s.method).join(" -> ");
+    const stepTools = Array.from(
+      new Set(unitSteps.flatMap((s) => s.tools).filter(Boolean)),
+    ).join(", ");
+    const stepFoley = unitSteps.map((s) => s.foleyCue).filter(Boolean).join("; ");
+
+    const finalFlourish = isLast
+      ? ` Plated on ${design.dish.servingPlatter}: ${design.dish.finalVisualAppearance}. Camera tilts up to [@TheShadowAlchemist] in brass goggles and matte-black tactical mask flashing a sharp confident thumbs-up. Conceptual artwork & ASMR only (${design.safetyPolicy.safetyStatement}). Zero eating or biting.`
+      : "";
+
+    const action = `[${startClock}] Inside the bright open-daylight ${studioEnvironment} at the ${unit.station}, black-gloved hands execute ${unit.visualActionSummary}${
+      stepMethods ? ` Method: ${stepMethods}.` : ""
+    }${stepTools ? ` Tools & vessel: ${stepTools}.` : ""} 90% screen real estate filled in tactile macro clarity.${finalFlourish}`;
+
+    return {
+      num: unit.sceneNumber,
+      heading: `INT. ${unit.station.toUpperCase()} - ${unit.heading.toUpperCase()} (${startClock} - ${endClock})`,
+      action,
+      shotSize: cam.shotSize,
+      cameraMovement: cam.cameraMovement,
+      foley: `Binaural ASMR Foley: ${stepFoley || "Crisp close-mic culinary craft acoustics"}. Pure acoustic Foley, zero speech, zero music.`,
+      estimatedDurationSeconds: rawDuration,
+    };
+  });
+
+  const selectedComponentNames = design.components
+    .filter((c) => c.isSelected)
+    .map((c) => c.name)
+    .join(", ");
+  const ingredientNames = design.ingredients.map((i) => i.name).join(", ");
+
+  const logline = `In a ${targetRuntime}-second ASMR showcase, a masked artisan chef transforms an authentic ${design.heroObject.name} (${selectedComponentNames}) into ${design.dish.dishName}.`;
+  const premise = `Episode ${episodeNumber} of ${seriesTitle}: ${targetRuntime}s Transformation Pipeline (${scenes.length} Scenes · ${design.scenePlan.reduce((acc, u) => acc + u.clipUnits.length, 0)} Clip Units). Harvested components are transformed into ${ingredientNames} and plated cleanly as ${design.dish.dishName}.`;
+  const synopsis = `${formatTransformationSummaryText(design)}\n\nSafety Notice: ${design.safetyPolicy.safetyStatement}`;
+
+  const thumbnailPrompt = `Viral YouTube Shorts & 16:9 split-screen thumbnail. Left side (50%): Extreme macro close-up of authentic ${design.heroObject.name} on natural light-oak workbench under crisp 5600K daylight. Right side (50%): High-saturation culinary macro showcase of ${design.dish.dishName} (${design.dish.finalVisualAppearance}) plated on ${design.dish.servingPlatter} with rising aromatic steam. [@TheShadowAlchemist] in brass goggles and matte-black mask flashes a confident thumbs-up in open background. Razor-sharp 8K focus, zero on-screen text, zero watermarks.`;
+
+  return {
+    logline,
+    premise,
+    synopsis,
+    scenes,
+    thumbnailPrompt,
+    equipmentKit: design.dish.equipmentKit,
+  };
+}
+
 export function generateInediblePipelineScenes(params: {
   heroObject: string;
   sourceIdea: string;
@@ -122,7 +264,25 @@ export function generateInediblePipelineScenes(params: {
   comparisonTable?: InedibleComparisonRow[];
   equipmentKit?: Partial<DishEquipmentKit>;
   sceneCount?: number;
+  transformationDesign?: TransformationDesign;
 }): InediblePipelineResult {
+  const hasExplicitLegacyExpandedOverride =
+    typeof params.sceneCount === "number" &&
+    params.sceneCount >= 6 &&
+    Boolean(params.comparisonTable && params.comparisonTable.length > 0);
+  if (
+    params.transformationDesign &&
+    params.transformationDesign.scenePlan.length > 0 &&
+    !hasExplicitLegacyExpandedOverride
+  ) {
+    return generateScenesFromTransformationDesign(params.transformationDesign, {
+      studioEnvironment: params.studioEnvironment,
+      targetRuntime: params.targetRuntime,
+      episodeNumber: params.episodeNumber,
+      seriesTitle: params.seriesTitle,
+    });
+  }
+
   const {
     heroObject,
     sourceIdea,

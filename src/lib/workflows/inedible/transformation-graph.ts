@@ -621,6 +621,20 @@ export function discoverTransformationDesignDeterministic(params: {
   title?: string | null;
   sourceIdea?: string | null;
   targetRuntimeSeconds?: number | null;
+  dishNameOverride?: string | null;
+  comparisonTable?: Array<{
+    realElement: string;
+    inedibleCounterpart: string;
+    cookingMethod: string;
+    cookingVessel?: string;
+  }>;
+  equipmentKit?: {
+    prepTools?: string;
+    searingVessel?: string;
+    mainCookingVessel?: string;
+    utensils?: string;
+    servingPlatter?: string;
+  };
 }): TransformationDesign {
   const title = params.title || "";
   const idea = params.sourceIdea || "";
@@ -635,14 +649,23 @@ export function discoverTransformationDesignDeterministic(params: {
   const matchedRegistry = OBJECT_COMPONENT_REGISTRY.find(
     (e) => e.category !== "GENERAL_PHYSICAL_OBJECT" && e.canonicalHeroName === specs.canonicalHeroName,
   );
+  const hasComparisonTable = Boolean(params.comparisonTable && params.comparisonTable.length > 0);
   const isRegistryKnown = Boolean(matchedRegistry);
-  const dishName = inferDishNameFromText(combined, heroName);
-  const equipmentKit = resolveDishEquipmentKit({
+  const dishName =
+    params.dishNameOverride?.trim() || inferDishNameFromText(combined, heroName);
+  const defaultKit = resolveDishEquipmentKit({
     dishName,
     sourceIdea: idea,
     heroObject: heroName,
     isLargeObject: specs.isLargeObject,
   });
+  const equipmentKit = {
+    prepTools: params.equipmentKit?.prepTools?.trim() || defaultKit.prepTools,
+    searingVessel: params.equipmentKit?.searingVessel?.trim() || defaultKit.searingVessel,
+    mainCookingVessel: params.equipmentKit?.mainCookingVessel?.trim() || defaultKit.mainCookingVessel,
+    utensils: params.equipmentKit?.utensils?.trim() || defaultKit.utensils,
+    servingPlatter: params.equipmentKit?.servingPlatter?.trim() || defaultKit.servingPlatter,
+  };
 
   const components: DiscoveredComponent[] = [];
   const ingredients: CulinaryIngredient[] = [];
@@ -683,6 +706,44 @@ export function discoverTransformationDesignDeterministic(params: {
         isAdditionalExternalIngredient: false,
         externalIngredientApproved: false,
         visualStateAfterTransform: `Transformed ${sub.canonicalName} retaining recognizable object material`,
+        confidence: "INFERRED",
+      });
+    });
+  } else if (hasComparisonTable && params.comparisonTable) {
+    params.comparisonTable.slice(0, 4).forEach((row, idx) => {
+      const compId = `comp_${idx + 1}`;
+      const ingId = `ing_${idx + 1}`;
+      const role: CulinaryRole =
+        idx === 0
+          ? "BASE"
+          : idx === 1
+          ? "PROTEIN_ANALOGUE"
+          : idx === 2
+          ? "SPICE_DUST"
+          : "GLAZE_SAUCE";
+
+      components.push({
+        id: compId,
+        name: row.inedibleCounterpart,
+        shape: "Physical hardware assembly",
+        texture: "Distinct mechanical surface",
+        material: "Authentic non-edible object material",
+        color: "Original object finish",
+        mechanicalProperty: "Separable physical component",
+        isSelected: true,
+        extractionMethod: row.cookingMethod,
+        extractionTools: [row.cookingVessel || equipmentKit.prepTools],
+        confidence: "INFERRED",
+      });
+
+      ingredients.push({
+        id: ingId,
+        name: row.realElement,
+        culinaryRole: role,
+        sourceComponentIds: [compId],
+        isAdditionalExternalIngredient: false,
+        externalIngredientApproved: false,
+        visualStateAfterTransform: `Transformed ${row.inedibleCounterpart} into visual analogue of ${row.realElement}`,
         confidence: "INFERRED",
       });
     });

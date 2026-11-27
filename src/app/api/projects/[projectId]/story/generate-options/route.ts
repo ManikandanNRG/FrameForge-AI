@@ -6,11 +6,14 @@ import { requireUserId } from "@/lib/auth/session";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { TwoStoryOptionsSchema } from "@/lib/story/schemas";
 import { logger } from "@/lib/logger";
+import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
+import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
 
 const requestSchema = z.object({
   idea: z.string().optional(),
   instructions: z.string().optional(),
   useMock: z.boolean().optional(),
+  autoApproveTransformation: z.boolean().optional(),
 });
 
 export const POST = apiHandler(async (req, ctx) => {
@@ -39,6 +42,21 @@ export const POST = apiHandler(async (req, ctx) => {
   }
 
   const { provider, modelId } = await resolveTextProvider(ownerId, parsed.data.useMock || false);
+
+  const gateResult = await enforceTransformationGateForProject({
+    projectId: project.id,
+    userId: ownerId,
+    autoApproveRequested: parsed.data.autoApproveTransformation,
+    provider,
+    modelId,
+  });
+
+  const approvedTransformationDirective =
+    gateResult.required && gateResult.design
+      ? `\nAPPROVED TRANSFORMATION DESIGN & FICTIONAL SAFETY POLICY (MANDATORY):\n${formatTransformationSummaryText(
+          gateResult.design,
+        )}\nSAFETY MANDATE: ${gateResult.design.safetyPolicy.safetyStatement}\nNever generate real-world cooking/heating/consumption instructions for non-edible objects, and strictly forbid depicting anyone eating or tasting non-edible items.\n`
+      : "";
 
   const characterGuide = project.productionAssets.map(c => {
     let attr: any = {};
@@ -128,7 +146,7 @@ CRITICAL QUALITY RULES FOR VIRAL ENGAGEMENT:
    - Strictly forbid animals hitched behind or at the rear of a vehicle, or appearing on both front and back ends.
 
 Characters to weave in:
-${characterGuide || "- Authentic regional characters appropriate to the story world."}`;
+${characterGuide || "- Authentic regional characters appropriate to the story world."}${approvedTransformationDirective}`;
 
   const userPrompt = `Analyze this story idea and develop two distinctly different full story options tailored to it:
 "${storyIdea}"

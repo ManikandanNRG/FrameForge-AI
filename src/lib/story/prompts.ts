@@ -15,6 +15,8 @@ export interface ProjectBrief {
   targetRuntimeSeconds?: number;
   audience?: string;
   storyLanguage: string;
+  transformationSummary?: string;
+  fictionalSafetyStatement?: string;
 }
 
 function styleNote(style: string): string {
@@ -100,6 +102,13 @@ export function systemPrompt(brief: ProjectBrief): string {
      * PURE BINAURAL ASMR: Dialogue and voiceover must be strictly empty strings (""). Pure Foley acoustics: sharp knife chops, plastic snaps, oil sizzle crackles, crunch pulls.
      * VIRAL CLIMAX: Final scene must showcase the hero cross-section crunch pull & confident chef nod / thumbs-up to camera. No on-screen text overlays.` : "";
 
+  const transformationLock = brief.transformationSummary
+    ? `\n\n7. APPROVED TRANSFORMATION DESIGN & FICTIONAL SAFETY POLICY (MANDATORY):\n${brief.transformationSummary}\nSAFETY MANDATE: ${
+        brief.fictionalSafetyStatement ||
+        "CONCEPTUAL ARTWORK & ASMR ENTERTAINMENT ONLY — INEDIBLE. DO NOT INGEST OR ATTEMPT AT HOME."
+      }\nNever generate real-world cooking/heating/consumption instructions for non-edible objects, and strictly forbid depicting anyone eating, biting, or tasting non-edible ingredients.`
+    : "";
+
   return `You are a world-class screenwriter and narrative director specialising in ${styleNote(brief.visualStyle)} cinema.
 Film Idea: "${brief.sourceIdea}"
 Genre: ${brief.genre ?? "unspecified"} | Tone: ${brief.tone ?? "unspecified"}
@@ -110,7 +119,7 @@ Visual style: ${styleNote(brief.visualStyle)} — keep all visual elements consi
 CRITICAL MULTI-LINGUAL & SCRIPT RULES:
 1. DIALOGUE & VOICEOVER NARRATION: MUST be written in the specified target language: "${brief.storyLanguage}" (e.g., if Tamil, write authentic Tamil lines in Tamil script; if Hindi, write in Devanagari script; if English, write in English). For PURE_ASMR_FOLEY, dialogue and voiceover must be empty strings.
 2. VISUAL ACTION LINES & CAMERA CONTEXT: Keep visual descriptions in clear, vivid cinematic English so downstream AI video generators (Google Flow / Veo, Kling, Sora) understand the visuals, character actions, and camera movements with 100% precision.
-3. Return valid JSON only. No prose outside JSON.${culinaryRules}`;
+3. Return valid JSON only. No prose outside JSON.${culinaryRules}${transformationLock}`;
 }
 
 export function loglinePrompt(): string {

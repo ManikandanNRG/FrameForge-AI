@@ -78,6 +78,12 @@ interface ProposedEpisodePlan {
   targetProjectId?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
+  transformationDesign?: {
+    heroObject?: { name?: string };
+    components?: Array<{ name?: string; isSelected?: boolean }>;
+    ingredients?: Array<{ name?: string }>;
+    scenePlan?: Array<{ sceneNumber?: number; clipUnits?: unknown[] }>;
+  };
 }
 
 interface ChatMessage {
@@ -786,6 +792,33 @@ export function AiDirectorChatDrawer({
                           <div className="text-xs font-bold text-white">
                             {m.proposedEpisodePlan!.dishName}
                           </div>
+                          {m.proposedEpisodePlan!.transformationDesign && (() => {
+                            const td = m.proposedEpisodePlan!.transformationDesign!;
+                            const selectedCount = (td.components || []).filter((c) => c.isSelected !== false).length;
+                            const ingredientCount = (td.ingredients || []).length;
+                            const sceneCount = (td.scenePlan || []).length;
+                            const clipCount = (td.scenePlan || []).reduce(
+                              (sum, s) => sum + ((s.clipUnits || []).length || 1),
+                              0,
+                            );
+                            return (
+                              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                                {td.heroObject?.name && (
+                                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200">
+                                    Object: {td.heroObject.name}
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">
+                                  {selectedCount} components → {ingredientCount} ingredients
+                                </span>
+                                {sceneCount > 0 && (
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                    {sceneCount} scenes · {clipCount} clip units
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                           {m.proposedEpisodePlan!.equipmentPlan?.mainCookingVessel && (
                             <div className="text-[11px] text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800 space-y-0.5">
                               {m.proposedEpisodePlan!.equipmentPlan.searingVessel && (

@@ -14,6 +14,13 @@ import {
   getTransformationArtifactState,
   saveTransformationDraftVersion,
 } from "@/lib/workflows/inedible/transformation-service";
+import {
+  generateInediblePipelineScenes,
+  generateScenesFromTransformationDesign,
+} from "@/lib/story/inedible-pipeline";
+import { createSeriesEpisode } from "@/lib/series/episode-service";
+import { systemPrompt } from "@/lib/story/prompts";
+import { executeDirectorActions } from "@/lib/story/chat-director";
 
 describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Approval", () => {
   let ownerId = "";
@@ -375,5 +382,98 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
     });
     expect(ghibliGate.required).toBe(false);
     expect(ghibliGate.authorized).toBe(true);
+  });
+
+  it("derives dynamic pipeline scenes from TransformationDesign without hardcoded scene counts and enforces prompt safety", () => {
+    const design = discoverTransformationDesignDeterministic({
+      title: "Mechanical Keyboard Ramen",
+      sourceIdea: "Transform a gaming mechanical keyboard into noodles",
+      targetRuntimeSeconds: 30,
+    });
+
+    const pipeline = generateScenesFromTransformationDesign(design, {
+      studioEnvironment: "bright oak artisan kitchen workstation",
+      targetRuntime: 30,
+      episodeNumber: 3,
+      seriesTitle: "Test Inedible Series",
+    });
+
+    expect(pipeline.scenes.length).toBe(design.scenePlan.length);
+    const wrapped = generateInediblePipelineScenes({
+      heroObject: design.heroObject.name,
+      sourceIdea: "Transform a gaming mechanical keyboard into noodles",
+      studioEnvironment: "bright oak artisan kitchen workstation",
+      targetRuntime: 30,
+      transformationDesign: design,
+    });
+    expect(wrapped.scenes.length).toBe(design.scenePlan.length);
+
+    const sysPrompt = systemPrompt({
+      title: "Keyboard Ramen",
+      sourceIdea: "Mechanical keyboard into noodles",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogueMode: "PURE_ASMR_FOLEY",
+      targetRuntimeMinutes: 1,
+      targetRuntimeSeconds: 30,
+      storyLanguage: "English",
+      transformationSummary: "Keyboard -> Keycaps -> Glazed Bowl",
+      fictionalSafetyStatement: design.safetyPolicy.safetyStatement,
+    });
+    expect(sysPrompt).toContain("APPROVED TRANSFORMATION DESIGN & FICTIONAL SAFETY POLICY");
+    expect(sysPrompt).toContain(design.safetyPolicy.safetyStatement);
+  });
+
+  it("isolates episode-scoped TRANSFORMATION_DESIGN records across createSeriesEpisode and AI Director approval", async () => {
+    const epADesign = discoverTransformationDesignDeterministic({
+      title: "Episode A Keyboard",
+      sourceIdea: "Transform a mechanical keyboard into wok stir-fry",
+      targetRuntimeSeconds: 20,
+    });
+    const epBDesign = discoverTransformationDesignDeterministic({
+      title: "Episode B Game Boy",
+      sourceIdea: "Transform a Game Boy Color into crispy tempura",
+      targetRuntimeSeconds: 20,
+    });
+
+    const epA = await createSeriesEpisode({
+      ownerId,
+      seriesId,
+      title: "Ep A Keyboard",
+      sourceIdea: "Transform a mechanical keyboard into wok stir-fry",
+      episodeNumber: 101,
+      transformationDesign: epADesign,
+      transformationApproved: true,
+    });
+    if (epA.episode) createdProjectIds.push(epA.episode.id);
+
+    const dirRes = await executeDirectorActions(
+      null,
+      [
+        {
+          type: "CREATE_EPISODE",
+          episodeNumber: 102,
+          episodeTitle: "Ep B Game Boy",
+          episodeIdea: "Transform a Game Boy Color into crispy tempura",
+          dishName: epBDesign.dish.dishName,
+          targetRuntime: 20,
+          transformationDesign: epBDesign,
+        },
+      ],
+      ownerId,
+      seriesId,
+    );
+    if (dirRes.createdEpisode) createdProjectIds.push(dirRes.createdEpisode.id);
+
+    expect(epA.episode).toBeDefined();
+    expect(dirRes.createdEpisode).toBeDefined();
+
+    const stateA = await getTransformationArtifactState(epA.episode!.id);
+    const stateB = await getTransformationArtifactState(dirRes.createdEpisode!.id);
+
+    expect(stateA.isLatestVersionApproved).toBe(true);
+    expect(stateB.isLatestVersionApproved).toBe(true);
+    expect(stateA.design?.heroObject.name).toMatch(/keyboard/i);
+    expect(stateB.design?.heroObject.name).toMatch(/Game Boy/i);
+    expect(stateA.artifactId).not.toBe(stateB.artifactId);
   });
 });

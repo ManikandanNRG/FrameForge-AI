@@ -37,6 +37,10 @@ import {
 } from "lucide-react";
 import type { ScriptAuditReport, SceneAuditResult } from "@/lib/story/script-doctor";
 import { getDirectorSuggestions, extractDialogueDelivery } from "@/lib/story/director-copilot";
+import {
+  TransformationDesigner,
+  type TransformationStatePayload,
+} from "@/components/story/TransformationDesigner";
 
 interface ArtifactVersion {
   id: string;
@@ -90,6 +94,7 @@ interface ProjectData {
 }
 
 const TYPE_LABELS: Record<string, string> = {
+  TRANSFORMATION_DESIGN: "Transformation Design",
   SCREENPLAY: "Screenplay (Script)",
   LOGLINE: "Logline & Premise",
   SYNOPSIS: "Synopsis",
@@ -192,17 +197,32 @@ export default function StoryStudioPage() {
   const [scriptDoctorSuccessMsg, setScriptDoctorSuccessMsg] = useState<string | null>(null);
   const lastAuditedVersionRef = useRef<string | null>(null);
 
+  // Phase 2: Object-to-Dish Transformation Designer State (inedible-kitchen only)
+  const [requiresTransformation, setRequiresTransformation] = useState<boolean>(false);
+  const [transformationState, setTransformationState] =
+    useState<TransformationStatePayload | null>(null);
+
   async function loadData() {
     setLoading(true);
     try {
-      const [projRes, storyRes, shotsRes] = await Promise.all([
+      const [projRes, storyRes, shotsRes, transRes] = await Promise.all([
         fetch(`/api/projects/${projectId}`),
         fetch(`/api/projects/${projectId}/story`),
         fetch(`/api/projects/${projectId}/shots`).catch(() => null),
+        fetch(`/api/projects/${projectId}/transformation`).catch(() => null),
       ]);
       const projData = await projRes.json();
       const storyData = await storyRes.json();
       const shotsData = shotsRes ? await shotsRes.json() : null;
+      const transData = transRes ? await transRes.json() : null;
+
+      if (transData?.data) {
+        setRequiresTransformation(Boolean(transData.data.requiresTransformationDesign));
+        setTransformationState(transData.data.state ?? null);
+      } else {
+        setRequiresTransformation(false);
+        setTransformationState(null);
+      }
 
       if (projData.data?.project) {
         setProject(projData.data.project);
@@ -566,8 +586,12 @@ export default function StoryStudioPage() {
         <div className="border-b border-slate-200 bg-white px-6 py-2.5 shadow-xs">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
-              {ORDER.map(type => {
+              {(requiresTransformation ? ["TRANSFORMATION_DESIGN", ...ORDER] : ORDER).map(type => {
                 const art = artifacts.find(a => a.artifactType === type);
+                const isApprovedBadge =
+                  type === "TRANSFORMATION_DESIGN"
+                    ? Boolean(transformationState?.isLatestVersionApproved)
+                    : art?.approvalStatus === "APPROVED";
                 return (
                   <button
                     key={type}
@@ -582,7 +606,7 @@ export default function StoryStudioPage() {
                     }`}
                   >
                     <span>{TYPE_LABELS[type]}</span>
-                    {art?.approvalStatus === "APPROVED" && (
+                    {isApprovedBadge && (
                       <CheckCircle className="h-3.5 w-3.5 text-emerald-500" />
                     )}
                   </button>
@@ -601,7 +625,7 @@ export default function StoryStudioPage() {
                   {isRawView ? "Show Card View" : "Show Raw View"}
                 </button>
               )}
-              {activeArtifact?.approvalStatus !== "APPROVED" && (
+              {activeTab !== "TRANSFORMATION_DESIGN" && activeArtifact?.approvalStatus !== "APPROVED" && (
                 <Button size="sm" onClick={handleApprove} loading={approving} className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
                   <CheckCircle className="h-3 w-3 mr-1" /> Approve Script
                 </Button>
@@ -613,11 +637,38 @@ export default function StoryStudioPage() {
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-6">
           
+          {requiresTransformation && !transformationState?.isLatestVersionApproved && activeTab !== "TRANSFORMATION_DESIGN" && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                <div>
+                  <span className="font-bold">Transformation Gate Active (The Inedible Kitchen):</span>{" "}
+                  Review and approve your latest Object-to-Dish Transformation Design version before generating 2 Story Options or a new Screenplay.
+                </div>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => setActiveTab("TRANSFORMATION_DESIGN")}
+                className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs h-8"
+              >
+                Open Transformation Designer
+              </Button>
+            </div>
+          )}
+
           {loading ? (
             <div className="flex flex-col items-center justify-center py-24 text-slate-500">
               <RefreshCw className="h-8 w-8 animate-spin text-amber-500 mb-3" />
               <p className="text-sm font-medium">Loading screenplay and scene data…</p>
             </div>
+          ) : activeTab === "TRANSFORMATION_DESIGN" && requiresTransformation ? (
+            <TransformationDesigner
+              projectId={projectId}
+              projectTitle={project?.title || ""}
+              sourceIdea={project?.sourceIdea || project?.description || ""}
+              state={transformationState}
+              onStateUpdated={(nextState) => setTransformationState(nextState)}
+            />
           ) : activeTab === "SCREENPLAY" && !isRawView && screenplayScenes.length > 0 ? (
             
             /* High-End Production Script Scene Cards (Matching User Screenshots) */
@@ -1720,9 +1771,23 @@ export default function StoryStudioPage() {
               </div>
 
               {optionsError && (
-                <div className="mx-6 mt-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2 font-medium">
-                  <span className="font-bold">Error:</span>
-                  <span>{optionsError}</span>
+                <div className="mx-6 mt-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <div className="flex items-start gap-2">
+                    <span className="font-bold">Error:</span>
+                    <span>{optionsError}</span>
+                  </div>
+                  {requiresTransformation && !transformationState?.isLatestVersionApproved && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOptionsModal(false);
+                        setActiveTab("TRANSFORMATION_DESIGN");
+                      }}
+                      className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px]"
+                    >
+                      Open Transformation Designer
+                    </button>
+                  )}
                 </div>
               )}
 

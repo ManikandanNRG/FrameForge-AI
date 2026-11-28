@@ -10,39 +10,63 @@ import { generateShotPlan } from "@/lib/shots/service";
 import type { ProjectBrief } from "@/lib/story/prompts";
 import { enqueue } from "@/lib/jobs/queue";
 import { logger } from "@/lib/logger";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
+import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
 
 const oneClickSchema = z.object({
   useMock: z.boolean().optional(),
   autoGenerateVideos: z.boolean().optional(),
+  autoApproveTransformation: z.boolean().optional().default(true),
 });
 
 export const POST = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
 
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: { series: true },
+  });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
   const parsed = oneClickSchema.safeParse(await req.json().catch(() => ({})));
-  const { useMock = false, autoGenerateVideos = false } = parsed.success ? parsed.data : {};
+  const { useMock = false, autoGenerateVideos = false, autoApproveTransformation = true } = parsed.success ? parsed.data : {};
 
   logger.info({ projectId, useMock, autoGenerateVideos }, "starting 1-click full studio pipeline");
 
   const { provider, modelId } = await resolveTextProvider(ownerId, useMock);
+  const resolved = resolveProjectCreativeProfile(project, project.series);
 
-  // Step 1: Generate Full Story & Screenplay
+  // Enforce versioned Transformation Gate for Inedible Kitchen (auto-discovers + validates + CAS-approves
+  // when unambiguous; halts cleanly with 409 if UNKNOWN_NEEDS_INPUT or safety issues exist). Non-Inedible bypasses.
+  const gate = await enforceTransformationGateForProject({
+    projectId: project.id,
+    userId: ownerId,
+    autoApproveRequested: autoApproveTransformation,
+    provider,
+    modelId,
+  });
+
+  // Step 1: Generate Full Story & Screenplay respecting CreativeProfile & audio mode
   const brief: ProjectBrief = {
     title: project.title,
     sourceIdea: project.sourceIdea,
-    genre: project.genre ?? undefined,
+    genre: resolved.profile.genre,
     tone: project.tone ?? undefined,
-    visualStyle: project.visualStyle,
-    dialogueMode: project.dialogueMode,
-    targetRuntimeMinutes: Math.max(1, Math.round((project.targetRuntime || 60) / 60)),
-    targetRuntimeSeconds: project.targetRuntime || 60,
+    visualStyle: resolved.profile.visualStyle,
+    dialogueMode: resolved.profile.audio.mode,
+    targetRuntimeMinutes: Math.max(1, Math.round((project.targetRuntime || resolved.profile.durationPolicy.defaultEpisodeSeconds || 60) / 60)),
+    targetRuntimeSeconds: project.targetRuntime || resolved.profile.durationPolicy.defaultEpisodeSeconds || 60,
     audience: project.audience ?? undefined,
-    storyLanguage: project.storyLanguage || "Tamil",
+    storyLanguage: project.storyLanguage || "English",
+    ...(gate.required && gate.design
+      ? {
+          transformationSummary: formatTransformationSummaryText(gate.design),
+          fictionalSafetyStatement: gate.design.safetyPolicy.safetyStatement,
+        }
+      : {}),
   };
 
   const storyJobId = `story-1click-${Date.now()}`;

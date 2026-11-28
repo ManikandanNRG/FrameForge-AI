@@ -24,6 +24,7 @@ import {
   discoverTransformationDesignDeterministic,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
+import { orchestrateDirectorTransformationApproval } from "@/lib/workflows/inedible/director-orchestrator";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
 import { z } from "zod";
@@ -210,6 +211,13 @@ async function createEpisodeFromDirectorAction({
 
   if (!episode) return {};
 
+  // AI Director validates & CAS-approves unambiguous designs via the versioned service,
+  // or holds incomplete/unfamiliar designs in DRAFT for a focused user clarification.
+  const orch = await orchestrateDirectorTransformationApproval({
+    projectId: episode.id,
+    userId: ownerId,
+  });
+
   const createdEpisode: CreatedEpisodeLink = {
     id: episode.id,
     title: episode.title,
@@ -222,9 +230,12 @@ async function createEpisodeFromDirectorAction({
     executedAction: {
       type: "CREATE_EPISODE",
       episodeTitle: episode.title,
-      details: `Created Episode ${createdEpisode.episodeNumber}: "${episode.title}" (${episode.scenes?.length || 5} scenes, ${action.targetRuntime ?? 20}s Rapid ASMR)`,
+      details: orch.needsClarification
+        ? `Created Episode ${createdEpisode.episodeNumber}: "${episode.title}" (Transformation held in DRAFT — clarification needed)`
+        : `Created Episode ${createdEpisode.episodeNumber}: "${episode.title}" (${episode.scenes?.length || 5} scenes, ${action.targetRuntime ?? 20}s Rapid ASMR · Transformation Validated & Approved)`,
     },
-  };
+    ...(orch.clarificationQuestion ? { clarificationQuestion: orch.clarificationQuestion } : {}),
+  } as { executedAction?: DirectorAction; createdEpisode?: CreatedEpisodeLink; clarificationQuestion?: string };
 }
 
 /**
@@ -242,6 +253,7 @@ export async function executeDirectorActions(
 }> {
   const executed: DirectorAction[] = [];
   let createdEpisode: CreatedEpisodeLink | undefined;
+  let clarificationNote: string | undefined;
 
   const project = projectId
     ? await prisma.project.findUnique({
@@ -303,6 +315,9 @@ export async function executeDirectorActions(
         createdEpisode = createdRes.createdEpisode;
         executed.push(createdRes.executedAction);
       }
+      if ((createdRes as { clarificationQuestion?: string }).clarificationQuestion) {
+        clarificationNote = (createdRes as { clarificationQuestion?: string }).clarificationQuestion;
+      }
       continue;
     }
 
@@ -324,10 +339,20 @@ export async function executeDirectorActions(
         transformationDesign: act.transformationDesign,
       });
 
+      const orch = await orchestrateDirectorTransformationApproval({
+        projectId: targetProjId,
+        userId: effectiveOwnerId,
+      });
+      if (orch.clarificationQuestion) {
+        clarificationNote = orch.clarificationQuestion;
+      }
+
       executed.push({
         type: "REVISE_EPISODE",
         episodeTitle: revised.episode?.title,
-        details: `Updated "${revised.episode?.title || "Episode"}" in-place (${revised.sceneCount} scenes, ${revised.episode?.targetRuntime ?? act.targetRuntime ?? 20}s, prompts recompiled)`,
+        details: orch.needsClarification
+          ? `Updated "${revised.episode?.title || "Episode"}" in-place (Transformation held in DRAFT)`
+          : `Updated "${revised.episode?.title || "Episode"}" in-place (${revised.sceneCount} scenes, ${revised.episode?.targetRuntime ?? act.targetRuntime ?? 20}s, prompts recompiled)`,
       });
       continue;
     }
@@ -555,7 +580,12 @@ export async function executeDirectorActions(
     }
   }
 
-  return { executed, qcReport, createdEpisode };
+  return { executed, qcReport, createdEpisode, clarificationNote } as {
+    executed: DirectorAction[];
+    qcReport?: RapidAsmrQcReport;
+    createdEpisode?: CreatedEpisodeLink;
+    clarificationNote?: string;
+  };
 }
 
 function buildHeuristicEpisodeProposal(
@@ -1339,12 +1369,17 @@ Return valid JSON:
   }
 
   // 3. Execute only explicitly triggered/approved actions
-  const { executed, qcReport, createdEpisode } = await executeDirectorActions(
+  const actionResult = await executeDirectorActions(
     resolvedScope === "PROJECT" ? projectId : activeProject?.id,
     proposedActions,
     ownerId,
     thread.seriesId ?? catalog.latestSeriesId
   );
+  const { executed, qcReport, createdEpisode } = actionResult;
+  const clarificationNote = (actionResult as { clarificationNote?: string }).clarificationNote;
+  if (clarificationNote) {
+    aiReply = `${aiReply}\n\n${clarificationNote}`;
+  }
 
   // 4. Persist turn in persistent DirectorThread (+ ProjectChatMessage mirror in PROJECT scope)
   await recordDirectorTurn({

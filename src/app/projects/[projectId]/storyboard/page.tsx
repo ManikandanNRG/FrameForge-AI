@@ -32,6 +32,23 @@ interface Shot {
   imagePrompt?: string; videoPrompt?: string; approvalStatus: string;
   targetDurationSeconds: number; mediaVersions: ShotMedia[];
   voiceover?: string; dialogue?: string; audioPrompt?: string;
+  productionStatus?: {
+    status: string;
+    hasStill: boolean;
+    hasVideo: boolean;
+    latestImageJob?: { id: string; status: string; errorCode?: string | null; errorMessage?: string | null; attemptCount?: number } | null;
+    latestVideoJob?: { id: string; status: string; errorCode?: string | null; errorMessage?: string | null; attemptCount?: number } | null;
+  };
+  assetRefs?: Array<{
+    assetId: string;
+    role: string;
+    asset: { id: string; name: string; assetType: string };
+  }>;
+  clipPlanTrace?: {
+    groupedStepIds: string[];
+    continuityAnchors: string[];
+    groupingReason: string;
+  } | null;
 }
 interface Scene { id: string; sceneNumber: number; heading: string; location?: string | null; shots: Shot[]; }
 
@@ -98,6 +115,29 @@ export default function StoryboardPage() {
   // Shot Script Editing State
   const [isEditingShotScript, setIsEditingShotScript] = useState(false);
   const [editShotAction, setEditShotAction] = useState("");
+  const [retryingShotId, setRetryingShotId] = useState<string | null>(null);
+
+  async function retryShotJob(shotId: string, kind: "IMAGE" | "VIDEO" | "BOTH") {
+    setRetryingShotId(shotId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/shots/${shotId}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry", kind }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d?.error?.message || "Failed to retry clip generation");
+      } else {
+        await load();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to retry clip generation");
+    } finally {
+      setRetryingShotId(null);
+    }
+  }
   const [editShotDialogue, setEditShotDialogue] = useState("");
   const [editShotVoiceover, setEditShotVoiceover] = useState("");
   const [editShotAudioPrompt, setEditShotAudioPrompt] = useState("");
@@ -1185,9 +1225,26 @@ export default function StoryboardPage() {
                           {sh.actionDescription}
                         </span>
                       </span>
-                      <div className="flex flex-col gap-0.5 shrink-0">
-                        {img && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-xs ring-1 ring-white" title="Image ready" />}
-                        {vid && <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shadow-xs ring-1 ring-white" title="Video ready" />}
+                      <div className="flex flex-col items-end gap-0.5 shrink-0">
+                        <div className="flex items-center gap-0.5">
+                          {img && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-xs ring-1 ring-white" title="Image ready" />}
+                          {vid && <span className="w-1.5 h-1.5 rounded-full bg-purple-500 shadow-xs ring-1 ring-white" title="Video ready" />}
+                        </div>
+                        {sh.productionStatus && sh.productionStatus.status !== "IDLE" && (
+                          <span
+                            className={`text-[9px] font-mono px-1 py-0.2 rounded ${
+                              sh.productionStatus.status.includes("FAILED")
+                                ? "bg-rose-100 text-rose-700"
+                                : sh.productionStatus.status.includes("RETRY")
+                                ? "bg-amber-100 text-amber-800"
+                                : sh.productionStatus.status === "READY"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {sh.productionStatus.status.replace(/_/g, " ")}
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
@@ -1478,6 +1535,11 @@ export default function StoryboardPage() {
                 </div>
 
                 <div className="flex items-center gap-2.5">
+                  {selected.productionStatus && selected.productionStatus.status !== "IDLE" && (
+                    <span className="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-700">
+                      {selected.productionStatus.status.replace(/_/g, " ")}
+                    </span>
+                  )}
                   <Badge status={artifactStatusBadge(selected.approvalStatus)} label={selected.approvalStatus} />
                   {selected.approvalStatus !== "APPROVED" ? (
                     <Button
@@ -1494,6 +1556,57 @@ export default function StoryboardPage() {
                   )}
                 </div>
               </div>
+
+              {/* Derived Failure Alert + Linked Assets + ClipPlan Grouping Telemetry */}
+              {(selected.productionStatus?.latestImageJob?.status === "FAILED" ||
+                selected.productionStatus?.latestVideoJob?.status === "FAILED" ||
+                (selected.assetRefs && selected.assetRefs.length > 0) ||
+                selected.clipPlanTrace) && (
+                <div className="space-y-2">
+                  {(selected.productionStatus?.latestImageJob?.status === "FAILED" ||
+                    selected.productionStatus?.latestVideoJob?.status === "FAILED") && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800">
+                      <div>
+                        <strong>Clip Generation Issue:</strong>{" "}
+                        {selected.productionStatus?.latestVideoJob?.status === "FAILED"
+                          ? selected.productionStatus.latestVideoJob.errorMessage || "Video generation failed"
+                          : selected.productionStatus?.latestImageJob?.errorMessage || "Image generation failed"}
+                      </div>
+                      <Button
+                        size="sm"
+                        loading={retryingShotId === selected.id}
+                        onClick={() =>
+                          retryShotJob(
+                            selected.id,
+                            selected.productionStatus?.latestVideoJob?.status === "FAILED" ? "VIDEO" : "IMAGE",
+                          )
+                        }
+                        className="h-7 text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                      >
+                        <RefreshCw className="h-3 w-3 mr-1" /> Retry Failed Clip
+                      </Button>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {selected.clipPlanTrace && (
+                      <span
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-medium"
+                        title={selected.clipPlanTrace.groupingReason}
+                      >
+                        Clip Steps: {selected.clipPlanTrace.groupedStepIds.join(" + ")}
+                      </span>
+                    )}
+                    {selected.assetRefs?.map((ref) => (
+                      <span
+                        key={ref.assetId}
+                        className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-medium"
+                      >
+                        {ref.role}: {ref.asset.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* 2-Column Responsive Studio Grid */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

@@ -43,6 +43,8 @@ export async function storyHandler(job: GenerationJob): Promise<{ ok: true }> {
     targetRuntimeSeconds: project.targetRuntime || 60,
     audience:             project.audience ?? undefined,
     storyLanguage:        project.storyLanguage,
+    workflowModuleId:     resolvedProfile.module.id,
+    creativeProfile:      resolvedProfile.profile,
     transformationSummary,
     fictionalSafetyStatement,
   };

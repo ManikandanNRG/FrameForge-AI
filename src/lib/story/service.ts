@@ -9,6 +9,7 @@ import {
 import {
   systemPrompt, loglinePrompt, synopsisPrompt,
   outlinePrompt, characterArcsPrompt, screenplayPrompt,
+  resolveBriefWorkflowIsolation,
   type ProjectBrief,
 } from "./prompts";
 
@@ -84,19 +85,33 @@ async function generateStoryCombined(
     screenplay: ScreenplaySchema,
   });
 
-  const isViralAsmr =
-    brief.visualStyle === "CULINARY_MACRO_ASMR" ||
-    (brief.targetRuntimeSeconds !== undefined && brief.targetRuntimeSeconds <= 30);
+  const isolation = resolveBriefWorkflowIsolation(brief);
+  const audioMode = (brief.creativeProfile?.audio.mode ?? brief.dialogueMode ?? "DIALOGUE").toUpperCase();
+  const isPureAsmr = audioMode === "PURE_ASMR_FOLEY" || audioMode === "NO_DIALOGUE";
+  const isVoiceoverOnly = audioMode === "VOICEOVER";
+  const isHybrid = audioMode === "HYBRID";
+
+  const isViralAsmr = isolation.isInedibleWorkflow;
 
   const lengthDesc = brief.targetRuntimeSeconds
     ? isViralAsmr
       ? `${brief.targetRuntimeSeconds} seconds (Viral Rapid 2X ASMR: 4–5 high-density scenes of 3.5s–4s each, 60M+ views standard)`
-      : `${brief.targetRuntimeSeconds} seconds (approximately ${Math.max(3, Math.round(brief.targetRuntimeSeconds / 8))} scenes of 8s/10s each)`
+      : `${brief.targetRuntimeSeconds} seconds (approximately ${Math.max(3, Math.round(brief.targetRuntimeSeconds / 8))} scenes matched to pacing)`
     : `${brief.targetRuntimeMinutes}-minute`;
 
   const durationSpec = isViralAsmr
     ? "1. Target Durations & Kinetic Density: 4 to 5 high-density scenes of 3.5s to 4s each (~20s total). Each scene must contain 3 to 4 rapid sequential micro-actions in 2X fast-forward tempo (e.g. fork punch, knife slice, flour dip, egg wash coat). Framing must fill 90% of screen on ingredients and cutting board. Dialogue and voiceover must be empty strings. End the final scene with a hero cross-section crunch pull & confident chef thumbs-up to camera."
+    : brief.creativeProfile
+    ? `1. Target Durations: Each scene must respect pacing between ${brief.creativeProfile.durationPolicy.minShotSeconds}s and ${brief.creativeProfile.durationPolicy.maxShotSeconds}s (default ${brief.creativeProfile.durationPolicy.defaultShotSeconds}s).`
     : "1. Target Durations: All scenes must be either 8 or 10 seconds duration (Omni Flash / Veo 2 / Kling timing standards).";
+
+  const audioRulesSpec = isPureAsmr
+    ? `2. Sound & Foley Focus: Keep spoken dialogue and voiceover narration strictly empty strings (""); populate audioScript with detailed Foley and ambience.\n3. No on-screen speech or narrator voiceover.`
+    : isVoiceoverOnly
+    ? `2. Narration MUST be written in "${brief.storyLanguage}" in the voiceover field.\n3. Keep character dialogue empty (""); use narrator voiceover plus atmospheric Foley and music.`
+    : isHybrid
+    ? `2. Dialogue AND narrator voiceover MUST be written in "${brief.storyLanguage}".\n3. Hybrid mode: combine spoken character dialogue AND narrator voiceover naturally alongside Foley, ambience, and score.`
+    : `2. All character dialogue MUST be written in "${brief.storyLanguage}" (e.g. Tamil script for Tamil, Hindi for Hindi).\n3. If a character is speaking dialogue in a scene, narrator voiceover MUST be empty or omitted. Only include voiceover when characters are silent.`;
 
   const r = await provider.generateStructured({
     modelId,
@@ -105,8 +120,7 @@ async function generateStoryCombined(
 Target Story Language: "${brief.storyLanguage}".
 CRITICAL SPECIFICATIONS:
 ${durationSpec}
-2. All character dialogue MUST be written in "${brief.storyLanguage}" (e.g. Tamil script for Tamil, Hindi for Hindi).
-3. If a character is speaking dialogue in a scene, narrator voiceover MUST be empty or omitted. Only include voiceover when characters are silent.
+${audioRulesSpec}
 4. Visual action lines must be in cinematic English with continuous narrative causality and locked wardrobe.
 
 Return JSON with exactly these keys:

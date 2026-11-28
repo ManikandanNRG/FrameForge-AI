@@ -61,6 +61,8 @@ export const POST = apiHandler(async (req, ctx) => {
     targetRuntimeSeconds: project.targetRuntime || resolved.profile.durationPolicy.defaultEpisodeSeconds || 60,
     audience: project.audience ?? undefined,
     storyLanguage: project.storyLanguage || "English",
+    workflowModuleId: resolved.module.id,
+    creativeProfile: resolved.profile,
     ...(gate.required && gate.design
       ? {
           transformationSummary: formatTransformationSummaryText(gate.design),

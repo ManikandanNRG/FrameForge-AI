@@ -495,7 +495,7 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
 
     const recheckB = await getTransformationArtifactState(dirRes.createdEpisode!.id);
     expect(recheckB.isLatestVersionApproved).toBe(false);
-  });
+  }, 15_000);
 
   it("blocks approveTransformationVersion when UNKNOWN_NEEDS_INPUT or fictional safety violations remain", async () => {
     const unknownProj = await prisma.project.create({

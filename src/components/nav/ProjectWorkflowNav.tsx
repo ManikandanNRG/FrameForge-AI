@@ -120,7 +120,13 @@ export function ProjectWorkflowNav({
           }
           // Set intelligent default quote text based on project
           const comb = `${proj.title} ${proj.description || ""} ${proj.sourceIdea || ""}`.toLowerCase();
-          if (/quartz|stone|granite|idiyappam/i.test(comb)) {
+          const isInedible =
+            proj.workflowModule === "inedible-kitchen" ||
+            (!proj.workflowModule && /quartz|stone|granite|idiyappam|soap|kothu|bulb|samosa|game\s*boy|gameboy|bicycle|keyboard|nokia|inedible/i.test(comb));
+          if (!isInedible) {
+            setThumbnailHeadline(proj.title.toUpperCase().slice(0, 28));
+            setQuoteText(proj.genre || "🎬 ORIGINAL FILM");
+          } else if (/quartz|stone|granite|idiyappam/i.test(comb)) {
             setQuoteText("💎 QUARTZ IDIYAPPAM");
           } else if (/soap|kothu/i.test(comb)) {
             setQuoteText("🧼 SOAP KOTHU PAROTTA");

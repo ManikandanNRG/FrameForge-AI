@@ -4,7 +4,11 @@ import { badRequest } from "@/lib/errors";
 import { requireUserId } from "@/lib/auth/session";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
-import { recommendWorkflowModuleForIdea } from "@/lib/workflows";
+import {
+  listWorkflowModules,
+  recommendWorkflowModuleForIdea,
+  resolveProjectCreativeProfile,
+} from "@/lib/workflows";
 
 const analyzeSchema = z.object({
   idea: z.string().min(5, "Please enter at least a brief sentence about your idea"),
@@ -17,8 +21,10 @@ const ResultSchema = z.object({
   targetAudience: z.string(),
   targetRuntimeSeconds: z.number().default(60),
   visualStyle: z.string().default("PHOTOREALISTIC_CINEMATIC"),
-  dialogueMode: z.enum(["DIALOGUE", "VOICEOVER", "NO_DIALOGUE", "PURE_ASMR_FOLEY"]).default("DIALOGUE"),
-  storyLanguage: z.string().default("Tamil"),
+  dialogueMode: z
+    .enum(["DIALOGUE", "VOICEOVER", "NO_DIALOGUE", "PURE_ASMR_FOLEY", "HYBRID"])
+    .default("DIALOGUE"),
+  storyLanguage: z.string().default("English"),
   aspectRatio: z.enum(["LANDSCAPE_16_9", "PORTRAIT_9_16", "SQUARE_1_1"]).default("LANDSCAPE_16_9"),
 });
 
@@ -182,19 +188,44 @@ Return JSON matching:
       visualStyle: res.data.visualStyle,
       genre: res.data.genre,
     });
+    const resolvedPreview = resolveProjectCreativeProfile({
+      title: res.data.suggestedTitle,
+      sourceIdea: idea,
+      visualStyle: res.data.visualStyle,
+      genre: res.data.genre,
+      dialogueMode: res.data.dialogueMode,
+      targetRuntime: res.data.targetRuntimeSeconds,
+      aspectRatio: res.data.aspectRatio,
+      workflowModule: recommendedWorkflowModule,
+    });
 
     return {
       analysis: res.data,
       recommendedWorkflowModule,
+      recommendedProfile: resolvedPreview.profile,
+      availableWorkflows: listWorkflowModules(),
     };
   } catch (err) {
     logger.warn({ err }, "AI idea analysis hit provider error; returning intelligent heuristic defaults");
+    const recommendedWorkflowModule = recommendWorkflowModuleForIdea(idea, {
+      visualStyle: fallbackResult.visualStyle,
+      genre: fallbackResult.genre,
+    });
+    const resolvedPreview = resolveProjectCreativeProfile({
+      title: fallbackResult.suggestedTitle,
+      sourceIdea: idea,
+      visualStyle: fallbackResult.visualStyle,
+      genre: fallbackResult.genre,
+      dialogueMode: fallbackResult.dialogueMode,
+      targetRuntime: fallbackResult.targetRuntimeSeconds,
+      aspectRatio: fallbackResult.aspectRatio,
+      workflowModule: recommendedWorkflowModule,
+    });
     return {
       analysis: fallbackResult,
-      recommendedWorkflowModule: recommendWorkflowModuleForIdea(idea, {
-        visualStyle: fallbackResult.visualStyle,
-        genre: fallbackResult.genre,
-      }),
+      recommendedWorkflowModule,
+      recommendedProfile: resolvedPreview.profile,
+      availableWorkflows: listWorkflowModules(),
     };
   }
 });

@@ -15,6 +15,7 @@ import {
   resolveBrightCulinaryEnvironment,
   type DualHookPromptResult,
 } from "./prompt-compiler";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
 
 export interface SocialLaunchKit {
   projectTitle: string;
@@ -69,6 +70,10 @@ export interface ProjectContextInput {
   aspectRatio?: string | null;
   storyLanguage?: string | null;
   studioEnvironment?: string | null;
+  workflowModule?: string | null;
+  creativeProfileJson?: string | null;
+  genre?: string | null;
+  dialogueMode?: string | null;
   productionAssets?: Array<{
     assetType: string;
     name: string;
@@ -174,11 +179,128 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
   return { heroObject, dishName, cleanTitle };
 }
 
+function buildWorkflowIsolatedLaunchKit(
+  project: ProjectContextInput,
+  resolved: ReturnType<typeof resolveProjectCreativeProfile>,
+): SocialLaunchKit {
+  const title = (project.title || "Original Film").trim();
+  const visualStyle = resolved.profile.visualStyle || "PHOTOREALISTIC_CINEMATIC";
+  const aspectRatio = resolved.profile.platformAspectRatio || project.aspectRatio || "LANDSCAPE_16_9";
+  const scenes = project.scenes || [];
+  const characters = project.productionAssets?.filter((a) => a.assetType === "CHARACTER") || [];
+  const leadChar = characters[0];
+  const leadHandle = leadChar ? `@${leadChar.name.replace(/\s+/g, "")}` : "@Protagonist";
+  const styleDesc = visualStyle.replace(/_/g, " ").toLowerCase();
+  const envDesc = resolved.profile.worldEnvironment;
+  const lightDesc = `${resolved.profile.lighting.keyLight}, ${resolved.profile.lighting.environmentMood}`;
+
+  const firstSceneAction = scenes[0]?.actionSummary || scenes[0]?.action || project.sourceIdea || title;
+  const heroBeat = firstSceneAction.slice(0, 220);
+
+  const landscape16x9 = `High-impact 16:9 widescreen film thumbnail in ${styleDesc} style. Subject: ${leadChar ? `${leadHandle} (${leadChar.description})` : "central narrative protagonist"} captured mid-story — ${heroBeat}. Environment: ${envDesc}. Lighting: ${lightDesc}. Cinematic composition, clean natural framing, strictly zero watermarks or burned-in UI chrome.`;
+  const portrait9x16 = `Vertical 9:16 film poster thumbnail in ${styleDesc} style. Subject: ${leadChar ? `${leadHandle} (${leadChar.description})` : "central narrative protagonist"} framed vertically — ${heroBeat}. Environment: ${envDesc}. Lighting: ${lightDesc}. Clean composition with generous upper headroom, strictly zero watermarks.`;
+
+  const timestamps = scenes.length > 0
+    ? (() => {
+        let cumulative = 0;
+        return scenes
+          .map((s) => {
+            const mins = Math.floor(cumulative / 60);
+            const secs = String(cumulative % 60).padStart(2, "0");
+            cumulative += s.estimatedDurationSeconds || resolved.profile.durationPolicy.defaultShotSeconds || 8;
+            const snippet = (s.actionSummary || s.action || "").slice(0, 55).trim();
+            return `${mins}:${secs} - ${s.heading} (${snippet}...)`;
+          })
+          .join("\n");
+      })()
+    : `0:00 - Opening Hook\n0:15 - Core Story Development\n0:45 - Climax & Resolution`;
+
+  const workflowTag = resolved.module.displayName.replace(/[^a-zA-Z0-9]/g, "");
+  const cleanTitleTag = title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24) || "Cinema";
+  const hashtags = [`#${cleanTitleTag}`, `#${workflowTag}`, "#ShortFilm", "#AIStorytelling", "#FrameForgeAI"];
+  const audioMode = resolved.profile.audio.mode;
+  const audioSummary =
+    audioMode === "VOICEOVER"
+      ? `Original Narration & Atmospheric Score (${resolved.profile.genre})`
+      : audioMode === "HYBRID"
+      ? `Character Dialogue, Narration & Ambient Score (${resolved.profile.genre})`
+      : audioMode === "PURE_ASMR_FOLEY"
+      ? `Pure Ambient Foley & Soundscapes (${resolved.profile.genre})`
+      : `Native Character Dialogue & Cinematic Sound Design (${resolved.profile.genre})`;
+
+  const disclaimer =
+    resolved.profile.launchRequirements.defaultDisclaimerText ||
+    "Created with FrameForge AI Studio · Original Narrative Production.";
+
+  const neutralHookBundle = compileDualHookPrompts({
+    heroObject: title,
+    dishName: resolved.module.displayName,
+    characterName: leadChar?.name || "Protagonist",
+    characterDescription: leadChar?.description || resolved.profile.creativeConcept,
+    locationDescription: envDesc,
+    aspectRatio,
+    visualStyle,
+    sourceIdea: project.sourceIdea || title,
+  });
+
+  return {
+    projectTitle: title,
+    visualStyle,
+    aspectRatio,
+    thumbnailPrompts: {
+      landscape16x9,
+      portrait9x16,
+      landscape16x9WithHeadline: landscape16x9,
+      portrait9x16WithHeadline: portrait9x16,
+      heroFoodCrack: portrait9x16,
+      heroFoodCrack16x9: landscape16x9,
+    },
+    hookPrompts: neutralHookBundle,
+    youtube: {
+      titles: [
+        `${title} | ${resolved.module.displayName}`,
+        `${title} (${project.storyLanguage || "Original"} Film)`,
+        `${title} — ${resolved.profile.genre}`,
+      ],
+      description: `🎬 "${title}" — ${resolved.profile.creativeConcept}.\n\n📖 STORY PREMISES:\n${project.description || project.sourceIdea || title}\n\n🎧 AUDIO DESIGN (${audioMode}):\n${audioSummary}\n\n⏱️ CHAPTERS:\n${timestamps}\n\n${hashtags.join(" ")}`,
+      tags: `${title}, ${resolved.profile.genre}, ${resolved.module.displayName}, AI Film, Storyboard`,
+      hashtags,
+    },
+    instagram: {
+      caption: `🎬 ${title}\n\n${project.description || project.sourceIdea || resolved.profile.creativeConcept}\n\n🎧 ${audioSummary}\n\n${hashtags.join(" ")}`,
+      hashtags: hashtags.join(" ").toLowerCase(),
+      audioRecommendation: audioSummary,
+      pinnedComment: `What part of "${title}" resonated most with you? Share your thoughts below!`,
+    },
+    safetyDisclaimer: disclaimer,
+  };
+}
+
 /**
  * Builds the complete YouTube and Instagram launch package dynamically
- * derived from the project and storyboard scenes.
+ * derived from the project, WorkflowModule CreativeProfile, and storyboard scenes.
  */
 export function generateSocialLaunchKit(project: ProjectContextInput): SocialLaunchKit {
+  const resolved = resolveProjectCreativeProfile({
+    id: project.id,
+    title: project.title,
+    description: project.description,
+    sourceIdea: project.sourceIdea,
+    visualStyle: project.visualStyle,
+    aspectRatio: project.aspectRatio,
+    genre: project.genre,
+    dialogueMode: project.dialogueMode,
+    workflowModule: project.workflowModule,
+    creativeProfileJson: project.creativeProfileJson,
+  });
+
+  const hasShadowAlchemistAsset =
+    project.productionAssets?.some((a) => /shadow\s*alchemist/i.test(`${a.name} ${a.description}`)) ?? false;
+
+  if (resolved.module.id !== "inedible-kitchen" && !hasShadowAlchemistAsset) {
+    return buildWorkflowIsolatedLaunchKit(project, resolved);
+  }
+
   const { heroObject, dishName, cleanTitle } = extractSubjectAndDish(project);
   const visualStyle = project.visualStyle || "CULINARY_ASMR";
   const title = project.title || cleanTitle;

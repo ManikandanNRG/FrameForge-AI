@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { StoryOptionSchema } from "@/lib/story/schemas";
 import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
 
 const selectOptionSchema = z.object({
   option: StoryOptionSchema,
@@ -14,9 +15,14 @@ export const POST = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
 
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: { series: true },
+  });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
+
+  const resolvedProfile = resolveProjectCreativeProfile(project, project.series);
 
   const body = await req.json().catch(() => ({}));
   const parsed = selectOptionSchema.safeParse(body);
@@ -249,33 +255,13 @@ A cinematic visual short set in ${project.visualStyle.replace(/_/g, " ")}, featu
   });
 
   // Auto-create character assets in Production Bible so Step 2 (Assets) is immediately populated!
-  const isCulinary =
-    project.visualStyle === "CULINARY_MACRO_ASMR" ||
-    (project.sourceIdea || "").toLowerCase().includes("cook") ||
-    (project.sourceIdea || "").toLowerCase().includes("cooking") ||
-    (project.sourceIdea || "").toLowerCase().includes("asmr") ||
-    (project.sourceIdea || "").toLowerCase().includes("culinary") ||
-    (project.sourceIdea || "").toLowerCase().includes("recipe") ||
-    (project.genre || "").toLowerCase().includes("cooking") ||
-    (project.genre || "").toLowerCase().includes("culinary");
-
-  const isVintage =
-    !isCulinary &&
-    (project.visualStyle === "VINTAGE_FILM" ||
-      (project.sourceIdea || "").toLowerCase().includes("1900") ||
-      (project.sourceIdea || "").toLowerCase().includes("vintage") ||
-      (project.sourceIdea || "").toLowerCase().includes("old years") ||
-      (project.genre || "").toLowerCase().includes("historical") ||
-      (project.genre || "").toLowerCase().includes("period"));
-
-  const isGhibli =
-    project.visualStyle === "GHIBLI_ANIME" ||
-    project.visualStyle === "GHIBLI" ||
-    (project.sourceIdea || "").toLowerCase().includes("ghibli") ||
-    (project.sourceIdea || "").toLowerCase().includes("zibly");
-
-  const isCartoon = project.visualStyle === "CARTOON_2D";
-  const is3DAnim = project.visualStyle === "ANIMATION_3D" || project.visualStyle === "KIDS_3D_ANIMATION";
+  const workflowId = resolvedProfile.module.id;
+  const isCulinary = workflowId === "inedible-kitchen" || resolvedProfile.profile.visualStyle === "CULINARY_MACRO_ASMR";
+  const isVintage = workflowId === "historical-documentary" || resolvedProfile.profile.visualStyle === "VINTAGE_FILM";
+  const isGhibli = workflowId === "ghibli-storytelling" || resolvedProfile.profile.visualStyle === "GHIBLI_ANIME";
+  const isCartoon = resolvedProfile.profile.visualStyle === "CARTOON_2D";
+  const is3DAnim = resolvedProfile.profile.visualStyle === "ANIMATION_3D" || resolvedProfile.profile.visualStyle === "KIDS_3D_ANIMATION";
+  const audioMode = resolvedProfile.profile.audio.mode;
 
   for (const [name, info] of Array.from(charMap.entries())) {
     const existingAsset = await prisma.productionAsset.findFirst({
@@ -388,8 +374,8 @@ A cinematic visual short set in ${project.visualStyle.replace(/_/g, " ")}, featu
     }
 
     const audioPayload = {
-      dialogue: isCulinary ? "" : (sc.dialogue || ""),
-      voiceover: isCulinary ? "" : (sc.voiceover || ""),
+      dialogue: audioMode === "PURE_ASMR_FOLEY" || audioMode === "VOICEOVER" ? "" : (sc.dialogue || ""),
+      voiceover: audioMode === "PURE_ASMR_FOLEY" ? "" : (sc.voiceover || ""),
       audioPrompt: sc.audioScript || "",
       characterTag: charTag,
       characterName: charName,

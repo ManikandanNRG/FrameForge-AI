@@ -1,7 +1,11 @@
+import { getWorkflowModule } from "@/lib/workflows/registry";
+import { isInedibleKitchenIdea } from "@/lib/workflows/modules/inedible-kitchen";
+import type { CreativeProfile, WorkflowModuleId } from "@/lib/workflows/types";
+
 /**
  * Prompt templates for story generation (spec §7.9, §7.8).
- * Visual style is included in every prompt so it flows through from brief
- * to story to later production-bible and shot prompts.
+ * Visual style and WorkflowModule directives are included so creative intent
+ * flows cleanly from brief to story, bible, and shots without cross-workflow leaks.
  */
 
 export interface ProjectBrief {
@@ -15,6 +19,8 @@ export interface ProjectBrief {
   targetRuntimeSeconds?: number;
   audience?: string;
   storyLanguage: string;
+  workflowModuleId?: WorkflowModuleId;
+  creativeProfile?: CreativeProfile;
   transformationSummary?: string;
   fictionalSafetyStatement?: string;
 }
@@ -23,6 +29,7 @@ function styleNote(style: string): string {
   const map: Record<string, string> = {
     PHOTOREALISTIC_CINEMATIC: "photorealistic cinematic style",
     CULINARY_MACRO_ASMR: "culinary macro ASMR & hyper-realistic cooking style",
+    GHIBLI_ANIME: "Studio Ghibli hand-painted anime style",
     ANIME: "anime style",
     CARTOON_2D: "2D cartoon style",
     ANIMATION_3D: "3D animated film style",
@@ -38,39 +45,58 @@ function styleNote(style: string): string {
 }
 
 function dialogueNote(mode: string): string {
-  if (mode === "PURE_ASMR_FOLEY") return "Pure binaural ASMR sound design & culinary Foley — strictly NO spoken dialogue and NO voiceover narration. Focus entirely on visceral, close-mic culinary Foley: crisp knife chopping on wood, intense butter/oil sizzle, liquid pouring, steam hissing, and crunching textures.";
-  if (mode === "NO_DIALOGUE") return "The film has no dialogue — convey story through action and visuals only.";
-  if (mode === "VOICEOVER")   return "Use voice-over narration instead of on-screen dialogue.";
-  return "The film may include spoken dialogue.";
+  const upper = mode.toUpperCase();
+  if (upper === "PURE_ASMR_FOLEY" || upper === "NO_DIALOGUE") {
+    return "Pure binaural ASMR / Foley & ambient sound design — strictly NO spoken dialogue and NO voiceover narration.";
+  }
+  if (upper === "VOICEOVER") {
+    return "Narrator voice-over only alongside natural Foley/ambience/music; keep on-screen character spoken dialogue empty.";
+  }
+  if (upper === "HYBRID") {
+    return "Hybrid audio mode — combine spoken character dialogue AND narrator voice-over naturally alongside Foley, ambience, and music.";
+  }
+  return "Character dialogue mode — characters speak naturally on screen with ambient sound and score; avoid unnecessary narrator voice-over unless bridging scenes.";
+}
+
+export function resolveBriefWorkflowIsolation(brief: ProjectBrief): {
+  workflowModuleId: WorkflowModuleId;
+  isInedibleWorkflow: boolean;
+  isCulinaryVisuals: boolean;
+} {
+  if (brief.workflowModuleId) {
+    const isInedibleWorkflow = brief.workflowModuleId === "inedible-kitchen";
+    return {
+      workflowModuleId: brief.workflowModuleId,
+      isInedibleWorkflow,
+      isCulinaryVisuals:
+        isInedibleWorkflow || brief.visualStyle === "CULINARY_MACRO_ASMR",
+    };
+  }
+  const combined = `${brief.title} ${brief.sourceIdea}`;
+  const isInedibleWorkflow =
+    isInedibleKitchenIdea(combined) ||
+    Boolean(brief.transformationSummary);
+  return {
+    workflowModuleId: isInedibleWorkflow ? "inedible-kitchen" : "general-cinema",
+    isInedibleWorkflow,
+    isCulinaryVisuals:
+      isInedibleWorkflow || brief.visualStyle === "CULINARY_MACRO_ASMR",
+  };
 }
 
 export function systemPrompt(brief: ProjectBrief): string {
-  const isCulinary =
-    brief.visualStyle === "CULINARY_MACRO_ASMR" ||
-    brief.dialogueMode === "PURE_ASMR_FOLEY" ||
-    (brief.sourceIdea || "").toLowerCase().includes("cook") ||
-    (brief.sourceIdea || "").toLowerCase().includes("cooking") ||
-    (brief.sourceIdea || "").toLowerCase().includes("asmr") ||
-    (brief.sourceIdea || "").toLowerCase().includes("culinary");
+  const { workflowModuleId, isInedibleWorkflow, isCulinaryVisuals } =
+    resolveBriefWorkflowIsolation(brief);
 
-  const isInedibleCooking =
-    isCulinary ||
-    (brief.sourceIdea || "").toLowerCase().includes("keyboard") ||
-    (brief.sourceIdea || "").toLowerCase().includes("keycap") ||
-    (brief.sourceIdea || "").toLowerCase().includes("airpod") ||
-    (brief.sourceIdea || "").toLowerCase().includes("airbud") ||
-    (brief.sourceIdea || "").toLowerCase().includes("phone") ||
-    (brief.sourceIdea || "").toLowerCase().includes("smartphone") ||
-    (brief.sourceIdea || "").toLowerCase().includes("stone") ||
-    (brief.sourceIdea || "").toLowerCase().includes("rock") ||
-    (brief.sourceIdea || "").toLowerCase().includes("circuit board") ||
-    (brief.sourceIdea || "").toLowerCase().includes("pcb") ||
-    (brief.sourceIdea || "").toLowerCase().includes("hardware") ||
-    (brief.sourceIdea || "").toLowerCase().includes("e-waste") ||
-    (brief.sourceIdea || "").toLowerCase().includes("inedible") ||
-    (brief.sourceIdea || "").toLowerCase().includes("non-food");
+  const workflowModule = getWorkflowModule(workflowModuleId);
+  const profile = brief.creativeProfile ?? workflowModule?.defaultProfile;
+  const directives =
+    workflowModule && profile
+      ? workflowModule.getPromptDirectives(profile)
+      : undefined;
 
-  const culinaryRules = isCulinary ? `
+  const culinaryRules = isInedibleWorkflow
+    ? `
 4. CULINARY ASMR & WORKSTATION CONTINUITY:
    - The cooking workstation (countertop, wooden cutting board, cast-iron skillet, background kitchen lighting) MUST remain 100% consistent throughout all scenes.
    - Pacing structure follows the satisfying culinary preparation arc: mise en place & ingredient reveal -> rhythmic knife slicing/chopping -> searing skillet contact & sizzle -> sauce reduction & simmering -> artful plating.
@@ -100,7 +126,27 @@ export function systemPrompt(brief: ProjectBrief): string {
      * ZERO ON-SCREEN TEXT IN PROMPTS: Strictly NO on-screen text, NO subtitles, NO captions, and NO watermark text inside scene action descriptions to prevent AI video models from burning text artifacts into video pixels.
      * CREDIT SAVER EFFICIENCY: 4 to 5 scenes max, drastically reducing Google Flow / video generation credits by >60%.
      * PURE BINAURAL ASMR: Dialogue and voiceover must be strictly empty strings (""). Pure Foley acoustics: sharp knife chops, plastic snaps, oil sizzle crackles, crunch pulls.
-     * VIRAL CLIMAX: Final scene must showcase the hero cross-section crunch pull & confident chef nod / thumbs-up to camera. No on-screen text overlays.` : "";
+     * VIRAL CLIMAX: Final scene must showcase the hero cross-section crunch pull & confident chef nod / thumbs-up to camera. No on-screen text overlays.`
+    : isCulinaryVisuals
+    ? `
+4. REAL-FOOD CULINARY CONTINUITY:
+   - Depict authentic edible ingredients, sanitary prep surfaces, natural cooking physics, and continuous kitchen lighting.
+   - Follow this project's configured audio policy (${dialogueNote(brief.dialogueMode)}).
+   - Never introduce inedible hardware, gadgets, or surreal non-food substitutions.`
+    : directives
+    ? `\n4. WORKFLOW CREATIVE DIRECTIVES (${workflowModule?.displayName ?? workflowModuleId}):\n${directives.storySystemDirectives
+        .map((d) => `   - ${d}`)
+        .join("\n")}\n   - Storytelling Approach: ${profile?.storytellingApproach ?? "Cohesive dramatic arc"}\n   - Cinematography: ${profile?.cinematography ?? "Cinematic visual coverage"}\n   - Strictly avoid cross-genre clutter: ${directives.negativeGuards.join(", ")}.`
+    : "";
+
+  const audioInstruction =
+    brief.dialogueMode === "PURE_ASMR_FOLEY" || brief.dialogueMode === "NO_DIALOGUE"
+      ? `1. AUDIO POLICY (${brief.dialogueMode}): Spoken dialogue and voiceover MUST remain empty strings (""). Focus audioScript on crisp Foley and ambient textures.`
+      : brief.dialogueMode === "VOICEOVER"
+      ? `1. AUDIO POLICY (VOICEOVER): Write narrator voiceover in "${brief.storyLanguage}"; keep spoken character dialogue empty ("").`
+      : brief.dialogueMode === "HYBRID"
+      ? `1. AUDIO POLICY (HYBRID): Combine spoken character dialogue AND narrator voiceover naturally in "${brief.storyLanguage}", paired with rich ambience, Foley, and score.`
+      : `1. AUDIO POLICY (${brief.dialogueMode}): Write authentic spoken dialogue in "${brief.storyLanguage}" (e.g., Tamil script for Tamil, Hindi for Hindi, natural English for English). Keep voiceover optional or empty during spoken dialogue.`;
 
   const transformationLock = brief.transformationSummary
     ? `\n\n7. APPROVED TRANSFORMATION DESIGN & FICTIONAL SAFETY POLICY (MANDATORY):\n${brief.transformationSummary}\nSAFETY MANDATE: ${
@@ -117,7 +163,7 @@ Target Story Language: "${brief.storyLanguage}" | Dialogue policy: ${dialogueNot
 Visual style: ${styleNote(brief.visualStyle)} — keep all visual elements consistent with this aesthetic.
 
 CRITICAL MULTI-LINGUAL & SCRIPT RULES:
-1. DIALOGUE & VOICEOVER NARRATION: MUST be written in the specified target language: "${brief.storyLanguage}" (e.g., if Tamil, write authentic Tamil lines in Tamil script; if Hindi, write in Devanagari script; if English, write in English). For PURE_ASMR_FOLEY, dialogue and voiceover must be empty strings.
+${audioInstruction}
 2. VISUAL ACTION LINES & CAMERA CONTEXT: Keep visual descriptions in clear, vivid cinematic English so downstream AI video generators (Google Flow / Veo, Kling, Sora) understand the visuals, character actions, and camera movements with 100% precision.
 3. Return valid JSON only. No prose outside JSON.${culinaryRules}${transformationLock}`;
 }
@@ -143,6 +189,11 @@ Return JSON: { "characters": [{ "name": "...", "role": "protagonist|antagonist|s
 }
 
 export function screenplayPrompt(brief: ProjectBrief, outline: string, characterArcs: string): string {
+  const spAudioRule =
+    brief.dialogueMode === "HYBRID"
+      ? `3. HYBRID AUDIO BEATS:\n   - Blend spoken character dialogue and narrator voiceover naturally so both elevate emotion and story clarity.`
+      : `3. MUTUAL EXCLUSIVITY OF AUDIO BEATS:\n   - ${dialogueNote(brief.dialogueMode)}`;
+
   return `Based on this outline:\n${outline}\n\nCharacters:\n${characterArcs}\n\n
 Write a complete professional scene-by-scene screenplay for a ~${brief.targetRuntimeMinutes}-minute ${styleNote(brief.visualStyle)} film with full audio, voice-over, and speech scripts.
 Target Language for Dialogue and Voice-Over: "${brief.storyLanguage}".
@@ -155,8 +206,7 @@ CRITICAL SCREENPLAY LOGIC & DRAMATIC CAUSALITY STANDARDS:
 2. DIALOGUE LOGIC & CONTINUITY:
    - Spoken dialogue in "${brief.storyLanguage}" must organically match the immediate physical stakes and carry forward narrative momentum.
    - When a character delivers urgent news, subsequent characters must acknowledge it and react realistically (e.g., "What the boy said is true! The wild elephant has broken in!").
-3. MUTUAL EXCLUSIVITY OF AUDIO BEATS:
-   - When characters are actively speaking dialogue, keep narration silent so character voices take center stage. Use voice-over primarily during visual establishing or reflective moments.
+${spAudioRule}
 
 Every scene must have:
 - heading: INT./EXT. LOCATION - TIME

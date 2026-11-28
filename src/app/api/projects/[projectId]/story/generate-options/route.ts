@@ -8,6 +8,7 @@ import { TwoStoryOptionsSchema } from "@/lib/story/schemas";
 import { logger } from "@/lib/logger";
 import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
 import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/transformation-service";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
 
 const requestSchema = z.object({
   idea: z.string().optional(),
@@ -23,11 +24,17 @@ export const POST = apiHandler(async (req, ctx) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId as string },
     include: {
+      series: true,
       productionAssets: { where: { assetType: "CHARACTER" } },
     },
   });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
+
+  const resolvedProfile = resolveProjectCreativeProfile(project, project.series);
+  const workflowDirectives = resolvedProfile.module.getPromptDirectives(resolvedProfile.profile);
+  const isInedibleWorkflow = resolvedProfile.module.id === "inedible-kitchen";
+  const audioMode = resolvedProfile.profile.audio.mode;
 
   const body = await req.json().catch(() => ({}));
   const parsed = requestSchema.safeParse(body);
@@ -64,15 +71,21 @@ export const POST = apiHandler(async (req, ctx) => {
     return `- ${c.name} (${attr.role || "Character"}, Age ${attr.age || "unknown"}): ${c.description}. Wardrobe: ${attr.wardrobe || "traditional"}.`;
   }).join("\n");
 
-  const isCulinary =
-    project.visualStyle === "CULINARY_MACRO_ASMR" ||
-    storyIdea.toLowerCase().includes("cook") ||
-    storyIdea.toLowerCase().includes("cooking") ||
-    storyIdea.toLowerCase().includes("asmr") ||
-    storyIdea.toLowerCase().includes("culinary") ||
-    storyIdea.toLowerCase().includes("recipe") ||
-    (project.genre || "").toLowerCase().includes("cooking") ||
-    (project.genre || "").toLowerCase().includes("culinary");
+  const isCulinary = isInedibleWorkflow;
+  const isRealCulinary = !isInedibleWorkflow && resolvedProfile.profile.visualStyle === "CULINARY_MACRO_ASMR";
+
+  const audioPolicyDirectives =
+    audioMode === "PURE_ASMR_FOLEY"
+      ? `4. AUDIO POLICY (PURE_ASMR_FOLEY): dialogue and voiceover MUST be empty strings (""). Populate audioScript with close-mic Foley & ambience.`
+      : audioMode === "VOICEOVER"
+      ? `4. AUDIO POLICY (VOICEOVER): Provide rich narrator voiceover in "${project.storyLanguage}"; leave dialogue empty ("").`
+      : audioMode === "HYBRID"
+      ? `4. AUDIO POLICY (HYBRID): Combine authentic spoken character dialogue AND narrator voiceover naturally in "${project.storyLanguage}", paired with atmospheric Foley & music.`
+      : `4. AUDIO POLICY (CHARACTER_DIALOGUE): Focus on spoken character dialogue in "${project.storyLanguage}"; keep voiceover empty when characters speak.`;
+
+  const nonInedibleDirectives = isRealCulinary
+    ? `\nREAL-FOOD CULINARY CONTINUITY:\n- Depict authentic edible culinary ingredients, sanitary prep surfaces, natural cooking physics, and consistent kitchen environment.\n- Never inject inedible hardware, gadgets, or surreal non-food substitutions.\n`
+    : `\nWORKFLOW MODULE DIRECTIVES (${resolvedProfile.module.displayName}):\n${workflowDirectives.storySystemDirectives.map((d) => `- ${d}`).join("\n")}\n- Storytelling Approach: ${resolvedProfile.profile.storytellingApproach}\n- Visual Environment: ${resolvedProfile.profile.worldEnvironment}\n- Duration Pacing: Scene/shot durations within ${resolvedProfile.profile.durationPolicy.minShotSeconds}s–${resolvedProfile.profile.durationPolicy.maxShotSeconds}s (default ${resolvedProfile.profile.durationPolicy.defaultShotSeconds}s).\n- Negative Isolation Guards: Strictly avoid ${workflowDirectives.negativeGuards.join(", ")}.\n`;
 
   const culinaryDirectives = isCulinary ? `
 CULINARY ASMR & WORKSTATION CONTINUITY RULES:
@@ -98,12 +111,13 @@ CULINARY ASMR & WORKSTATION CONTINUITY RULES:
    - 90% screen real estate filled by ingredients, cutting board, cookware, and hands in extreme macro close-up or overhead flat lay. Strictly ZERO slow walking shots or scenic establishing shots.
    - Drastically cuts Google Flow video generation credits by >60% (4-5 scenes instead of 12).
    - Final scene ends with hero cross-section crunch pull & confident chef nod / thumbs-up to camera.
-` : "";
+` : nonInedibleDirectives;
 
-  const systemPrompt = `You are a visionary film director, master screenwriter, and social media viral storytelling architect.
-Film Visual Style: ${project.visualStyle.replace(/_/g, " ")}.
+  const systemPrompt = `You are a visionary film director, master screenwriter, and social media storytelling architect.
+Workflow Profile: ${resolvedProfile.module.displayName} (${resolvedProfile.module.id}).
+Film Visual Style: ${resolvedProfile.profile.visualStyle.replace(/_/g, " ")}.
 Dialogue & Voice-Over Language: "${project.storyLanguage}".
-Film Orientation: ${project.aspectRatio === "PORTRAIT_9_16" ? "9:16 Vertical Mobile (Shorts / Reels / TikTok)" : "16:9 Widescreen"}.
+Film Orientation: ${resolvedProfile.profile.platformAspectRatio === "PORTRAIT_9_16" ? "9:16 Vertical Mobile (Shorts / Reels / TikTok)" : "16:9 Widescreen"}.
 ${culinaryDirectives}
 CORE DIRECTIVE — VIRAL SOCIAL MEDIA STORYTELLING & DYNAMIC ANALYSIS:
 Do NOT impose fixed pre-set genres or categories.
@@ -136,8 +150,7 @@ CRITICAL QUALITY RULES FOR VIRAL ENGAGEMENT:
    - FOR PERIOD / HISTORICAL DRAMA (Vintage, Pudukkottai, 1900s):
      - Use rich, evocative cinematic Tamil:
        - '[@Character] speaks: "(கண்களில் பிரம்மிப்புடன்) அடேய் தம்பி! அங்கே பாருடா... புதுக்கோட்டை சமஸ்தானத்து எல்லைக்குள்ள முதல் முதலா ரயிலு வண்டி புகை விட்டுட்டு வருது!"'
-4. AUDIO EXCLUSIVITY:
-   - When a character speaks dialogue, narrator voiceover MUST be empty string (""). Only provide voiceover when characters are silent.
+${audioPolicyDirectives}
 7. AIRTIGHT DRAMATIC CAUSALITY & PACING:
    - 5-6 scenes strictly 8s or 10s duration each.
    - Pacing structure: Hook (Scene 1) -> World Building & Stakes (Scenes 2-3) -> Rising Conflict / Discovery (Scene 4) -> Climax & Lasting Viral Impression (Scenes 5-6).

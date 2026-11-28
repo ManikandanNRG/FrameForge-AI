@@ -14,6 +14,7 @@ import { normalizeRoot } from "@/lib/media/paths";
 import { sha256File, fileSize } from "@/lib/media/checksum";
 import { logger } from "@/lib/logger";
 import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { findFfmpeg } from "@/lib/edit/ffmpeg";
 
 const execFileAsync = promisify(execFile);
@@ -48,11 +49,13 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
+  const resolvedProfile = resolveProjectCreativeProfile(project);
+  const isInedibleWorkflow = resolvedProfile.module.id === "inedible-kitchen";
   const launchKit = generateSocialLaunchKit(project);
 
   let root = await prisma.mediaRoot.findFirst({ where: { ownerId } });
   let approvedMasterUrl: string | null = null;
-  if (root) {
+  if (root && isInedibleWorkflow) {
     const approvedPath = path.join(root.path, "projects", projectId as string, "thumbnails", "approved-master-chef.jpg");
     try {
       await fs.access(approvedPath);
@@ -86,8 +89,8 @@ export const GET = apiHandler(async (_req, ctx) => {
     thumbnailData = {
       prompt: defaultPrompt,
       aspectRatio: project.aspectRatio === "PORTRAIT_9_16" ? "9:16" : "16:9",
-      style: "OBJECT_COOKING_HOOK",
-      headlineText: "DO NOT EAT THIS!",
+      style: isInedibleWorkflow ? "OBJECT_COOKING_HOOK" : "EPIC_CINEMATIC",
+      headlineText: isInedibleWorkflow ? "DO NOT EAT THIS!" : project.title.toUpperCase().slice(0, 32),
       overlayStyle: "viral-header",
       fontSize: "large",
       fontFamily: "Impact",
@@ -95,8 +98,8 @@ export const GET = apiHandler(async (_req, ctx) => {
       verticalPos: 5,
       horizontalPos: "top-center",
     };
-  } else {
-    // If stored prompt has stale object or lacks the invariant "DO NOT EAT THIS!" viral text header directive, auto-update to canonical prompt
+  } else if (isInedibleWorkflow) {
+    // Only auto-upgrade Inedible Kitchen prompts with viral header directives
     const combined = `${project.title} ${project.description || ""} ${project.sourceIdea || ""}`.toLowerCase();
     const isKeyboardProject = /keyboard|keycap|cherry\s*mx|switch/i.test(combined);
     const hasStaleKeyboard = !isKeyboardProject && thumbnailData.prompt && /mechanical keyboard|cherry mx|keycap/i.test(thumbnailData.prompt);

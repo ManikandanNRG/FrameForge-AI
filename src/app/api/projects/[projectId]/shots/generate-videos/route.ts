@@ -3,11 +3,13 @@ import { forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { enqueueShotGenerationJob, runShotGenerationJobs } from "@/lib/production/job-status";
+import { assessMediaGenerationCost } from "@/lib/production/paid-gate";
+import { conflict } from "@/lib/errors";
 
 /**
  * POST /api/projects/[projectId]/shots/generate-videos
- * Enqueues a VIDEO_GENERATION job per target shot with active-job deduplication
- * and bounded transient retry handling.
+ * Enqueues a VIDEO_GENERATION job per target shot with active-job deduplication,
+ * bounded transient retry handling, and explicit paid-credit confirmation checks.
  */
 export const POST = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -21,6 +23,8 @@ export const POST = apiHandler(async (_req, ctx) => {
     force?: boolean;
     shotId?: string;
     useLocalMotion?: boolean;
+    confirmPaidGeneration?: boolean;
+    useMock?: boolean;
   };
   const force = body.force ?? false;
   const singleShotId = body.shotId;
@@ -51,6 +55,20 @@ export const POST = apiHandler(async (_req, ctx) => {
     return { queued: 0, reused: 0, message: "No shots found to generate" };
   }
 
+  const costEstimate = await assessMediaGenerationCost({
+    ownerId,
+    kind: "VIDEO_GENERATION",
+    count: targetShots.length,
+    useMock: body.useMock,
+  });
+
+  if (costEstimate.requiresConfirmation && !body.confirmPaidGeneration) {
+    throw conflict(
+      `PAID_CONFIRMATION_REQUIRED: ${costEstimate.providerLabel} (${costEstimate.modelId}) for ${costEstimate.count} video clip(s) consumes paid credits (${costEstimate.estimatedCostNote}).`,
+      { paidConfirmationRequired: true, costEstimate },
+    );
+  }
+
   const results = [];
   for (const shot of targetShots) {
     results.push(
@@ -72,7 +90,7 @@ export const POST = apiHandler(async (_req, ctx) => {
   const freshJobIds = results.filter((r) => !r.reused).map((r) => r.job.id);
   const reusedCount = results.filter((r) => r.reused).length;
 
-  if (freshJobIds.length > 0) {
+  if (freshJobIds.length > 0 && !body.useMock) {
     setImmediate(() => {
       void runShotGenerationJobs({ jobIds: freshJobIds, jobType: "VIDEO_GENERATION" });
     });
@@ -83,5 +101,6 @@ export const POST = apiHandler(async (_req, ctx) => {
     newlyEnqueued: freshJobIds.length,
     reused: reusedCount,
     jobIds: results.map((r) => r.job.id),
+    costEstimate,
   };
 });

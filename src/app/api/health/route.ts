@@ -1,7 +1,8 @@
 import { apiHandler } from "@/lib/api/handler";
 import { prisma } from "@/lib/db/client";
+import { getExportPreflightStatus } from "@/lib/edit/preflight";
 
-/** Liveness + readiness. Public (no auth). Pings the DB. */
+/** Liveness + readiness. Public (no auth). Pings the DB and checks FFmpeg export readiness. */
 export const GET = apiHandler(async () => {
   let db: "ok" | "error" = "error";
   try {
@@ -10,11 +11,13 @@ export const GET = apiHandler(async () => {
   } catch {
     db = "error";
   }
+  const exportCapabilities = getExportPreflightStatus();
   return {
     status: "ok",
     service: "ai-filmmaking-studio",
-    phase: "0",
+    phase: "4",
     db,
+    exportCapabilities,
     time: new Date().toISOString(),
   };
 });

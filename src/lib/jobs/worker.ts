@@ -2,6 +2,7 @@ import type { GenerationJob } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { logger } from "@/lib/logger";
 import { claimNext, markRunning, markSucceeded, markFailed } from "./queue";
+import { classifyGenerationError } from "@/lib/production/job-status";
 import { echoHandler }   from "./echo";
 import { storyHandler }  from "./story-handler";
 import { bibleHandler }  from "./bible-handler";
@@ -74,9 +75,12 @@ async function loop(): Promise<void> {
         const result = await handler(job);
         await markSucceeded(job.id, typeof result === "object" && result ? (result as Record<string, unknown>) : { ok: true });
       } catch (err) {
-        const code = (err as { code?: string })?.code ?? "UNKNOWN_PROVIDER_ERROR";
-        const message = err instanceof Error ? err.message : String(err);
-        await markFailed(job.id, { code, message, retryable: false });
+        const classified = classifyGenerationError(err);
+        await markFailed(job.id, {
+          code: classified.code,
+          message: classified.message,
+          retryable: classified.retryable,
+        });
       }
     } catch (err) {
       logger.error({ err }, "worker loop error");

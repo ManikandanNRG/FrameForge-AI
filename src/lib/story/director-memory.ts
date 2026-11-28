@@ -46,14 +46,19 @@ export const chatAttachmentUploadSchema = z.object({
 });
 
 export const chatApprovePlanSchema = z.object({
-  episodeNumber: z.coerce.number(),
+  episodeNumber: z.coerce.number().default(1),
   title: z.string().min(1),
   sourceIdea: z.string().min(1),
   dishName: z.string().default("Custom ASMR Dish"),
   targetRuntime: z.coerce.number().default(20),
   sceneCount: z.coerce.number().optional(),
-  mode: z.enum(["CREATE_NEW", "REVISE_CURRENT"]).optional(),
+  mode: z.enum(["CREATE_NEW", "REVISE_CURRENT", "CREATE_PROJECT"]).optional(),
   targetProjectId: z.string().optional(),
+  workflowModule: z.string().optional(),
+  visualStyle: z.string().optional(),
+  dialogueMode: z.string().optional(),
+  aspectRatio: z.string().optional(),
+  storyLanguage: z.string().optional(),
   comparisonTable: z
     .array(
       z.object({
@@ -74,6 +79,20 @@ export const chatApprovePlanSchema = z.object({
     })
     .optional(),
   transformationDesign: TransformationDesignSchema.optional(),
+  paidConfirmationRequest: z
+    .object({
+      kind: z.enum(["IMAGE_GENERATION", "VIDEO_GENERATION"]),
+      providerId: z.string(),
+      providerLabel: z.string(),
+      modelId: z.string(),
+      count: z.coerce.number(),
+      consumesPaidCredits: z.boolean(),
+      estimatedCostNote: z.string(),
+      limitationNote: z.string().optional(),
+      preferredImageProvider: z.enum(["flux", "openai"]).optional(),
+      shotIds: z.array(z.string()).optional(),
+    })
+    .optional(),
 });
 
 export const chatPostSchema = z.object({
@@ -83,6 +102,8 @@ export const chatPostSchema = z.object({
   message: z.string().max(2000, "Message too long").optional(),
   attachments: z.array(chatAttachmentUploadSchema).max(3).optional(),
   approvePlan: chatApprovePlanSchema.optional(),
+  confirmPaidGeneration: z.boolean().optional(),
+  useMock: z.boolean().optional(),
 });
 
 export interface FormattedChatMessageDto {

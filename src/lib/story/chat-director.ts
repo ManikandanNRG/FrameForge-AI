@@ -24,7 +24,23 @@ import {
   discoverTransformationDesignDeterministic,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
-import { orchestrateDirectorTransformationApproval } from "@/lib/workflows/inedible/director-orchestrator";
+import {
+  applyDirectorTransformationClarification,
+  orchestrateDirectorTransformationApproval,
+} from "@/lib/workflows/inedible/director-orchestrator";
+import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
+import {
+  getWorkflowModule,
+  recommendWorkflowModuleForIdea,
+  resolveProjectCreativeProfile,
+  type WorkflowModuleId,
+} from "@/lib/workflows";
+import { assessMediaGenerationCost, type PaidConfirmationSummary } from "@/lib/production/paid-gate";
+import {
+  createStandaloneProjectFromDirector,
+  orchestrateProjectProductionPackage,
+  prepareOrExecuteMediaGenerationFromDirector,
+} from "./director-production-actions";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
 import { z } from "zod";
@@ -48,7 +64,12 @@ export type DirectorActionType =
   | "ALIGN_PROP_CONTINUITY"
   | "CREATE_EPISODE"
   | "REVISE_EPISODE"
-  | "PROPOSE_EPISODE";
+  | "PROPOSE_EPISODE"
+  | "CREATE_PROJECT"
+  | "RESOLVE_TRANSFORMATION_CLARIFICATION"
+  | "ORCHESTRATE_PRODUCTION"
+  | "PROPOSE_PAID_GENERATION"
+  | "EXECUTE_PAID_GENERATION";
 
 export interface ComparisonRow {
   realElement: string;
@@ -65,6 +86,19 @@ export interface EquipmentPlan {
   servingPlatter?: string;
 }
 
+export interface PaidConfirmationProposal {
+  kind: "IMAGE_GENERATION" | "VIDEO_GENERATION";
+  providerId: string;
+  providerLabel: string;
+  modelId: string;
+  count: number;
+  consumesPaidCredits: boolean;
+  estimatedCostNote: string;
+  limitationNote?: string;
+  preferredImageProvider?: "flux" | "openai";
+  shotIds?: string[];
+}
+
 export interface ProposedEpisodePlan {
   episodeNumber: number;
   title: string;
@@ -72,11 +106,17 @@ export interface ProposedEpisodePlan {
   dishName: string;
   targetRuntime: number;
   sceneCount?: number;
-  mode?: "CREATE_NEW" | "REVISE_CURRENT";
+  mode?: "CREATE_NEW" | "REVISE_CURRENT" | "CREATE_PROJECT";
   targetProjectId?: string;
+  workflowModule?: string;
+  visualStyle?: string;
+  dialogueMode?: string;
+  aspectRatio?: string;
+  storyLanguage?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
+  paidConfirmationRequest?: PaidConfirmationProposal;
 }
 
 export interface DirectorAction {
@@ -93,11 +133,18 @@ export interface DirectorAction {
   targetRuntime?: number;
   sceneCount?: number;
   dishName?: string;
+  workflowModule?: WorkflowModuleId;
+  visualStyle?: string;
+  dialogueMode?: string;
+  aspectRatio?: string;
+  storyLanguage?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
   targetProjectId?: string;
   proposedEpisodePlan?: ProposedEpisodePlan;
+  paidKind?: "IMAGE_GENERATION" | "VIDEO_GENERATION";
+  preferredImageProvider?: "flux" | "openai";
   details?: string;
 }
 
@@ -116,6 +163,7 @@ export interface ChatDirectorResult {
   qcReport?: RapidAsmrQcReport;
   createdEpisode?: CreatedEpisodeLink;
   proposedEpisodePlan?: ProposedEpisodePlan;
+  paidConfirmation?: PaidConfirmationSummary;
 }
 
 function buildCompileContext(project: any) {
@@ -245,15 +293,23 @@ export async function executeDirectorActions(
   projectId: string | null | undefined,
   actions: DirectorAction[],
   ownerId?: string,
-  preferredSeriesId?: string | null
+  preferredSeriesId?: string | null,
+  options?: {
+    confirmPaidGeneration?: boolean;
+    useMock?: boolean;
+    clarificationText?: string;
+  }
 ): Promise<{
   executed: DirectorAction[];
   qcReport?: RapidAsmrQcReport;
   createdEpisode?: CreatedEpisodeLink;
+  clarificationNote?: string;
+  paidConfirmation?: PaidConfirmationSummary;
 }> {
   const executed: DirectorAction[] = [];
   let createdEpisode: CreatedEpisodeLink | undefined;
   let clarificationNote: string | undefined;
+  let paidConfirmation: PaidConfirmationSummary | undefined;
 
   const project = projectId
     ? await prisma.project.findUnique({
@@ -354,6 +410,154 @@ export async function executeDirectorActions(
           ? `Updated "${revised.episode?.title || "Episode"}" in-place (Transformation held in DRAFT)`
           : `Updated "${revised.episode?.title || "Episode"}" in-place (${revised.sceneCount} scenes, ${revised.episode?.targetRuntime ?? act.targetRuntime ?? 20}s, prompts recompiled)`,
       });
+      continue;
+    }
+
+    if (act.type === "CREATE_PROJECT" && act.episodeIdea) {
+      const effectiveOwnerId = ownerId || project?.ownerId;
+      if (!effectiveOwnerId) continue;
+
+      const createdProj = await createStandaloneProjectFromDirector({
+        ownerId: effectiveOwnerId,
+        title: act.episodeTitle || "New AI Film Project",
+        sourceIdea: act.episodeIdea,
+        workflowModuleId: act.workflowModule || "general-cinema",
+        visualStyle: act.visualStyle,
+        dialogueMode: act.dialogueMode,
+        aspectRatio: act.aspectRatio,
+        storyLanguage: act.storyLanguage,
+        targetRuntime: act.targetRuntime,
+      });
+
+      let pipelineDetails = "Project created in Studio";
+      try {
+        const pkg = await orchestrateProjectProductionPackage({
+          projectId: createdProj.id,
+          ownerId: effectiveOwnerId,
+          useMock: options?.useMock,
+        });
+        pipelineDetails = `Created "${createdProj.title}" (${pkg.workflowModule}) and built ${pkg.scenesCount} scenes, ${pkg.shotsCount} clips, and ${pkg.assetsCount} Bible assets`;
+      } catch (err) {
+        logger.warn({ err, projectId: createdProj.id }, "Director CREATE_PROJECT deferred auto-pipeline");
+        pipelineDetails = `Created "${createdProj.title}" (${createdProj.workflowModule || "general-cinema"}). Open Studio or configure a text provider to generate its screenplay & storyboard.`;
+      }
+
+      createdEpisode = {
+        id: createdProj.id,
+        title: createdProj.title,
+        episodeNumber: 1,
+        url: `/projects/${createdProj.id}/storyboard`,
+      };
+      executed.push({
+        type: "CREATE_PROJECT",
+        episodeTitle: createdProj.title,
+        workflowModule: act.workflowModule,
+        details: pipelineDetails,
+      });
+      continue;
+    }
+
+    if (act.type === "RESOLVE_TRANSFORMATION_CLARIFICATION") {
+      const targetProjId = act.targetProjectId || project?.id;
+      const effectiveOwnerId = ownerId || project?.ownerId;
+      if (!targetProjId || !effectiveOwnerId) continue;
+
+      let textProv = null;
+      let textModel: string | null = null;
+      if (!options?.useMock) {
+        try {
+          const resolvedProv = await resolveTextProvider(effectiveOwnerId, false);
+          textProv = resolvedProv.provider;
+          textModel = resolvedProv.modelId;
+        } catch {
+          textProv = null;
+        }
+      }
+
+      const clarRes = await applyDirectorTransformationClarification({
+        projectId: targetProjId,
+        userId: effectiveOwnerId,
+        userMessage: options?.clarificationText || act.actionDescription || "",
+        provider: textProv,
+        modelId: textModel,
+      });
+
+      if (clarRes.clarificationQuestion) {
+        clarificationNote = clarRes.clarificationQuestion;
+      }
+
+      if (clarRes.approved) {
+        try {
+          const sceneCount = await prisma.scene.count({ where: { projectId: targetProjId } });
+          if (sceneCount === 0 || options?.useMock) {
+            await orchestrateProjectProductionPackage({
+              projectId: targetProjId,
+              ownerId: effectiveOwnerId,
+              useMock: options?.useMock,
+            });
+          }
+        } catch (err) {
+          logger.warn({ err, projectId: targetProjId }, "Post-clarification pipeline continuation skipped");
+        }
+      }
+
+      executed.push({
+        type: "RESOLVE_TRANSFORMATION_CLARIFICATION",
+        details: clarRes.summary,
+      });
+      continue;
+    }
+
+    if (act.type === "ORCHESTRATE_PRODUCTION") {
+      const targetProjId = act.targetProjectId || project?.id;
+      const effectiveOwnerId = ownerId || project?.ownerId;
+      if (!targetProjId || !effectiveOwnerId) continue;
+
+      const pkg = await orchestrateProjectProductionPackage({
+        projectId: targetProjId,
+        ownerId: effectiveOwnerId,
+        useMock: options?.useMock,
+      });
+      executed.push({
+        type: "ORCHESTRATE_PRODUCTION",
+        details: `Coordinated Story, Bible (${pkg.assetsCount} assets) and Storyboard (${pkg.scenesCount} scenes, ${pkg.shotsCount} clips) on ${pkg.workflowModule}`,
+      });
+      continue;
+    }
+
+    if (act.type === "PROPOSE_PAID_GENERATION") {
+      executed.push({
+        type: "PROPOSE_PAID_GENERATION",
+        proposedEpisodePlan: act.proposedEpisodePlan,
+        details: act.details || "Prepared generation plan — awaiting explicit paid confirmation",
+      });
+      continue;
+    }
+
+    if (act.type === "EXECUTE_PAID_GENERATION") {
+      const targetProjId = act.targetProjectId || project?.id;
+      const effectiveOwnerId = ownerId || project?.ownerId;
+      if (!targetProjId || !effectiveOwnerId) continue;
+
+      const genRes = await prepareOrExecuteMediaGenerationFromDirector({
+        projectId: targetProjId,
+        ownerId: effectiveOwnerId,
+        kind: act.paidKind || "VIDEO_GENERATION",
+        preferredImageProvider: act.preferredImageProvider,
+        confirmed: Boolean(options?.confirmPaidGeneration),
+        useMock: options?.useMock,
+      });
+
+      if (!genRes.executed && genRes.confirmationSummary) {
+        paidConfirmation = genRes.confirmationSummary;
+        clarificationNote = `Paid confirmation required for ${genRes.confirmationSummary.providerLabel} (${genRes.confirmationSummary.modelId}) — ${genRes.confirmationSummary.estimatedCostNote}.`;
+      } else {
+        paidConfirmation = genRes.confirmationSummary;
+        executed.push({
+          type: "EXECUTE_PAID_GENERATION",
+          details: `Queued ${genRes.queuedCount ?? 0} ${act.paidKind === "IMAGE_GENERATION" ? "image" : "video"} job(s) (${genRes.reusedCount ?? 0} existing reused)`,
+        });
+      }
       continue;
     }
 
@@ -817,6 +1021,54 @@ function isExplicitApprovalMessage(userMessage: string): boolean {
   );
 }
 
+function buildHeuristicProjectProposal(
+  userMessage: string,
+  workflowModuleId: WorkflowModuleId
+): { reply: string; proposal: ProposedEpisodePlan } {
+  const mod = getWorkflowModule(workflowModuleId);
+  const profile = mod?.defaultProfile;
+  const runtimeMatch = userMessage.match(/\b(\d+)\s*(?:s|sec|seconds)\b/i);
+  const targetRuntime = runtimeMatch
+    ? Math.min(300, Math.max(15, Number(runtimeMatch[1])))
+    : profile?.durationPolicy.defaultEpisodeSeconds ?? 60;
+  const titleClean = userMessage
+    .replace(/\b(?:create|make|plan|build|start|new|a|an|project|film|movie|video|for|about|please|can you)\b/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 60);
+  const title = titleClean ? titleClean.replace(/\b\w/g, (c) => c.toUpperCase()) : `${mod?.displayName ?? "Cinema"} Film`;
+
+  const proposal: ProposedEpisodePlan = {
+    episodeNumber: 1,
+    title,
+    sourceIdea: userMessage,
+    dishName: `${mod?.displayName ?? "Cinema"} Production Plan`,
+    targetRuntime,
+    mode: "CREATE_PROJECT",
+    workflowModule: workflowModuleId,
+    visualStyle: profile?.visualStyle ?? "PHOTOREALISTIC_CINEMATIC",
+    dialogueMode: profile?.audio.mode ?? "CHARACTER_DIALOGUE",
+    aspectRatio: profile?.platformAspectRatio ?? "LANDSCAPE_16_9",
+    storyLanguage: /\b(tamil|pudukkottai|madurai|chennai|amma)\b/i.test(userMessage)
+      ? "Tamil"
+      : /\b(hindi)\b/i.test(userMessage)
+      ? "Hindi"
+      : "English",
+  };
+
+  const reply = `Here is your proposed **${mod?.displayName ?? workflowModuleId}** production plan:
+
+- **Project Title:** ${proposal.title}
+- **Workflow Profile:** ${mod?.displayName ?? workflowModuleId} (\`${workflowModuleId}\`)
+- **Visual Style & Framing:** ${proposal.visualStyle} · ${proposal.aspectRatio}
+- **Audio Mode:** ${proposal.dialogueMode} (${proposal.storyLanguage})
+- **Target Duration:** ${proposal.targetRuntime}s
+
+When I create this project, I will coordinate the screenplay, Production Bible assets, and Storyboard prompts automatically. Click **Approve & Create** below or reply **"Approved"** to proceed!`;
+
+  return { reply, proposal };
+}
+
 /**
  * Handles an incoming chat message with the persistent AI Director Co-Pilot.
  * Works seamlessly in both STUDIO scope (/projects) and PROJECT scope (inside an episode).
@@ -829,6 +1081,8 @@ export async function handleDirectorChat({
   userMessage,
   attachments,
   approvePlan,
+  confirmPaidGeneration,
+  useMock,
 }: {
   projectId?: string;
   threadId?: string;
@@ -837,6 +1091,8 @@ export async function handleDirectorChat({
   userMessage: string;
   attachments?: ChatAttachmentUpload[];
   approvePlan?: ProposedEpisodePlan;
+  confirmPaidGeneration?: boolean;
+  useMock?: boolean;
 }): Promise<ChatDirectorResult> {
   const resolvedScope: ThreadScope = scope ?? (projectId ? "PROJECT" : "STUDIO");
 
@@ -906,6 +1162,25 @@ export async function handleDirectorChat({
     });
   }
 
+  const activeWorkflow = activeProject
+    ? resolveProjectCreativeProfile(activeProject, activeProject.series)
+    : null;
+  const activeWorkflowId = activeWorkflow?.module.id ?? "inedible-kitchen";
+
+  const pendingUnknownTransformation =
+    resolvedScope === "PROJECT" && activeProject && activeWorkflowId === "inedible-kitchen"
+      ? await getTransformationArtifactState(activeProject.id)
+          .then((st) => Boolean(st.latestVersion && !st.isLatestVersionApproved && st.validation?.hasUnknownFields))
+          .catch(() => false)
+      : false;
+  const aiAskedClarificationRecently = recentMessages.some(
+    (m) =>
+      m.sender === "AI_DIRECTOR" &&
+      /UNKNOWN_NEEDS_INPUT|held the Transformation Design in \*\*Draft\*\*|still need a quick description|clarification/i.test(
+        m.message
+      )
+  );
+
   const projectText = activeProject
     ? `${activeProject.title} ${activeProject.description || ""} ${activeProject.sourceIdea || ""}`
     : "";
@@ -916,24 +1191,25 @@ export async function handleDirectorChat({
     /\b(quartz|granite|idiyappam|silica|gemstone)\b/i.test(projectText);
   const defaultNextEpNum = catalog.nextEpisodeNumber;
 
-  const currentQc = activeProject
-    ? auditRapidAsmrProject(
-        activeProject.scenes.map((s: any) => ({
-          sceneNumber: s.sceneNumber,
-          heading: s.heading,
-          action: s.actionSummary,
-        })),
-        {
-          title: activeProject.title,
-          description: activeProject.description,
-          sourceIdea: activeProject.sourceIdea,
-          visualStyle: activeProject.visualStyle,
-          genre: activeProject.genre,
-          dialogueMode: activeProject.dialogueMode,
-          seriesSlug: activeProject.series?.slug,
-        }
-      )
-    : undefined;
+  const currentQc =
+    activeProject && activeWorkflowId === "inedible-kitchen"
+      ? auditRapidAsmrProject(
+          activeProject.scenes.map((s: any) => ({
+            sceneNumber: s.sceneNumber,
+            heading: s.heading,
+            action: s.actionSummary,
+          })),
+          {
+            title: activeProject.title,
+            description: activeProject.description,
+            sourceIdea: activeProject.sourceIdea,
+            visualStyle: activeProject.visualStyle,
+            genre: activeProject.genre,
+            dialogueMode: activeProject.dialogueMode,
+            seriesSlug: activeProject.series?.slug,
+          }
+        )
+      : undefined;
 
   const lowerMsg = userMessage.toLowerCase();
   const isQuestionOrComplaint = /\?|\b(why|how come|without approval|never speak|explain|what happened)\b/i.test(
@@ -943,50 +1219,177 @@ export async function handleDirectorChat({
   let aiReply = "";
   let proposedEpisodePlan: ProposedEpisodePlan | undefined;
 
-  // 1. Explicit Approval Gate for Creating or Revising an Episode
+  // 1. Explicit Approval Gate for Creating / Revising / Paid Generation
   const planToCreate =
     approvePlan || (isExplicitApprovalMessage(userMessage) ? pendingProposal : undefined);
 
   if (planToCreate) {
-    const isReviseCurrent = Boolean(
-      planToCreate.mode === "REVISE_CURRENT" ||
-        (resolvedScope === "PROJECT" &&
-          activeProject &&
-          (planToCreate.targetProjectId === activeProject.id ||
-            (typeof activeProject.episodeNumber === "number" &&
-              planToCreate.episodeNumber === activeProject.episodeNumber)))
-    );
-
-    if (isReviseCurrent && activeProject) {
+    if (planToCreate.paidConfirmationRequest) {
+      const reqPaid = planToCreate.paidConfirmationRequest;
+      const isConfirmed = Boolean(confirmPaidGeneration || isExplicitApprovalMessage(userMessage));
+      if (isConfirmed) {
+        proposedActions.push({
+          type: "EXECUTE_PAID_GENERATION",
+          targetProjectId: planToCreate.targetProjectId || activeProject?.id,
+          paidKind: reqPaid.kind,
+          preferredImageProvider: reqPaid.preferredImageProvider,
+        });
+        aiReply = `Confirmed! Dispatching ${reqPaid.count} ${reqPaid.kind === "IMAGE_GENERATION" ? "image" : "video"} generation job(s) on **${reqPaid.providerLabel} (${reqPaid.modelId})**.`;
+      } else {
+        aiReply = `Explicit confirmation is required before running **${reqPaid.providerLabel} (${reqPaid.modelId})** (${reqPaid.estimatedCostNote}). Click **Confirm Paid Generation** or reply **"Confirmed"** to proceed.`;
+      }
+    } else if (
+      planToCreate.mode === "CREATE_PROJECT" ||
+      (planToCreate.workflowModule && planToCreate.workflowModule !== "inedible-kitchen")
+    ) {
+      const wfId = (planToCreate.workflowModule || "general-cinema") as WorkflowModuleId;
       proposedActions.push({
-        type: "REVISE_EPISODE",
-        targetProjectId: planToCreate.targetProjectId || activeProject.id,
+        type: "CREATE_PROJECT",
         episodeTitle: planToCreate.title,
         episodeIdea: planToCreate.sourceIdea,
-        dishName: planToCreate.dishName,
-        comparisonTable: planToCreate.comparisonTable,
-        equipmentPlan: planToCreate.equipmentPlan,
-        transformationDesign: planToCreate.transformationDesign,
-        episodeNumber: planToCreate.episodeNumber,
+        workflowModule: wfId,
+        visualStyle: planToCreate.visualStyle,
+        dialogueMode: planToCreate.dialogueMode,
+        aspectRatio: planToCreate.aspectRatio,
+        storyLanguage: planToCreate.storyLanguage,
         targetRuntime: planToCreate.targetRuntime,
-        sceneCount: planToCreate.sceneCount,
       });
-      aiReply = `Approved! I updated **${planToCreate.title}** in-place (${planToCreate.sceneCount ? `${planToCreate.sceneCount} scenes · ` : ""}${planToCreate.targetRuntime}s · Dish: **${planToCreate.dishName}** · rebuilt scenes and recompiled prompts right on this Storyboard!).`;
+      aiReply = `Approved! I created **${planToCreate.title}** on **${wfId}** and coordinated its screenplay, Production Bible, and Storyboard prompts. Click below to open it!`;
     } else {
-      proposedActions.push({
-        type: "CREATE_EPISODE",
-        episodeTitle: planToCreate.title,
-        episodeIdea: planToCreate.sourceIdea,
-        dishName: planToCreate.dishName,
-        comparisonTable: planToCreate.comparisonTable,
-        equipmentPlan: planToCreate.equipmentPlan,
-        transformationDesign: planToCreate.transformationDesign,
-        episodeNumber: planToCreate.episodeNumber,
-        targetRuntime: planToCreate.targetRuntime,
-        sceneCount: planToCreate.sceneCount,
-      });
-      aiReply = `Approved! I created **${planToCreate.title}** (${planToCreate.targetRuntime}s Rapid ASMR · Dish: **${planToCreate.dishName}** · with dual 3-second opening hooks and high-gain -1dB Foley). Click below to open its Storyboard!`;
+      const isReviseCurrent = Boolean(
+        planToCreate.mode === "REVISE_CURRENT" ||
+          (resolvedScope === "PROJECT" &&
+            activeProject &&
+            (planToCreate.targetProjectId === activeProject.id ||
+              (typeof activeProject.episodeNumber === "number" &&
+                planToCreate.episodeNumber === activeProject.episodeNumber)))
+      );
+
+      if (isReviseCurrent && activeProject) {
+        proposedActions.push({
+          type: "REVISE_EPISODE",
+          targetProjectId: planToCreate.targetProjectId || activeProject.id,
+          episodeTitle: planToCreate.title,
+          episodeIdea: planToCreate.sourceIdea,
+          dishName: planToCreate.dishName,
+          comparisonTable: planToCreate.comparisonTable,
+          equipmentPlan: planToCreate.equipmentPlan,
+          transformationDesign: planToCreate.transformationDesign,
+          episodeNumber: planToCreate.episodeNumber,
+          targetRuntime: planToCreate.targetRuntime,
+          sceneCount: planToCreate.sceneCount,
+        });
+        aiReply = `Approved! I updated **${planToCreate.title}** in-place (${planToCreate.sceneCount ? `${planToCreate.sceneCount} scenes · ` : ""}${planToCreate.targetRuntime}s · Dish: **${planToCreate.dishName}** · rebuilt scenes and recompiled prompts right on this Storyboard!).`;
+      } else {
+        proposedActions.push({
+          type: "CREATE_EPISODE",
+          episodeTitle: planToCreate.title,
+          episodeIdea: planToCreate.sourceIdea,
+          dishName: planToCreate.dishName,
+          comparisonTable: planToCreate.comparisonTable,
+          equipmentPlan: planToCreate.equipmentPlan,
+          transformationDesign: planToCreate.transformationDesign,
+          episodeNumber: planToCreate.episodeNumber,
+          targetRuntime: planToCreate.targetRuntime,
+          sceneCount: planToCreate.sceneCount,
+        });
+        aiReply = `Approved! I created **${planToCreate.title}** (${planToCreate.targetRuntime}s Rapid ASMR · Dish: **${planToCreate.dishName}** · with dual 3-second opening hooks and high-gain -1dB Foley). Click below to open its Storyboard!`;
+      }
     }
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
+    pendingUnknownTransformation &&
+    (aiAskedClarificationRecently ||
+      /\b(outer|inside|material|shell|casing|brass|wood|walnut|steel|copper|glass)\b/i.test(lowerMsg)) &&
+    !isQuestionOrComplaint &&
+    !/\b(audit|qc|score|episode\s*\d+|ep\s*\d+|alter|revise|expand|scenes?)\b/i.test(lowerMsg)
+  ) {
+    proposedActions.push({
+      type: "RESOLVE_TRANSFORMATION_CLARIFICATION",
+      targetProjectId: activeProject.id,
+      actionDescription: userMessage,
+    });
+    aiReply = `Got it — updating the Transformation Design draft for **${activeProject.title}** with your material and dish details, running full safety & lineage validation, and completing versioned approval if ready.`;
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
+    !isQuestionOrComplaint &&
+    /\b(generate|render|create)\b/i.test(lowerMsg) &&
+    /\b(videos?|clips?|stills?|images?|openai|dall-?e|kling)\b/i.test(lowerMsg)
+  ) {
+    const wantsVideo = /\b(videos?|clips?|kling)\b/i.test(lowerMsg);
+    const wantsOpenAiImg = !wantsVideo && /\b(openai|dall-?e)\b/i.test(lowerMsg);
+    const kind = wantsVideo ? "VIDEO_GENERATION" : "IMAGE_GENERATION";
+    const shotCount = await prisma.shot.count({ where: { projectId: activeProject.id } });
+    if (shotCount === 0) {
+      proposedActions.push({
+        type: "ORCHESTRATE_PRODUCTION",
+        targetProjectId: activeProject.id,
+      });
+      aiReply = `There are no planned shots yet on **${activeProject.title}**, so I am orchestrating the screenplay, Production Bible, and Storyboard clips first!`;
+    } else {
+      const costSummary = await assessMediaGenerationCost({
+        ownerId,
+        kind,
+        count: shotCount,
+        preferredImageProvider: wantsOpenAiImg ? "openai" : "flux",
+        useMock,
+      });
+
+      if (costSummary.requiresConfirmation && !confirmPaidGeneration) {
+        proposedEpisodePlan = {
+          episodeNumber: activeProject.episodeNumber ?? 1,
+          title: `Paid ${kind === "VIDEO_GENERATION" ? "Video" : "Image"} Generation Confirmation`,
+          sourceIdea: activeProject.sourceIdea,
+          dishName: `${costSummary.providerLabel} (${costSummary.modelId}) · ${costSummary.count} clip(s)`,
+          targetRuntime: activeProject.targetRuntime || 20,
+          mode: "REVISE_CURRENT",
+          targetProjectId: activeProject.id,
+          paidConfirmationRequest: {
+            kind,
+            providerId: costSummary.providerId,
+            providerLabel: costSummary.providerLabel,
+            modelId: costSummary.modelId,
+            count: costSummary.count,
+            consumesPaidCredits: costSummary.consumesPaidCredits,
+            estimatedCostNote: costSummary.estimatedCostNote,
+            limitationNote: costSummary.limitationNote,
+            preferredImageProvider: wantsOpenAiImg ? "openai" : undefined,
+          },
+        };
+        proposedActions.push({
+          type: "PROPOSE_PAID_GENERATION",
+          proposedEpisodePlan,
+          details: `Awaiting explicit confirmation: ${costSummary.providerLabel} (${costSummary.modelId}) × ${costSummary.count}`,
+        });
+        aiReply = `I prepared all **${costSummary.count}** clip prompt(s), and before submitting **paid** generation I need your explicit confirmation:\n\n- **Provider:** ${costSummary.providerLabel}\n- **Model:** \`${costSummary.modelId}\`\n- **Requested Generations:** ${costSummary.count}\n- **Consumes Paid Credits:** ${costSummary.consumesPaidCredits ? "Yes" : "No"}\n- **Estimated Cost / Limit:** ${costSummary.estimatedCostNote} *(${costSummary.limitationNote})*\n\nClick **Confirm Paid Generation** below or reply **"Confirmed"** to submit these jobs.`;
+      } else {
+        proposedActions.push({
+          type: "EXECUTE_PAID_GENERATION",
+          targetProjectId: activeProject.id,
+          paidKind: kind,
+          preferredImageProvider: wantsOpenAiImg ? "openai" : "flux",
+        });
+        aiReply = `Submitting ${shotCount} ${kind === "IMAGE_GENERATION" ? "image" : "video"} generation job(s) using **${costSummary.providerLabel} (${costSummary.modelId})**!`;
+      }
+    }
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
+    !isQuestionOrComplaint &&
+    /\b(build|generate|orchestrate|prepare)\b/i.test(lowerMsg) &&
+    /\b(screenplay|story|bible|storyboard|package)\b/i.test(lowerMsg) &&
+    !/\b(episode\s*\d+|ep\s*\d+|new project)\b/i.test(lowerMsg)
+  ) {
+    proposedActions.push({
+      type: "ORCHESTRATE_PRODUCTION",
+      targetProjectId: activeProject.id,
+    });
+    aiReply = `Coordinating full production preparation for **${activeProject.title}** (${activeWorkflow?.module.displayName ?? "Cinema"}): generating Story & Screenplay, extracting Production Bible assets, and compiling Storyboard clips & prompts.`;
   } else if (
     !hasAttachments &&
     currentQc &&
@@ -1336,34 +1739,54 @@ Return valid JSON:
         aiReply = `You're right — I won't create any project without discussing the dish, comparison table, and runtime with you first. Tell me what object or change you want next (for example: *"Expand Episode 8 to 8 scenes with grinding, dicing & chopping"*) and we'll plan it together before applying it!`;
       } else if (
         isIdeaOrPlanningMessage(userMessage) ||
-        /\b(cricket|bat|ball|plan|dish|food|table)\b/i.test(lowerMsg)
+        /\b(cricket|bat|ball|plan|dish|food|table|ghibli|documentary|wildlife|film|movie|story)\b/i.test(lowerMsg)
       ) {
-        const { reply, proposal } = buildHeuristicEpisodeProposal(userMessage, defaultNextEpNum);
-        const isSameActiveEpisode = Boolean(
-          resolvedScope === "PROJECT" &&
-            activeProject &&
-            typeof activeProject.episodeNumber === "number" &&
-            proposal.episodeNumber === activeProject.episodeNumber
-        );
-        aiReply = reply;
-        proposedEpisodePlan = {
-          ...proposal,
-          mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
-          ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
-        };
-        proposedActions.push({
-          type: "PROPOSE_EPISODE",
-          proposedEpisodePlan,
-          details: isSameActiveEpisode
-            ? `Proposed in-place update for Ep ${proposal.episodeNumber}: ${proposal.dishName} (awaiting approval)`
-            : `Proposed Ep ${proposal.episodeNumber}: ${proposal.dishName} (awaiting approval)`,
-        });
+        const inferredWf = recommendWorkflowModuleForIdea(userMessage);
+        const explicitInedibleOrSeries =
+          /\b(episode|ep\s*\d+|cricket|bat|ball|dish|food|table|inedible|asmr|keyboard|nokia|game\s*boy|quartz|soap|bulb|bicycle)\b/i.test(
+            lowerMsg
+          ) || (resolvedScope === "PROJECT" && activeWorkflowId === "inedible-kitchen");
+
+        if (!explicitInedibleOrSeries && inferredWf !== "inedible-kitchen") {
+          const { reply, proposal } = buildHeuristicProjectProposal(userMessage, inferredWf);
+          aiReply = reply;
+          proposedEpisodePlan = proposal;
+          proposedActions.push({
+            type: "PROPOSE_EPISODE",
+            proposedEpisodePlan: proposal,
+            details: `Proposed ${inferredWf} project "${proposal.title}" (awaiting approval)`,
+          });
+        } else {
+          const { reply, proposal } = buildHeuristicEpisodeProposal(userMessage, defaultNextEpNum);
+          const isSameActiveEpisode = Boolean(
+            resolvedScope === "PROJECT" &&
+              activeProject &&
+              typeof activeProject.episodeNumber === "number" &&
+              proposal.episodeNumber === activeProject.episodeNumber
+          );
+          aiReply = reply;
+          proposedEpisodePlan = {
+            ...proposal,
+            mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
+            ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
+          };
+          proposedActions.push({
+            type: "PROPOSE_EPISODE",
+            proposedEpisodePlan,
+            details: isSameActiveEpisode
+              ? `Proposed in-place update for Ep ${proposal.episodeNumber}: ${proposal.dishName} (awaiting approval)`
+              : `Proposed Ep ${proposal.episodeNumber}: ${proposal.dishName} (awaiting approval)`,
+          });
+        }
       } else {
         const scopeLabel =
           resolvedScope === "PROJECT" && activeProject
             ? `"${activeProject.title}"`
-            : "your Studio Series";
-        aiReply = `I'm here as your AI Director for ${scopeLabel}. We can brainstorm your next episode's dish and comparison table, review past episodes, discuss hook pacing, or refine any scene. What would you like to discuss?`;
+            : "your Studio";
+        aiReply =
+          resolvedScope === "PROJECT" && activeWorkflowId !== "inedible-kitchen"
+            ? `I'm here as your AI Director for ${scopeLabel} (${activeWorkflow?.module.displayName ?? "Cinema"}). Ask me to coordinate your screenplay, Production Bible, and Storyboard, refine scenes, or prepare generation prompts.`
+            : `I'm here as your AI Director for ${scopeLabel}. We can brainstorm your next episode's dish and comparison table, review past episodes, discuss hook pacing, or refine any scene. What would you like to discuss?`;
       }
     }
   }
@@ -1373,10 +1796,18 @@ Return valid JSON:
     resolvedScope === "PROJECT" ? projectId : activeProject?.id,
     proposedActions,
     ownerId,
-    thread.seriesId ?? catalog.latestSeriesId
+    thread.seriesId ?? catalog.latestSeriesId,
+    {
+      confirmPaidGeneration: Boolean(
+        confirmPaidGeneration ||
+          (planToCreate?.paidConfirmationRequest && isExplicitApprovalMessage(userMessage))
+      ),
+      useMock,
+      clarificationText: userMessage,
+    }
   );
-  const { executed, qcReport, createdEpisode } = actionResult;
-  const clarificationNote = (actionResult as { clarificationNote?: string }).clarificationNote;
+  const { executed, qcReport, createdEpisode, paidConfirmation } = actionResult;
+  const clarificationNote = actionResult.clarificationNote;
   if (clarificationNote) {
     aiReply = `${aiReply}\n\n${clarificationNote}`;
   }
@@ -1418,5 +1849,6 @@ Return valid JSON:
     qcReport: qcReport || currentQc,
     createdEpisode,
     proposedEpisodePlan,
+    paidConfirmation,
   };
 }

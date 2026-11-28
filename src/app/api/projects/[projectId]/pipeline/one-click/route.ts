@@ -8,7 +8,8 @@ import { generateStory } from "@/lib/story/service";
 import { extractBible } from "@/lib/bible/service";
 import { generateShotPlan } from "@/lib/shots/service";
 import type { ProjectBrief } from "@/lib/story/prompts";
-import { enqueue } from "@/lib/jobs/queue";
+import { enqueueShotGenerationJob, runShotGenerationJobs } from "@/lib/production/job-status";
+import { assessMediaGenerationCost } from "@/lib/production/paid-gate";
 import { logger } from "@/lib/logger";
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
@@ -17,6 +18,7 @@ import { enforceTransformationGateForProject } from "@/lib/workflows/inedible/tr
 const oneClickSchema = z.object({
   useMock: z.boolean().optional(),
   autoGenerateVideos: z.boolean().optional(),
+  confirmPaidGeneration: z.boolean().optional().default(false),
   autoApproveTransformation: z.boolean().optional().default(true),
 });
 
@@ -32,7 +34,12 @@ export const POST = apiHandler(async (req, ctx) => {
   if (project.ownerId !== ownerId) throw forbidden();
 
   const parsed = oneClickSchema.safeParse(await req.json().catch(() => ({})));
-  const { useMock = false, autoGenerateVideos = false, autoApproveTransformation = true } = parsed.success ? parsed.data : {};
+  const {
+    useMock = false,
+    autoGenerateVideos = false,
+    confirmPaidGeneration = false,
+    autoApproveTransformation = true,
+  } = parsed.success ? parsed.data : {};
 
   logger.info({ projectId, useMock, autoGenerateVideos }, "starting 1-click full studio pipeline");
 
@@ -119,21 +126,47 @@ export const POST = apiHandler(async (req, ctx) => {
 
   const shotsCount = scenes.reduce((acc, s) => acc + s.shots.length, 0);
 
-  // Optional: Auto-queue video generation if requested
+  // Optional: Auto-queue video generation ONLY with explicit paid confirmation (or useMock)
   let queuedVideosCount = 0;
   if (autoGenerateVideos && shotsCount > 0) {
     const allShots = scenes.flatMap((s) => s.shots);
-    const videoJobs = await Promise.all(
-      allShots.map((sh) =>
-        enqueue({
-          jobType: "VIDEO_GENERATION",
+    const costSummary = await assessMediaGenerationCost({
+      ownerId,
+      kind: "VIDEO_GENERATION",
+      count: allShots.length,
+      useMock,
+    });
+    if (costSummary.requiresConfirmation && !confirmPaidGeneration) {
+      return {
+        ok: true,
+        stage: "STORYBOARD",
+        scenesCount: scenes.length,
+        shotsCount,
+        charactersCount: characters.length,
+        queuedVideosCount: 0,
+        paidConfirmationRequired: true,
+        costEstimate: costSummary,
+      };
+    }
+
+    const results = [];
+    for (const sh of allShots) {
+      results.push(
+        await enqueueShotGenerationJob({
           projectId: projectId as string,
-          requestPayload: { projectId: projectId as string, shotId: sh.id, useLocalMotion: true },
-          idempotencyKey: `vid-${sh.id}-${Date.now()}`,
-        })
-      )
-    );
-    queuedVideosCount = videoJobs.length;
+          shotId: sh.id,
+          jobType: "VIDEO_GENERATION",
+          requestPayload: { projectId: projectId as string, shotId: sh.id, useLocalMotion: true, useMock },
+        }),
+      );
+    }
+    const freshVideoJobIds = results.filter((r) => !r.reused).map((r) => r.job.id);
+    queuedVideosCount = freshVideoJobIds.length;
+    if (freshVideoJobIds.length > 0 && !useMock) {
+      setImmediate(() => {
+        void runShotGenerationJobs({ jobIds: freshVideoJobIds, jobType: "VIDEO_GENERATION" });
+      });
+    }
   }
 
   logger.info({ projectId, scenesCount: scenes.length, shotsCount, charactersCount: characters.length }, "1-click pipeline completed successfully");

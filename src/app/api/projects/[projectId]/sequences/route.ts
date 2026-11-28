@@ -4,6 +4,7 @@ import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { TimelineSchema, emptyTimeline } from "@/lib/edit/timeline";
+import { getExportPreflightStatus } from "@/lib/edit/preflight";
 
 export const GET = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -16,7 +17,7 @@ export const GET = apiHandler(async (_req, ctx) => {
     where: { projectId: projectId as string },
     orderBy: { createdAt: "desc" },
   });
-  return { sequences };
+  return { sequences, exportCapabilities: getExportPreflightStatus() };
 });
 
 const createSchema = z.object({

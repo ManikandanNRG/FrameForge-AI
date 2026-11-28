@@ -4,29 +4,37 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { emptyTimeline, secondsToFrames } from "@/lib/edit/timeline";
 import type { TimelineItem } from "@/lib/edit/timeline";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { getExportPreflightStatus } from "@/lib/edit/preflight";
 import { nanoid } from "nanoid";
 
 /**
  * POST /api/projects/[projectId]/sequences/build-from-shots
- * Assembles an EditSequence timeline from all shots that have an approved
- * (or draft) VIDEO_CLIP, ordered by scene and shot number.
+ * Assembles an EditSequence timeline from all shots that have a VIDEO_CLIP,
+ * plus workflow-aware AUDIO tracks aligned to the resolved AudioMode.
  */
 export const POST = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
 
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: { series: true },
+  });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
-  // Get all shots with their latest VIDEO_CLIP, in order
+  const resolvedProfile = resolveProjectCreativeProfile(project, project.series);
+  const audioMode = resolvedProfile.profile.audio.mode;
+
+  // Get all shots with their VIDEO_CLIP and AUDIO_TRACK media versions
   const scenes = await prisma.scene.findMany({
     where: { projectId: projectId as string },
     include: {
       shots: {
         include: {
           mediaVersions: {
-            where: { kind: "VIDEO_CLIP" },
+            where: { kind: { in: ["VIDEO_CLIP", "AUDIO_TRACK"] } },
             orderBy: { versionNumber: "desc" },
           },
         },
@@ -39,12 +47,15 @@ export const POST = apiHandler(async (_req, ctx) => {
   // Flatten shots that have a video clip, preserving scene context
   const clipsInOrder = scenes
     .flatMap((sc) => sc.shots.map((sh) => ({ scene: sc, shot: sh })))
-    .filter(({ shot }) => shot.mediaVersions.length > 0)
+    .filter(({ shot }) => shot.mediaVersions.some((m) => m.kind === "VIDEO_CLIP"))
     .map(({ scene, shot }) => {
+      const videoVersions = shot.mediaVersions.filter((m) => m.kind === "VIDEO_CLIP");
+      const audioVersions = shot.mediaVersions.filter((m) => m.kind === "AUDIO_TRACK");
       const clip = shot.selectedVideoId
-        ? (shot.mediaVersions.find((m) => m.id === shot.selectedVideoId) ?? shot.mediaVersions[0]!)
-        : shot.mediaVersions[0]!;
-      return { scene, shot, clip };
+        ? (videoVersions.find((m) => m.id === shot.selectedVideoId) ?? videoVersions[0]!)
+        : videoVersions[0]!;
+      const audioClip = audioVersions[0] ?? null;
+      return { scene, shot, clip, audioClip };
     });
 
   if (clipsInOrder.length === 0) {
@@ -66,8 +77,12 @@ export const POST = apiHandler(async (_req, ctx) => {
 
   let cursorFrames = 0;
   const videoItems: TimelineItem[] = [];
+  const audioItems: TimelineItem[] = [];
+  const allowNarrationTrack = audioMode === "VOICEOVER" || audioMode === "HYBRID";
+  const videoTrackVolume =
+    audioMode === "VOICEOVER" ? 0.35 : audioMode === "HYBRID" ? 0.75 : 1.0;
 
-  for (const { scene, shot, clip } of clipsInOrder) {
+  for (const { scene, shot, clip, audioClip } of clipsInOrder) {
     const durationSecs = clip.durationSeconds ?? shot.targetDurationSeconds ?? 5;
     const durationFrames = secondsToFrames(durationSecs, fps);
 
@@ -82,16 +97,42 @@ export const POST = apiHandler(async (_req, ctx) => {
       transitionIn: null,
       transitionOut: null,
       transitionDurationFrames: 0,
-      volume: 1,
+      volume: videoTrackVolume,
       label: `Scene ${scene.sceneNumber} · Shot ${shot.shotNumber}`,
     });
+
+    if (allowNarrationTrack && audioClip) {
+      const audioDurSecs = audioClip.durationSeconds ?? durationSecs;
+      const audioFrames = Math.min(durationFrames, secondsToFrames(audioDurSecs, fps));
+      audioItems.push({
+        id: nanoid(),
+        mediaId: audioClip.id,
+        storagePath: audioClip.storagePath,
+        timelineStartFrames: cursorFrames,
+        sourceInFrames: 0,
+        sourceOutFrames: audioFrames,
+        layer: 0,
+        transitionIn: null,
+        transitionOut: null,
+        transitionDurationFrames: 0,
+        volume: 1,
+        label:
+          audioMode === "HYBRID"
+            ? `S${scene.sceneNumber}.${shot.shotNumber} Hybrid VO/Dialogue`
+            : `S${scene.sceneNumber}.${shot.shotNumber} Narration VO`,
+      });
+    }
 
     cursorFrames += durationFrames;
   }
 
-  // Replace video track items
+  // Populate VIDEO track and workflow-aware AUDIO track
   const trackIdx = timeline.tracks.findIndex((t) => t.type === "VIDEO");
   if (trackIdx >= 0) timeline.tracks[trackIdx]!.items = videoItems;
+  const audioTrackIdx = timeline.tracks.findIndex((t) => t.type === "AUDIO");
+  if (audioTrackIdx >= 0) {
+    timeline.tracks[audioTrackIdx]!.items = audioItems;
+  }
 
   // Upsert the edit sequence
   const existing = await prisma.editSequence.findFirst({
@@ -126,6 +167,9 @@ export const POST = apiHandler(async (_req, ctx) => {
   return {
     sequenceId: seq.id,
     clipsAdded: videoItems.length,
+    audioClipsAdded: audioItems.length,
+    audioMode,
     totalDurationSeconds: cursorFrames / fps,
+    exportCapabilities: getExportPreflightStatus(),
   };
 });

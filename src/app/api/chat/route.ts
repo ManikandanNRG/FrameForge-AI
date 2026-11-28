@@ -107,6 +107,8 @@ export const POST = apiHandler(async (req) => {
     userMessage: messageText,
     attachments: parsed.data.attachments,
     approvePlan: parsed.data.approvePlan,
+    confirmPaidGeneration: parsed.data.confirmPaidGeneration,
+    useMock: parsed.data.useMock,
   });
 
   const threads = await listDirectorThreads({ ownerId, scope: "STUDIO" });

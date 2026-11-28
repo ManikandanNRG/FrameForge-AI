@@ -1042,4 +1042,16 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit`, `npx vitest run`, `npm run build`, and live HTTP verification against a temporary `prisma/dev.db` copy leaving `prisma/dev.db` untouched.
 
+## ADR-057: Phase 3 AI-First Production Continuity, Derived Clip Status & Zero-Migration Traceability
+- **Date**: 2026-11-28 · **Status**: Implemented & Verified
+- **Context**:
+  - Phase 2 established modular `WorkflowModule` profiles (`CreativeProfile`, 4 `AudioMode`s) and versioned `TransformationDesign` approval, while production execution (`bible/service.ts`, `shots/service.ts`, `image-generation-handler.ts`, `video-generation-handler.ts`) still bypassed `CreativeProfile`, had no clip-plan compilation from `GenerationClipPlan`, did not check `supportsImageToVideo` / `supportsImageInput`, and lacked per-clip derived job status / retry controls.
+  - Meanwhile, status fields like `lastJobId` / `generationStatus` risked drifting out of sync with `GenerationJob` and `ShotMedia`, and `prisma/dev.db` needed zero unapproved schema migrations.
+- **Decision**:
+  1. **Zero Unnecessary DB Columns (`src/lib/production/job-status.ts`, `clip-compiler.ts`)**: Did NOT add `lastJobId` or `generationStatus` columns to `Shot`. Derived clip-level status (`deriveShotProductionStatus`) strictly from `GenerationJob` + `ShotMedia`, and stored `GenerationClipPlan` linkage non-destructively via `ShotAssetReference` + `StoryArtifact` (`artifactType: "CLIP_PLAN_TRACE"`). Adding an optional nullable `Shot.clipPlanJson` column later remains purely additive if row-level indexing is ever required.
+  2. **Unified Continuity Resolver (`src/lib/production/continuity-resolver.ts`)**: Consolidated workflow `CreativeProfile`, canonical `AssetMedia` lookup, approved `TransformationDesign` continuity lock, `lightingProfile`, `negativeGuards`, and `aspectRatio` into one shared resolver used across Bible extraction, asset image generation, shot planning, and image/video job handlers—keeping `inedible-kitchen` strictly isolated from Ghibli, Historical Documentary, Wildlife Documentary, and General Cinema.
+  3. **Capability-Checked Provider Continuity (`src/lib/providers/types.ts`, `kling-video.ts`)**: Checked `ImageCapabilities.supportsImageInput` and `VideoCapabilities.supportsImageToVideo` before sending `referenceImageStorageKeys`, routing Kling between `image2video` and `text2video` with graceful fallback and always embedding canonical text anchors for single-prompt/text-only engines (including Google Flow).
+  4. **AI-First Transformation Ownership (`src/lib/workflows/inedible/director-orchestrator.ts`, `chat-director.ts`, `pipeline/one-click/route.ts`)**: AI Director owns standard Inedible Kitchen flows by running structural/traceability/safety validation and executing versioned CAS approval (`approveTransformationVersion`) when unambiguous, while holding `UNKNOWN_NEEDS_INPUT` or unsafe drafts in `DRAFT` with a single clarification prompt.
+- **Verification**:
+  - `npx tsc --noEmit`, `npx vitest run` (mocked/contract tests only, zero live paid AI calls), `npm run build`, 19-project / 1-series DB compatibility check (`PRAGMA integrity_check: ok`), and live HTTP verification against a temporary `prisma/dev.db` copy leaving `prisma/dev.db` untouched.
 

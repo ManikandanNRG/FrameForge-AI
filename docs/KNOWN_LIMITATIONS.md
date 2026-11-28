@@ -12,7 +12,12 @@
 - **Transitive dependency advisories.** `npm audit` reports advisories that have
   not been force-fixed (see `DECISIONS_REQUIRED.md`).
 - **Interactive browser E2E testing not yet performed.** The repository does not
-  currently include Playwright or Cypress. Phase 2 UI components (`TransformationDesigner`
-  and AI Director card additions) are verified through `npx tsc --noEmit`,
-  `npm run build`, SSR route responses, and API integration tests rather than
-  interactive DOM browser automation.
+  currently include Playwright or Cypress. Phase 2 and Phase 3 UI components
+  (`TransformationDesigner`, AI Director chat drawer, and `Storyboard` production
+  status/retry UI) are verified through `npx tsc --noEmit`, `npm run build`, SSR
+  route responses, and API integration tests rather than interactive DOM browser
+  automation.
+- **Live paid image/video provider calls not executed in automated tests.**
+  Image and video generation continuity (`supportsImageInput`, `supportsImageToVideo`,
+  Kling `image2video` / `text2video`, retry/backoff) is verified through mocked
+  provider contract tests and unit tests rather than paid live generation runs.

@@ -19,5 +19,9 @@
   automation.
 - **Live paid image/video provider calls not executed in automated tests.**
   Image and video generation continuity (`supportsImageInput`, `supportsImageToVideo`,
-  Kling `image2video` / `text2video`, retry/backoff) is verified through mocked
-  provider contract tests and unit tests rather than paid live generation runs.
+  Kling `image2video` / `text2video`) is verified through mocked provider contract
+  tests and unit tests rather than paid live generation runs.
+- **Actual retry-path runtime verification remains outstanding.** Unit tests cover
+  `enqueueShotGenerationJob` deduplication and retry state transitions, whereas the
+  Phase 3 live HTTP runtime check on `/api/projects/[projectId]/shots/[shotId]/retry`
+  only exercised `action: "cancel"` (`200`), not an end-to-end live retry cycle.

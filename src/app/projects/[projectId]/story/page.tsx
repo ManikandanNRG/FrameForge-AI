@@ -643,15 +643,16 @@ export default function StoryStudioPage() {
                 <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
                 <div>
                   <span className="font-bold">Transformation Gate Active (The Inedible Kitchen):</span>{" "}
-                  Review and approve your latest Object-to-Dish Transformation Design version before generating 2 Story Options or a new Screenplay.
+                  Reply to the <strong>AI Director</strong> drawer (bottom-right) to confirm materials/dish conversationally, or open the optional manual designer.
                 </div>
               </div>
               <Button
                 size="sm"
+                variant="secondary"
                 onClick={() => setActiveTab("TRANSFORMATION_DESIGN")}
-                className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs h-8"
+                className="bg-white hover:bg-amber-100 border-amber-300 text-amber-950 font-bold text-xs h-8"
               >
-                Open Transformation Designer
+                Manual Designer (Optional)
               </Button>
             </div>
           )}

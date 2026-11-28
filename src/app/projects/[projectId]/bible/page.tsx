@@ -6,7 +6,7 @@ import { AppShell } from "@/components/nav/AppShell";
 import { ProjectWorkflowNav } from "@/components/nav/ProjectWorkflowNav";
 import { Button } from "@/components/ui/button";
 import { Badge, artifactStatusBadge } from "@/components/ui/badge";
-import { ChevronRight, Sparkles, User, MapPin, Package, Copy, CheckCheck, ExternalLink, Mic, Volume2, Edit2, Save, X, ArrowRight, RefreshCw, Download, Image as ImageIcon } from "lucide-react";
+import { ChevronRight, Sparkles, User, MapPin, Package, Copy, CheckCheck, ExternalLink, Mic, Volume2, Edit2, Save, X, ArrowRight, RefreshCw, Download, Image as ImageIcon, Shirt, Car, Palette } from "lucide-react";
 
 interface AssetMediaItem {
   id: string;
@@ -29,9 +29,21 @@ interface Asset {
 }
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
-  CHARACTER: <User className="h-3.5 w-3.5" />,
-  LOCATION:  <MapPin className="h-3.5 w-3.5" />,
-  PROP:      <Package className="h-3.5 w-3.5" />,
+  CHARACTER:       <User className="h-3.5 w-3.5" />,
+  LOCATION:        <MapPin className="h-3.5 w-3.5" />,
+  PROP:            <Package className="h-3.5 w-3.5" />,
+  COSTUME:         <Shirt className="h-3.5 w-3.5" />,
+  VEHICLE:         <Car className="h-3.5 w-3.5" />,
+  STYLE_REFERENCE: <Palette className="h-3.5 w-3.5" />,
+};
+
+const TYPE_LABEL: Record<string, string> = {
+  CHARACTER: "CHARACTERS",
+  LOCATION: "LOCATIONS",
+  PROP: "PROPS",
+  COSTUME: "COSTUMES",
+  VEHICLE: "VEHICLES",
+  STYLE_REFERENCE: "STYLE REFERENCES",
 };
 
 export default function BiblePage() {
@@ -180,7 +192,7 @@ export default function BiblePage() {
     load();
   }
 
-  const grouped = ["CHARACTER", "LOCATION", "PROP", "COSTUME", "VEHICLE"].reduce((acc, t) => {
+  const grouped = ["CHARACTER", "LOCATION", "PROP", "COSTUME", "VEHICLE", "STYLE_REFERENCE"].reduce((acc, t) => {
     acc[t] = assets.filter(a => a.assetType === t);
     return acc;
   }, {} as Record<string, Asset[]>);
@@ -227,7 +239,7 @@ export default function BiblePage() {
             <>
               {Object.entries(grouped).map(([type, list]) => list.length > 0 && (
                 <div key={type} className="mb-4">
-                  <p className="px-3 text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">{type}S</p>
+                  <p className="px-3 text-xs font-bold text-slate-400 mb-1.5 uppercase tracking-wider">{TYPE_LABEL[type] || `${type}S`}</p>
                   {list.map(a => (
                     <button key={a.id} onClick={() => setSelected(a)}
                       className={`w-full text-left px-3 py-2 rounded-xl text-sm flex items-center gap-2 transition-all ${
@@ -407,29 +419,34 @@ export default function BiblePage() {
 
                 return (
                   <div className="space-y-4">
-                    {/* Character Casting & Visual Portrait Station */}
-                    {selected.assetType === "CHARACTER" && (() => {
+                    {/* Canonical Visual Reference Station (Supported for Characters, Locations, Props, Costumes, Vehicles & Style References) */}
+                    {(() => {
                       const canonicalMedia = selected.mediaAssets?.find(m => m.isCanonical) || selected.mediaAssets?.[0];
                       const isGeneratingPortrait = generatingPortraitAssetId === selected.id;
+                      const isChar = selected.assetType === "CHARACTER";
+                      const stationLabel = isChar ? "Stage 1: Character Casting" : `${selected.assetType} Reference`;
+                      const assetVisualTitle = isChar
+                        ? `Master Visual Portrait (${charTag})`
+                        : `Canonical Visual Reference (${selected.name})`;
 
                       return (
                         <div className="rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-50/70 to-orange-50/40 p-5 space-y-4 shadow-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-amber-200">
                             <div className="flex items-center gap-2">
                               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200 text-amber-900 border border-amber-300">
-                                Stage 1: Character Casting
+                                {stationLabel}
                               </span>
                               <span className="text-xs font-bold text-slate-900">
-                                Master Visual Portrait ({charTag})
+                                {assetVisualTitle}
                               </span>
                             </div>
                             <span className="text-[11px] font-semibold text-amber-800 bg-amber-100/80 px-2.5 py-0.5 rounded-full border border-amber-200">
-                              Free FLUX.1 · 100% Zero Cost
+                              FLUX.1 Default · Continuity Lock
                             </span>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-                            {/* Portrait Image Frame */}
+                            {/* Reference Visual Frame */}
                             <div className="md:col-span-4 flex flex-col items-center">
                               {canonicalMedia ? (
                                 <div className="relative group w-44 h-44 rounded-2xl overflow-hidden border-2 border-amber-300 shadow-md bg-slate-900">
@@ -444,7 +461,7 @@ export default function BiblePage() {
                                       type="button"
                                       onClick={() => downloadPortrait(canonicalMedia.storagePath, selected.name)}
                                       className="p-1 bg-white/90 hover:bg-white text-slate-900 rounded-md shadow"
-                                      title="Download portrait"
+                                      title="Download reference visual"
                                     >
                                       <Download className="h-3 w-3" />
                                     </button>
@@ -452,17 +469,19 @@ export default function BiblePage() {
                                 </div>
                               ) : (
                                 <div className="w-44 h-44 rounded-2xl border-2 border-dashed border-amber-300/80 bg-white/70 flex flex-col items-center justify-center p-3 text-center shadow-inner">
-                                  <User className="h-10 w-10 text-amber-400 mb-1" />
-                                  <span className="text-xs font-bold text-slate-700">No Portrait Yet</span>
-                                  <span className="text-[10px] text-slate-500 mt-0.5">Click below to generate locked face</span>
+                                  <ImageIcon className="h-10 w-10 text-amber-400 mb-1" />
+                                  <span className="text-xs font-bold text-slate-700">No Reference Yet</span>
+                                  <span className="text-[10px] text-slate-500 mt-0.5">Generate locked visual reference</span>
                                 </div>
                               )}
                             </div>
 
-                            {/* Portrait Actions & Explainer */}
+                            {/* Actions & Explainer */}
                             <div className="md:col-span-8 space-y-3">
                               <p className="text-xs text-slate-700 leading-relaxed">
-                                In professional cinematic filmmaking, generate your <strong>Character Visual Portrait</strong> first. This establishes the character&apos;s face, skin tone, hair, and costume. You can then download this image to upload as reference in Google Flow, Kling, or Midjourney!
+                                {isChar
+                                  ? "Generate your Character Visual Portrait first to lock facial traits, hair, and costume across every scene and shot."
+                                  : "Generate a Canonical Visual Reference for this prop, location, costume, vehicle, or style guide so every downstream shot preserves consistent geometry and look."}
                               </p>
 
                               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -475,17 +494,17 @@ export default function BiblePage() {
                                   {isGeneratingPortrait ? (
                                     <>
                                       <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                                      <span>Generating Portrait…</span>
+                                      <span>Generating Visual…</span>
                                     </>
                                   ) : canonicalMedia ? (
                                     <>
                                       <RefreshCw className="h-3.5 w-3.5" />
-                                      <span>🔄 Regenerate Portrait (FLUX.1)</span>
+                                      <span>Regenerate Reference (FLUX.1)</span>
                                     </>
                                   ) : (
                                     <>
                                       <Sparkles className="h-3.5 w-3.5" />
-                                      <span>🎨 Generate Character Portrait (Free FLUX.1)</span>
+                                      <span>{isChar ? "Generate Character Portrait" : "Generate Reference Image"}</span>
                                     </>
                                   )}
                                 </button>
@@ -497,7 +516,7 @@ export default function BiblePage() {
                                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 transition shadow-2xs"
                                   >
                                     <Download className="h-3.5 w-3.5 text-amber-600" />
-                                    <span>Download Portrait</span>
+                                    <span>Download Reference</span>
                                   </button>
                                 )}
 

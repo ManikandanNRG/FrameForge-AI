@@ -78,6 +78,7 @@ export default function NewProjectPage() {
   const [pipelineProgress, setPipelineProgress] = useState<string | null>(null);
   const [analyzingIdea, setAnalyzingIdea] = useState(false);
   const [autoDetectedBadge, setAutoDetectedBadge] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
   const [form, setForm]       = useState({
     title:         "",
@@ -89,8 +90,9 @@ export default function NewProjectPage() {
     dialogueMode:  "DIALOGUE",
     targetRuntime: 60,
     audience:      "",
-    storyLanguage: "Tamil",
+    storyLanguage: "English",
     aspectRatio:   "LANDSCAPE_16_9",
+    workflowModule: "",
   });
 
   function set(k: string, v: string | number) {
@@ -116,6 +118,7 @@ export default function NewProjectPage() {
       if (d.data?.analysis) {
         const a = d.data.analysis;
         const autoRuntime = a.targetRuntimeSeconds || 60;
+        const wf = d.data.recommendedWorkflowModule || "";
         setForm(prev => ({
           ...prev,
           title: prev.title ? prev.title : a.suggestedTitle,
@@ -127,8 +130,9 @@ export default function NewProjectPage() {
           dialogueMode: a.dialogueMode || prev.dialogueMode,
           storyLanguage: a.storyLanguage || prev.storyLanguage,
           aspectRatio: a.aspectRatio || prev.aspectRatio,
+          workflowModule: wf || prev.workflowModule,
         }));
-        setAutoDetectedBadge(`✓ Auto-detected: ${a.genre} · ${a.tone} · ${autoRuntime}s · ${a.storyLanguage} · ${a.aspectRatio === "PORTRAIT_9_16" ? "9:16 Portrait" : "16:9 Landscape"}`);
+        setAutoDetectedBadge(`✓ Auto-detected: ${wf || "general-cinema"} · ${a.genre} · ${a.dialogueMode} · ${autoRuntime}s · ${a.storyLanguage}`);
       }
     } catch (err: any) {
       setError(err.message || "Failed to analyze idea");
@@ -145,10 +149,16 @@ export default function NewProjectPage() {
     try {
       let newProjectId = createdProjectId;
       if (!newProjectId) {
+        const payload: Record<string, unknown> = {
+          ...form,
+          title: form.title.trim() || form.sourceIdea.trim().slice(0, 48) || "Untitled Film",
+        };
+        if (!payload.workflowModule) delete payload.workflowModule;
+
         const r = await fetch("/api/projects", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error?.message ?? "Failed to create project");
@@ -158,7 +168,7 @@ export default function NewProjectPage() {
       }
 
       if (autoRunPipeline) {
-        setPipelineProgress("⚡ 1-Click Studio: Generating screenplay, characters, and storyboard prompts…");
+        setPipelineProgress("⚡ AI Director Studio: Generating screenplay, characters, and storyboard prompts…");
         const pipeRes = await fetch(`/api/projects/${newProjectId}/pipeline/one-click`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -169,9 +179,14 @@ export default function NewProjectPage() {
           router.push(`/projects/${newProjectId}/storyboard`);
           return;
         }
+        // Gracefully hand off unfamiliar Inedible objects needing clarification straight to Story / AI Director
+        if (pipeRes.status === 409) {
+          router.push(`/projects/${newProjectId}/story?clarify=1`);
+          return;
+        }
         throw new Error(
           pipeData?.error?.message ||
-            "Project created, but 1-Click pipeline failed (check Settings → Providers). You can uncheck 1-Click Auto-Run and continue."
+            "Project created, but 1-Click pipeline failed (check Settings → Providers). Opening your project studio."
         );
       }
 
@@ -230,115 +245,146 @@ export default function NewProjectPage() {
             )}
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Genre">
-              <select value={form.genre} onChange={e => set("genre", e.target.value)} className={inputCls}>
-                <option value="">Select a genre…</option>
-                {GENRES.map(g => <option key={g} value={g}>{g}</option>)}
-                {form.genre && !GENRES.includes(form.genre) && (
-                  <option value={form.genre}>{form.genre}</option>
-                )}
-              </select>
-            </Field>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(v => !v)}
+              className="w-full flex items-center justify-between text-xs font-bold text-slate-700 hover:text-slate-950"
+            >
+              <span>
+                Creative Profile &amp; Advanced Settings
+                {form.workflowModule ? ` · ${form.workflowModule}` : " · Auto-selected by AI"}
+              </span>
+              <span className="text-amber-700 font-semibold">
+                {showAdvanced ? "Hide options ▲" : "Customize manually ▼"}
+              </span>
+            </button>
 
-            <Field label="Tone">
-              <select value={form.tone} onChange={e => set("tone", e.target.value)} className={inputCls}>
-                <option value="">Select a tone…</option>
-                {TONES.map(t => <option key={t} value={t}>{t}</option>)}
-                {form.tone && !TONES.includes(form.tone) && (
-                  <option value={form.tone}>{form.tone}</option>
-                )}
-              </select>
-            </Field>
-          </div>
+            {showAdvanced && (
+              <div className="space-y-4 mt-4 pt-4 border-t border-slate-100">
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Field label="Workflow Profile">
+                    <select value={form.workflowModule} onChange={e => set("workflowModule", e.target.value)} className={inputCls}>
+                      <option value="">Auto-detect from idea (Recommended)</option>
+                      <option value="ghibli-storytelling">Ghibli Storytelling</option>
+                      <option value="historical-documentary">Historical Documentary</option>
+                      <option value="wildlife-documentary">Wildlife Documentary</option>
+                      <option value="general-cinema">General Cinema</option>
+                      <option value="inedible-kitchen">The Inedible Kitchen</option>
+                      <option value="custom">Custom Workflow</option>
+                    </select>
+                  </Field>
 
-          {/* Visual style */}
-          <Field label="Visual style">
-            <select value={form.visualStyle} onChange={e => set("visualStyle", e.target.value)} className={inputCls}>
-              {VISUAL_STYLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </Field>
+                  <Field label="Dialogue / Audio Mode">
+                    <select value={form.dialogueMode} onChange={e => set("dialogueMode", e.target.value)} className={inputCls}>
+                      <option value="DIALOGUE">Character Dialogue</option>
+                      <option value="VOICEOVER">Narrator Voiceover</option>
+                      <option value="HYBRID">Hybrid (Dialogue + Voiceover)</option>
+                      <option value="PURE_ASMR_FOLEY">Pure ASMR / Foley (No speech)</option>
+                      <option value="NO_DIALOGUE">Silent Visual (Foley / Ambience only)</option>
+                    </select>
+                  </Field>
+                </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            {/* Dialogue */}
-            <Field label="Dialogue mode">
-              <select value={form.dialogueMode} onChange={e => set("dialogueMode", e.target.value)} className={inputCls}>
-                <option value="DIALOGUE">Spoken dialogue</option>
-                <option value="PURE_ASMR_FOLEY">Pure ASMR Foley (Zero Dialogue / Ultra-Crisp Foley)</option>
-                <option value="VOICEOVER">Voice-over narration</option>
-                <option value="NO_DIALOGUE">No dialogue (visual only)</option>
-              </select>
-            </Field>
-            {/* Video Length / Runtime */}
-            <Field label="Film length / Target runtime" hint="AI will plan pacing and shot breakdown to fit this duration">
-              <div className="flex gap-2">
-                <select
-                  value={RUNTIME_PRESETS.some(p => p.seconds === form.targetRuntime) ? form.targetRuntime : "custom"}
-                  onChange={e => {
-                    const val = e.target.value;
-                    if (val !== "custom") {
-                      set("targetRuntime", parseInt(val, 10));
-                    }
-                  }}
-                  className={`${inputCls} flex-1`}
-                >
-                  {RUNTIME_PRESETS.map(p => (
-                    <option key={p.seconds} value={p.seconds}>{p.label}</option>
-                  ))}
-                  <option value="custom">Custom duration (seconds)…</option>
-                </select>
-                {(!RUNTIME_PRESETS.some(p => p.seconds === form.targetRuntime)) && (
-                  <div className="flex items-center gap-1.5 w-32 shrink-0">
-                    <input
-                      type="number"
-                      min={10}
-                      max={3600}
-                      value={form.targetRuntime}
-                      onChange={e => set("targetRuntime", Math.max(10, parseInt(e.target.value, 10) || 60))}
-                      className={`${inputCls} text-center`}
-                    />
-                    <span className="text-xs text-zinc-400 font-mono">sec</span>
-                  </div>
-                )}
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Field label="Genre">
+                    <select value={form.genre} onChange={e => set("genre", e.target.value)} className={inputCls}>
+                      <option value="">Select a genre…</option>
+                      {GENRES.map(g => <option key={g} value={g}>{g}</option>)}
+                      {form.genre && !GENRES.includes(form.genre) && (
+                        <option value={form.genre}>{form.genre}</option>
+                      )}
+                    </select>
+                  </Field>
+
+                  <Field label="Tone">
+                    <select value={form.tone} onChange={e => set("tone", e.target.value)} className={inputCls}>
+                      <option value="">Select a tone…</option>
+                      {TONES.map(t => <option key={t} value={t}>{t}</option>)}
+                      {form.tone && !TONES.includes(form.tone) && (
+                        <option value={form.tone}>{form.tone}</option>
+                      )}
+                    </select>
+                  </Field>
+                </div>
+
+                <Field label="Visual style">
+                  <select value={form.visualStyle} onChange={e => set("visualStyle", e.target.value)} className={inputCls}>
+                    {VISUAL_STYLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </Field>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Field label="Film length / Target runtime">
+                    <div className="flex gap-2">
+                      <select
+                        value={RUNTIME_PRESETS.some(p => p.seconds === form.targetRuntime) ? form.targetRuntime : "custom"}
+                        onChange={e => {
+                          const val = e.target.value;
+                          if (val !== "custom") {
+                            set("targetRuntime", parseInt(val, 10));
+                          }
+                        }}
+                        className={`${inputCls} flex-1`}
+                      >
+                        {RUNTIME_PRESETS.map(p => (
+                          <option key={p.seconds} value={p.seconds}>{p.label}</option>
+                        ))}
+                        <option value="custom">Custom duration (seconds)…</option>
+                      </select>
+                      {(!RUNTIME_PRESETS.some(p => p.seconds === form.targetRuntime)) && (
+                        <div className="flex items-center gap-1.5 w-32 shrink-0">
+                          <input
+                            type="number"
+                            min={10}
+                            max={3600}
+                            value={form.targetRuntime}
+                            onChange={e => set("targetRuntime", Math.max(10, parseInt(e.target.value, 10) || 60))}
+                            className={`${inputCls} text-center`}
+                          />
+                          <span className="text-xs text-zinc-400 font-mono">sec</span>
+                        </div>
+                      )}
+                    </div>
+                  </Field>
+
+                  <Field label="Aspect ratio / Orientation">
+                    <select value={form.aspectRatio} onChange={e => set("aspectRatio", e.target.value)} className={inputCls}>
+                      <option value="LANDSCAPE_16_9">16:9 Landscape (1920x1080) — YouTube, Film</option>
+                      <option value="PORTRAIT_9_16">9:16 Vertical / Portrait (1080x1920) — Reels, Shorts</option>
+                      <option value="SQUARE_1_1">1:1 Square (1080x1080) — Instagram Feed</option>
+                    </select>
+                  </Field>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Field label="Target audience">
+                    <select value={form.audience} onChange={e => set("audience", e.target.value)} className={inputCls}>
+                      <option value="">Select target audience…</option>
+                      {AUDIENCES.map(a => <option key={a} value={a}>{a}</option>)}
+                      {form.audience && !AUDIENCES.includes(form.audience) && (
+                        <option value={form.audience}>{form.audience}</option>
+                      )}
+                    </select>
+                  </Field>
+
+                  <Field label="Story language">
+                    <select value={form.storyLanguage} onChange={e => set("storyLanguage", e.target.value)} className={inputCls}>
+                      <option value="English">English</option>
+                      <option value="Tamil">Tamil (தமிழ்)</option>
+                      <option value="Hindi">Hindi (हिंदी)</option>
+                      <option value="Telugu">Telugu (తెలుగు)</option>
+                      <option value="Malayalam">Malayalam (മലയാളം)</option>
+                      <option value="Kannada">Kannada (ಕನ್ನಡ)</option>
+                      <option value="Spanish">Spanish (Español)</option>
+                      <option value="French">French (Français)</option>
+                      <option value="German">German (Deutsch)</option>
+                      <option value="Japanese">Japanese (日本語)</option>
+                    </select>
+                  </Field>
+                </div>
               </div>
-            </Field>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Aspect ratio / Orientation" hint="Camera framing format for all shots & AI video generation">
-              <select value={form.aspectRatio} onChange={e => set("aspectRatio", e.target.value)} className={inputCls}>
-                <option value="LANDSCAPE_16_9">16:9 Landscape (1920x1080) — YouTube, Film, Desktop</option>
-                <option value="PORTRAIT_9_16">9:16 Vertical / Portrait (1080x1920) — Reels, Shorts, TikTok</option>
-                <option value="SQUARE_1_1">1:1 Square (1080x1080) — Instagram Feed, Socials</option>
-              </select>
-            </Field>
-
-            <Field label="Target audience">
-              <select value={form.audience} onChange={e => set("audience", e.target.value)} className={inputCls}>
-                <option value="">Select target audience…</option>
-                {AUDIENCES.map(a => <option key={a} value={a}>{a}</option>)}
-                {form.audience && !AUDIENCES.includes(form.audience) && (
-                  <option value={form.audience}>{form.audience}</option>
-                )}
-              </select>
-            </Field>
-          </div>
-
-          <div>
-            <Field label="Story language" hint="Voiceover narration and character dialogue will be written in this native language">
-              <select value={form.storyLanguage} onChange={e => set("storyLanguage", e.target.value)} className={inputCls}>
-                <option value="Tamil">Tamil (தமிழ்)</option>
-                <option value="English">English</option>
-                <option value="Hindi">Hindi (हिंदी)</option>
-                <option value="Telugu">Telugu (తెలుగు)</option>
-                <option value="Malayalam">Malayalam (മലയാളം)</option>
-                <option value="Kannada">Kannada (ಕನ್ನಡ)</option>
-                <option value="Spanish">Spanish (Español)</option>
-                <option value="French">French (Français)</option>
-                <option value="German">German (Deutsch)</option>
-                <option value="Japanese">Japanese (日本語)</option>
-              </select>
-            </Field>
+            )}
           </div>
 
           {/* 1-Click Pipeline Toggle */}

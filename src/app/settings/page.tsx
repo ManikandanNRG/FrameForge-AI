@@ -120,7 +120,7 @@ const PROVIDERS: ProviderConfig[] = [
 
 export default function SettingsPage() {
   const [connections, setConnections] = useState<ProviderConn[]>([]);
-  const [keys, setKeys]       = useState<Record<string, string>>({ gemini: "", openai: "", kling: "", fal: "", hedra: "" });
+  const [keys, setKeys]       = useState<Record<string, string>>({ gemini: "", openrouter: "", openai: "", kling: "", fal: "", hedra: "" });
   const [saving, setSaving]   = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [msg, setMsg]         = useState<{ providerId: string; ok: boolean; text: string } | null>(null);

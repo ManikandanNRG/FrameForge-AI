@@ -665,11 +665,28 @@ export default function ProjectPage() {
                     variant="secondary"
                     className="h-7 text-xs border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100"
                     onClick={async () => {
-                      await fetch(`/api/projects/${projectId}/shots/generate-videos`, {
+                      const firstRes = await fetch(`/api/projects/${projectId}/shots/generate-videos`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ force: true }),
                       });
+                      const firstData = await firstRes.json().catch(() => ({}));
+                      if (
+                        firstRes.status === 409 &&
+                        firstData.error?.details?.paidConfirmationRequired &&
+                        firstData.error?.details?.costEstimate
+                      ) {
+                        const c = firstData.error.details.costEstimate;
+                        const ok = window.confirm(
+                          `Confirm paid generation?\n\nProvider: ${c.providerLabel} (${c.modelId})\nClips: ${c.count}\nEstimated cost: ${c.estimatedCostNote}\nConsumes paid credits: ${c.consumesPaidCredits ? "Yes" : "No"}`
+                        );
+                        if (!ok) return;
+                        await fetch(`/api/projects/${projectId}/shots/generate-videos`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ force: true, confirmPaidGeneration: true }),
+                        });
+                      }
                       load();
                     }}
                   >

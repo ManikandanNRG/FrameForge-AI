@@ -172,6 +172,11 @@ export default function NLEEditorPage() {
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [exportCapabilities, setExportCapabilities] = useState<{
+    available: boolean;
+    message: string;
+    installGuidance?: string;
+  } | null>(null);
 
   // Media Player References
   const videoPlayerRef = useRef<HTMLVideoElement>(null);
@@ -183,6 +188,9 @@ export default function NLEEditorPage() {
     try {
       const r = await fetch(`/api/projects/${projectId}/sequences`);
       const d = await r.json();
+      if (d.data?.exportCapabilities) {
+        setExportCapabilities(d.data.exportCapabilities);
+      }
       const seqs = d.data?.sequences ?? [];
       if (seqs.length > 0) {
         const seq = seqs[0] as Sequence;
@@ -731,6 +739,19 @@ export default function NLEEditorPage() {
 
         {/* Full-Height Desktop NLE Workspace (CapCut / Premiere Pro Studio Theme) */}
         <div className="flex flex-col flex-1 w-full bg-[#111215] text-zinc-200 select-none overflow-hidden font-sans">
+          {exportCapabilities && !exportCapabilities.available && (
+            <div className="bg-amber-950/70 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div>
+                <strong className="text-amber-300">FFmpeg / FFprobe Preflight Notice:</strong>{" "}
+                <span>{exportCapabilities.message}</span>{" "}
+                {exportCapabilities.installGuidance && (
+                  <span className="text-amber-300/90 font-mono text-[11px]">
+                    {exportCapabilities.installGuidance}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 1. TOP STUDIO TOOLSTRIP */}
           <header className="h-10 bg-[#18191d] border-b border-[#26282f] px-4 flex items-center justify-between shrink-0">

@@ -90,6 +90,18 @@ export default function StoryboardPage() {
   const [genPortraitCharId, setGenPortraitCharId] = useState<string | null>(null);
   const [selectedHook, setSelectedHook]   = useState<"optionA" | "optionB" | null>("optionA");
   const [hookFormatTab, setHookFormatTab] = useState<"flux" | "video" | "flow" | "kling">("video");
+  const [paidConfirmModal, setPaidConfirmModal] = useState<{
+    singleShotId?: string;
+    costEstimate: {
+      providerId: string;
+      providerLabel: string;
+      modelId: string;
+      count: number;
+      consumesPaidCredits: boolean;
+      estimatedCostNote: string;
+      limitationNote?: string;
+    };
+  } | null>(null);
 
   async function generateModalCharacterPortrait(assetId: string) {
     setGenPortraitCharId(assetId);
@@ -337,14 +349,27 @@ export default function StoryboardPage() {
     a.click();
   }
 
-  async function generateVideos(singleShotId?: string) {
+  async function generateVideos(singleShotId?: string, confirmPaidGeneration = false) {
     setGenVideos(true); setError(null);
     const r = await fetch(`/api/projects/${projectId}/shots/generate-videos`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force: true, shotId: singleShotId, useLocalMotion: true }),
+      body: JSON.stringify({
+        force: true,
+        shotId: singleShotId,
+        useLocalMotion: true,
+        confirmPaidGeneration,
+      }),
     });
     const d = await r.json();
+    if (r.status === 409 && d.error?.details?.paidConfirmationRequired && d.error?.details?.costEstimate) {
+      setGenVideos(false);
+      setPaidConfirmModal({
+        singleShotId,
+        costEstimate: d.error.details.costEstimate,
+      });
+      return;
+    }
     if (r.ok) {
       if (d.data.queued === 0) { setGenVideos(false); setError(d.data.message); return; }
       setVideoJobIds(d.data.jobIds ?? []);
@@ -2881,6 +2906,56 @@ export default function StoryboardPage() {
                 className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shadow-xs"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paid Video Generation Confirmation Modal */}
+      {paidConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-amber-300 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Confirm Paid Video Generation</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Review provider, model, and credit consumption before submitting jobs.
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                {paidConfirmModal.costEstimate.consumesPaidCredits ? "Paid Credits" : "Free Tier"}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 space-y-1.5">
+              <p><strong>Provider:</strong> {paidConfirmModal.costEstimate.providerLabel}</p>
+              <p><strong>Model:</strong> <code className="font-mono text-slate-900">{paidConfirmModal.costEstimate.modelId}</code></p>
+              <p><strong>Requested Clips:</strong> {paidConfirmModal.costEstimate.count}</p>
+              <p><strong>Estimated Cost:</strong> {paidConfirmModal.costEstimate.estimatedCostNote}</p>
+              {paidConfirmModal.costEstimate.limitationNote && (
+                <p className="text-[11px] text-slate-500 pt-1">{paidConfirmModal.costEstimate.limitationNote}</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPaidConfirmModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const shotArg = paidConfirmModal.singleShotId;
+                  setPaidConfirmModal(null);
+                  void generateVideos(shotArg, true);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold shadow-xs"
+              >
+                Confirm &amp; Generate ({paidConfirmModal.costEstimate.count})
               </button>
             </div>
           </div>

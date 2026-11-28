@@ -67,6 +67,19 @@ interface EquipmentPlan {
   servingPlatter?: string;
 }
 
+interface PaidConfirmationRequest {
+  kind: "IMAGE_GENERATION" | "VIDEO_GENERATION";
+  providerId: string;
+  providerLabel: string;
+  modelId: string;
+  count: number;
+  consumesPaidCredits: boolean;
+  estimatedCostNote: string;
+  limitationNote?: string;
+  preferredImageProvider?: "flux" | "openai";
+  shotIds?: string[];
+}
+
 interface ProposedEpisodePlan {
   episodeNumber: number;
   title: string;
@@ -74,8 +87,13 @@ interface ProposedEpisodePlan {
   dishName: string;
   targetRuntime: number;
   sceneCount?: number;
-  mode?: "CREATE_NEW" | "REVISE_CURRENT";
+  mode?: "CREATE_NEW" | "REVISE_CURRENT" | "CREATE_PROJECT";
   targetProjectId?: string;
+  workflowModule?: string;
+  visualStyle?: string;
+  dialogueMode?: string;
+  aspectRatio?: string;
+  storyLanguage?: string;
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: {
@@ -84,6 +102,7 @@ interface ProposedEpisodePlan {
     ingredients?: Array<{ name?: string }>;
     scenePlan?: Array<{ sceneNumber?: number; clipUnits?: unknown[] }>;
   };
+  paidConfirmationRequest?: PaidConfirmationRequest;
 }
 
 interface ChatMessage {
@@ -101,6 +120,7 @@ interface ChatMessage {
 interface AiDirectorChatDrawerProps {
   projectId?: string;
   projectTitle?: string;
+  workflowModule?: string | null;
   isOpen: boolean;
   onClose: () => void;
   onProjectUpdated?: () => void;
@@ -119,6 +139,7 @@ function extractApiError(errData: any, fallback: string): string {
 export function AiDirectorChatDrawer({
   projectId,
   projectTitle,
+  workflowModule,
   isOpen,
   onClose,
   onProjectUpdated,
@@ -259,45 +280,68 @@ export function AiDirectorChatDrawer({
     }
   };
 
-  const isQuartz = /quartz|granite|stone|idiyappam/i.test(projectTitle || "");
+  const isInedibleWorkflow =
+    workflowModule === "inedible-kitchen" ||
+    (!workflowModule &&
+      /kitchen|asmr|keyboard|nokia|game\s*boy|quartz|soap|bulb|bicycle|cricket/i.test(projectTitle || ""));
+  const isQuartz = isInedibleWorkflow && /quartz|granite|stone|idiyappam/i.test(projectTitle || "");
 
-  // Project-aware Quick Action Suggestions
+  // Workflow-aware Quick Action Suggestions (prevents Inedible leakage into Ghibli/Doc/Wildlife)
   const quickActions = projectId
-    ? [
-        {
-          label: "⚡ Audit ASMR QC & Hook",
-          prompt: "Audit ASMR QC and verify the 0.0s Acoustic Hook and Loop score.",
-        },
-        {
-          label: "🎣 Upgrade Scene 1 Hook",
-          prompt: "Upgrade Scene 1 to a 0.0s Zero-Second Acoustic Slam Hook for maximum Shorts retention.",
-        },
-        ...(isQuartz
-          ? [
-              {
-                label: "💎 Enforce Inedible Quartz (S7 & S8)",
-                prompt: "Make sure Scene 7 and Scene 8 strictly look like optical-quartz silica glass noodles and raw quartz crystals, not real food.",
-              },
-            ]
-          : [
-              {
-                label: "⚙️ Align Prop Continuity (S4 & S5)",
-                prompt: "Align machine and cookware continuity between Scene 4 and Scene 5.",
-              },
-            ]),
-        {
-          label: "🎬 Recompile All Prompts",
-          prompt: "Recompile all cinematic prompts across all scenes.",
-        },
-      ]
+    ? isInedibleWorkflow
+      ? [
+          {
+            label: "⚡ Audit ASMR QC & Hook",
+            prompt: "Audit ASMR QC and verify the 0.0s Acoustic Hook and Loop score.",
+          },
+          {
+            label: "🎣 Upgrade Scene 1 Hook",
+            prompt: "Upgrade Scene 1 to a 0.0s Zero-Second Acoustic Slam Hook for maximum Shorts retention.",
+          },
+          ...(isQuartz
+            ? [
+                {
+                  label: "💎 Enforce Inedible Quartz (S7 & S8)",
+                  prompt: "Make sure Scene 7 and Scene 8 strictly look like optical-quartz silica glass noodles and raw quartz crystals, not real food.",
+                },
+              ]
+            : [
+                {
+                  label: "⚙️ Align Prop Continuity (S4 & S5)",
+                  prompt: "Align machine and cookware continuity between Scene 4 and Scene 5.",
+                },
+              ]),
+          {
+            label: "🎬 Recompile All Prompts",
+            prompt: "Recompile all cinematic prompts across all scenes.",
+          },
+        ]
+      : [
+          {
+            label: "🎬 Orchestrate Story, Bible & Storyboard",
+            prompt: "Prepare my screenplay, Production Bible, and Storyboard clips with prompts.",
+          },
+          {
+            label: "🎥 Prepare Video Generation (Cost Check)",
+            prompt: "Prepare video clip generation and show provider & credit details before starting.",
+          },
+          {
+            label: "✨ Recompile All Prompts",
+            prompt: "Recompile all cinematic prompts across all scenes.",
+          },
+        ]
     : [
         {
-          label: "🏏 Plan Ep 8: Cricket Bat & Ball",
-          prompt: "For episode 8 I am going to plan the cricket Bat,and Ball. can you create the project for this",
+          label: "🌿 Pitch a Ghibli Short Film",
+          prompt: "Create a Studio Ghibli animated short film project about a boy and a paper boat in a sunlit meadow.",
         },
         {
-          label: "⚡ Audit Latest Project QC",
-          prompt: "Audit ASMR QC and verify the 0.0s Acoustic Hook and Loop score.",
+          label: "📜 Pitch Historical Documentary",
+          prompt: "Create a Historical Documentary film project about vintage 1900s railways and heritage craftsmen.",
+        },
+        {
+          label: "🍳 Plan Inedible Kitchen Ep",
+          prompt: "For episode 9 plan a vintage brass gramophone into golden crunch spirals",
         },
       ];
 
@@ -409,7 +453,11 @@ export function AiDirectorChatDrawer({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  const handleSendMessage = async (textToSend?: string, approvePlan?: ProposedEpisodePlan) => {
+  const handleSendMessage = async (
+    textToSend?: string,
+    approvePlan?: ProposedEpisodePlan,
+    confirmPaidGeneration?: boolean
+  ) => {
     const attachmentsToSend = textToSend ? [] : pendingAttachments;
     const rawText = (textToSend || inputText).trim();
     if ((!rawText && attachmentsToSend.length === 0) || loading) return;
@@ -454,6 +502,7 @@ export function AiDirectorChatDrawer({
             : {}),
           ...(activeThreadId ? { threadId: activeThreadId } : {}),
           ...(approvePlan ? { approvePlan } : {}),
+          ...(confirmPaidGeneration ? { confirmPaidGeneration: true } : {}),
         }),
       });
 
@@ -776,24 +825,85 @@ export function AiDirectorChatDrawer({
                     !m.createdEpisode &&
                     m.proposalStatus !== "APPROVED" &&
                     m.proposalStatus !== "SUPERSEDED" && (() => {
-                      const isRevise = m.proposedEpisodePlan!.mode === "REVISE_CURRENT";
+                      const plan = m.proposedEpisodePlan!;
+                      const paidReq = plan.paidConfirmationRequest;
+                      if (paidReq) {
+                        return (
+                          <div className="mt-3 p-3.5 rounded-xl bg-rose-950/50 border border-amber-500/60 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-mono font-bold uppercase text-amber-300">
+                                Paid Generation Confirmation
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 font-semibold border border-rose-500/40">
+                                {paidReq.consumesPaidCredits ? "Consumes Paid Credits" : "Free Tier"}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-200 space-y-1 bg-slate-950/70 p-2.5 rounded-lg border border-slate-800">
+                              <p><strong className="text-amber-300">Provider:</strong> {paidReq.providerLabel} (<code className="text-slate-300">{paidReq.modelId}</code>)</p>
+                              <p><strong className="text-amber-300">Generations:</strong> {paidReq.count} {paidReq.kind === "VIDEO_GENERATION" ? "video clip(s)" : "image(s)"}</p>
+                              <p><strong className="text-amber-300">Estimated Cost:</strong> {paidReq.estimatedCostNote}</p>
+                              {paidReq.limitationNote && (
+                                <p className="text-[11px] text-slate-400">{paidReq.limitationNote}</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() =>
+                                handleSendMessage(
+                                  `Confirmed! Proceed with paid ${paidReq.kind === "VIDEO_GENERATION" ? "video" : "image"} generation (${paidReq.count} clip(s) on ${paidReq.providerLabel}).`,
+                                  plan,
+                                  true
+                                )
+                              }
+                              className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Confirm &amp; Submit Paid Generation ({paidReq.count})</span>
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      const isCreateProj = plan.mode === "CREATE_PROJECT";
+                      const isRevise = plan.mode === "REVISE_CURRENT";
                       return (
                         <div className="mt-3 p-3 rounded-xl bg-slate-900/90 border border-amber-500/40 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[10px] font-mono font-bold uppercase text-amber-400">
-                              Episode {m.proposedEpisodePlan!.episodeNumber}{" "}
-                              {isRevise ? "In-Place Revision" : "Proposal"} ·{" "}
-                              {m.proposedEpisodePlan!.targetRuntime}s
+                              {isCreateProj
+                                ? `${plan.workflowModule || "Cinema"} Project Proposal`
+                                : `Episode ${plan.episodeNumber} ${isRevise ? "In-Place Revision" : "Proposal"}`}{" "}
+                              · {plan.targetRuntime}s
                             </span>
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-semibold">
                               Awaiting Approval
                             </span>
                           </div>
                           <div className="text-xs font-bold text-white">
-                            {m.proposedEpisodePlan!.dishName}
+                            {isCreateProj ? plan.title : plan.dishName}
                           </div>
-                          {m.proposedEpisodePlan!.transformationDesign && (() => {
-                            const td = m.proposedEpisodePlan!.transformationDesign!;
+                          {isCreateProj && (
+                            <div className="flex flex-wrap gap-1.5 text-[10px]">
+                              {plan.visualStyle && (
+                                <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200">
+                                  {plan.visualStyle}
+                                </span>
+                              )}
+                              {plan.dialogueMode && (
+                                <span className="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">
+                                  Audio: {plan.dialogueMode}
+                                </span>
+                              )}
+                              {plan.aspectRatio && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                  {plan.aspectRatio}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {plan.transformationDesign && (() => {
+                            const td = plan.transformationDesign!;
                             const selectedCount = (td.components || []).filter((c) => c.isSelected !== false).length;
                             const ingredientCount = (td.ingredients || []).length;
                             const sceneCount = (td.scenePlan || []).length;
@@ -819,22 +929,22 @@ export function AiDirectorChatDrawer({
                               </div>
                             );
                           })()}
-                          {m.proposedEpisodePlan!.equipmentPlan?.mainCookingVessel && (
+                          {plan.equipmentPlan?.mainCookingVessel && (
                             <div className="text-[11px] text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800 space-y-0.5">
-                              {m.proposedEpisodePlan!.equipmentPlan.searingVessel && (
+                              {plan.equipmentPlan.searingVessel && (
                                 <p>
                                   <span className="text-amber-400 font-semibold">Searing Pan:</span>{" "}
-                                  {m.proposedEpisodePlan!.equipmentPlan.searingVessel}
+                                  {plan.equipmentPlan.searingVessel}
                                 </p>
                               )}
                               <p>
                                 <span className="text-amber-400 font-semibold">Main Vessel:</span>{" "}
-                                {m.proposedEpisodePlan!.equipmentPlan.mainCookingVessel}
+                                {plan.equipmentPlan.mainCookingVessel}
                               </p>
-                              {m.proposedEpisodePlan!.equipmentPlan.utensils && (
+                              {plan.equipmentPlan.utensils && (
                                 <p>
                                   <span className="text-amber-400 font-semibold">Utensils:</span>{" "}
-                                  {m.proposedEpisodePlan!.equipmentPlan.utensils}
+                                  {plan.equipmentPlan.utensils}
                                 </p>
                               )}
                             </div>
@@ -844,19 +954,23 @@ export function AiDirectorChatDrawer({
                             disabled={loading}
                             onClick={() =>
                               handleSendMessage(
-                                isRevise
-                                  ? `Approved! Please update Episode ${m.proposedEpisodePlan!.episodeNumber} in-place with this revised plan.`
-                                  : `Approved! Please create Episode ${m.proposedEpisodePlan!.episodeNumber} with this plan.`,
-                                m.proposedEpisodePlan
+                                isCreateProj
+                                  ? `Approved! Please create "${plan.title}" and orchestrate screenplay, Bible, and Storyboard.`
+                                  : isRevise
+                                  ? `Approved! Please update Episode ${plan.episodeNumber} in-place with this revised plan.`
+                                  : `Approved! Please create Episode ${plan.episodeNumber} with this plan.`,
+                                plan
                               )
                             }
                             className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-sm"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>
-                              {isRevise
-                                ? `Approve & Update Episode ${m.proposedEpisodePlan!.episodeNumber} In-Place`
-                                : `Approve & Create Episode ${m.proposedEpisodePlan!.episodeNumber}`}
+                              {isCreateProj
+                                ? `Approve & Create Project`
+                                : isRevise
+                                ? `Approve & Update Episode ${plan.episodeNumber} In-Place`
+                                : `Approve & Create Episode ${plan.episodeNumber}`}
                             </span>
                           </button>
                         </div>

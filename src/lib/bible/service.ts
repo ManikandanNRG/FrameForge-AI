@@ -2,6 +2,9 @@ import { prisma } from "@/lib/db/client";
 import { logger } from "@/lib/logger";
 import type { TextGenerationProvider } from "@/lib/providers/types";
 import { ProductionBibleSchema } from "./schemas";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
+import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
 
 export async function extractBible(
   provider: TextGenerationProvider,
@@ -12,73 +15,110 @@ export async function extractBible(
 ): Promise<void> {
   logger.info({ projectId }, "bible extraction starting");
 
-  const project = await prisma.project.findUnique({ where: { id: projectId } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    include: { series: true },
+  });
   if (!project) throw new Error("Project not found");
 
-  const isCulinary =
-    project.visualStyle === "CULINARY_MACRO_ASMR" ||
-    (project.sourceIdea || "").toLowerCase().includes("cook") ||
-    (project.sourceIdea || "").toLowerCase().includes("cooking") ||
-    (project.sourceIdea || "").toLowerCase().includes("asmr") ||
-    (project.sourceIdea || "").toLowerCase().includes("culinary") ||
-    (project.sourceIdea || "").toLowerCase().includes("recipe") ||
-    (project.genre || "").toLowerCase().includes("cooking") ||
-    (project.genre || "").toLowerCase().includes("culinary");
-
+  const resolved = resolveProjectCreativeProfile(project, project.series);
+  const { profile, module } = resolved;
+  const directives = module.getPromptDirectives(profile);
+  const isInedible = module.id === "inedible-kitchen";
+  const isRealCulinary = !isInedible && directives.allowCulinaryAsmrRules;
   const isVintage =
-    !isCulinary &&
-    (project.visualStyle === "VINTAGE_FILM" ||
-      (project.sourceIdea || "").toLowerCase().includes("1900") ||
-      (project.sourceIdea || "").toLowerCase().includes("vintage") ||
-      (project.sourceIdea || "").toLowerCase().includes("old years") ||
-      (project.genre || "").toLowerCase().includes("historical") ||
-      (project.genre || "").toLowerCase().includes("period"));
+    module.id === "historical-documentary" ||
+    profile.visualStyle === "VINTAGE_FILM" ||
+    /\b(1900|vintage|old years|historical|period|colonial)\b/i.test(
+      `${project.sourceIdea || ""} ${project.genre || ""}`,
+    );
+
+  let transformationBibleContext = "";
+  if (isInedible) {
+    const tState = await getTransformationArtifactState(project.id);
+    if (tState.design) {
+      const eq = tState.design.dish.equipmentKit;
+      transformationBibleContext = `
+APPROVED OBJECT-TO-DISH TRANSFORMATION DESIGN LOCK (MUST ANCHOR PROPS & LOCATIONS):
+${formatTransformationSummaryText(tState.design)}
+LOCKED EQUIPMENT & PROPS TO EXTRACT:
+- Prep Tools: ${eq.prepTools}
+- Searing Vessel: ${eq.searingVessel}
+- Main Cooking Vessel: ${eq.mainCookingVessel}
+- Utensils: ${eq.utensils}
+- Serving Platter: ${eq.servingPlatter}
+`;
+    }
+  }
+
+  const workflowGuidance = [
+    ...directives.bibleDirectives,
+    `World Environment Target: ${profile.worldEnvironment}`,
+    `Lighting Profile: ${profile.lighting.subjectExposure}, Key=${profile.lighting.keyLight}, ColorTemp=${profile.lighting.colorTemperature}`,
+    profile.characterIdentity.wardrobeLock
+      ? `Character Wardrobe Lock: ${profile.characterIdentity.wardrobeLock}`
+      : "",
+    directives.negativeGuards.length > 0
+      ? `Avoid / Negative Continuity Guards: ${directives.negativeGuards.join(", ")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .map((line) => `- ${line}`)
+    .join("\n");
+
+  const modeSpecificBlock =
+    isInedible || isRealCulinary
+      ? `CRITICAL WORKSTATION & CONTINUITY DIRECTIVES (${module.displayName}):
+- For CHARACTER: Preserve authentic physical presence, hand craftsmanship, and exact wardrobe lock (${profile.characterIdentity.wardrobeLock || "rolled linen sleeves, trim nails"}).
+- For LOCATION: Define the Master Workstation matching "${profile.worldEnvironment}" and "${profile.lighting.subjectExposure}".
+- For PROPS: Extract exact recurring tools, cookware vessels, and hero objects with material specificity.${transformationBibleContext}`
+      : isVintage
+      ? `CRITICAL PERIOD & WARDROBE AUTHENTICITY DIRECTIVES (${module.displayName}):
+1. STRICT HISTORICAL TIME-PERIOD ACCURACY:
+   - Check Film Idea & Historical Era carefully; all characters' garments, fabrics, accessories, and hairstyles MUST be 100% period-accurate to that exact era and culture.
+   - Strictly avoid modern clothes, modern buildings, or anachronistic technology unless explicitly scripted.`
+      : `WORKFLOW-SPECIFIC PRODUCTION BIBLE DIRECTIVES (${module.displayName}):
+${workflowGuidance}`;
 
   const result = await provider.generateStructured({
     modelId,
     systemPrompt: `You are an elite film production designer, costume historian, and character artist creating the definitive Visual Consistency Bible for a film.
+Workflow Profile: ${module.displayName} (${module.id})
+Audio Policy: ${profile.audio.mode}
 Film Title: "${project.title}"
 Film Source Idea & Premise: "${project.sourceIdea}"
-Visual Style: ${project.visualStyle.replace(/_/g, " ")} | Genre: ${project.genre || "Unspecified"} | Tone: ${project.tone || "Unspecified"}
+Visual Style: ${profile.visualStyle.replace(/_/g, " ")} | Genre: ${profile.genre} | Tone: ${project.tone || "Unspecified"}
 
-For modern AI video tools (such as Google Flow, Veo, Kling, and Sora), character consistency requires extremely precise, unwavering physical descriptions that can be copied into every single shot's prompt to ensure the same actor/character appears.
+For modern AI video tools (Google Flow, Veo, Kling, FLUX), character and prop consistency requires exact physical descriptions that remain stable across every shot.
 Return JSON only.`,
     userPrompt: `Extract all characters, locations, key props, and visual style notes from this screenplay:
 
-Film Idea & Historical Era: "${project.sourceIdea}"
-Visual Style: "${project.visualStyle}"
+Film Idea & Context: "${project.sourceIdea}"
+Visual Style: "${profile.visualStyle}"
 
 Screenplay:
 ${screenplayText.slice(0, 8000)}
 
-${isCulinary ? `CRITICAL CULINARY WORKSTATION & ASMR CONTINUITY DIRECTIVES:
-- For CHARACTER: Define the Chef / Cook focusing on their hands and physical presence: clean chef hands with trimmed nails, rolled-up linen shirt sleeves, confident precise knife grip.
-- For LOCATION: Define the Master Kitchen Workstation with unwavering architectural and surface details: Bright natural-grain oak cutting board, seasoned cast-iron skillet, clean stone countertop, bright 5600K high-visibility overhead daylighting with clean bounce fill, crisp airy kitchen background shelves.
-- For PROPS: Define key culinary tools with exact materials: Japanese Damascus steel chef knife with octagonal dark walnut handle, seasoned cast iron skillet with curved ergonomic handle.
-` : `CRITICAL PERIOD & WARDROBE AUTHENTICITY DIRECTIVES:
-1. STRICT HISTORICAL TIME-PERIOD ACCURACY:
-   - Check the Film Idea & Historical Era carefully! If it specifies a historical period (e.g. "1900 years (vintage)", ancient, medieval, pre-independence colonial era): ALL characters' wardrobes, fabrics, accessories, and hairstyles MUST be 100% period-accurate to that exact era and geographic culture.
-   - For 1900s South India / Tamil Nadu (Pudukkottai): Characters (including children) must wear authentic hand-spun unbleached khadi dhotis, veshti, angavastram, unstitched traditional cotton cloths, or traditional sarees.
-   - STRICTLY PROHIBIT modern machine-stitched collared shirts, modern t-shirts, jeans, synthetic pants, sneakers, or contemporary 21st-century clothing! A boy in 1900s Tamil Nadu would wear a simple handloom veshti/mundu or bare torso with sacred thread/amulet, NEVER a modern buttoned western shirt!
-`}
+${modeSpecificBlock}
+
 For each CHARACTER provide:
-- name: Single-word or standard character name (e.g. Ayyanar, Yazhini, Chef) suitable for @mentions in Google Flow
+- name: Single-word or standard character name suitable for @mentions
 - role: Protagonist / Antagonist / Supporting
-- age: Estimated age (e.g. 10 for a child, 70 for an elderly artisan, 30 for chef)
-- appearance: An ultra-detailed physical description tailored STRICTLY to this character's true age, gender, and regional heritage (skin tone, hair length/style, physical build, chef hands). NEVER copy or borrow traits from examples!
-- wardrobe: EXACT clothing itemization matching their age, role, historical period, or culinary context (e.g., if 1900s: traditional handloom khadi veshti; if culinary: clean chef linen shirt with rolled sleeves)
+- age: Estimated age
+- appearance: Ultra-detailed physical description tailored strictly to this character's traits
+- wardrobe: EXACT clothing itemization matching the workflow profile and historical/world setting
 - personality: Demeanor, physical posture, vocal cadence
-- googleFlowCharacterPrompt: A standalone character generation prompt formatted specifically to paste into Google Flow's "Characters" side menu to create the character model matching the film's visual style (${project.visualStyle})
-- voiceProfile: Precise voice directing instructions (or "Pure ASMR Foley, no spoken voice" for cooking ASMR)
+- googleFlowCharacterPrompt: Standalone character visual portrait prompt matching ${profile.visualStyle}
+- voiceProfile: Precise voice directing instructions (for PURE_ASMR_FOLEY write "Pure ASMR Foley, no spoken dialogue")
 
 For each LOCATION provide:
 - name: Location name
-- description: Detailed architectural, environmental, and terrain description matching the historical period or master culinary kitchen workstation
-- lighting: Signature natural or atmospheric lighting quality
+- description: Detailed architectural/environmental description matching ${profile.worldEnvironment}
+- lighting: Signature lighting matching ${profile.lighting.subjectExposure}
 
 For each PROP provide:
 - name: Prop name
-- description: Physical appearance, materials, and significance (e.g. Damascus chef knife, seasoned cast iron pan, or historical bronze/clay)
+- description: Physical appearance, materials, dimensions, and continuity rules
 - owner: Character who uses it
 
 Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, personality, arc?, googleFlowCharacterPrompt?, voiceProfile?}], locations: [{name, description, lighting, timeOfDayVariants?}], props: [{name, description, owner?}] }`,
@@ -87,21 +127,33 @@ Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, per
 
   const bible = result.data;
 
-  // Clear previous draft assets for clean regeneration
+  // Preserve previously attached canonical AssetMedia references if same-named assets are re-extracted
+  const existingAssets = await prisma.productionAsset.findMany({
+    where: { projectId },
+    include: { mediaAssets: true },
+  });
+  const priorMediaByName = new Map(
+    existingAssets
+      .filter((a) => a.mediaAssets.length > 0)
+      .map((a) => [`${a.assetType}:${a.name.toLowerCase()}`, a]),
+  );
+
   await prisma.productionAsset.deleteMany({ where: { projectId } });
 
-  const defaultStyleSuffix = isCulinary
-    ? "Ultra-high-definition macro culinary cinema, bright 5600K high-visibility daylight studio lighting, zero murky shadows, clean chef hands with rolled sleeves, appetizing vibrant natural textures."
+  const defaultStyleSuffix = isInedible || isRealCulinary
+    ? `Ultra-high-definition macro culinary cinema, ${profile.lighting.subjectExposure}, zero murky shadows.`
     : isVintage
-    ? "Authentic 1900s vintage 35mm archival photographic portrait, natural sepia and earth tones, period-accurate hand-spun khadi garments."
-    : "Photorealistic cinematic portrait, soft natural daylight.";
+    ? `Authentic historical 35mm archival film portrait, ${profile.lighting.subjectExposure}, period-accurate attire.`
+    : `${profile.visualStyle.toLowerCase().replace(/_/g, " ")}, ${profile.lighting.subjectExposure}.`;
 
-  // Save characters with locked consistency anchor and Google Flow setup
   for (const c of bible.characters) {
-    const consistencyAnchor = `${c.name}: ${c.appearance}. Wardrobe: ${c.wardrobe || (isVintage ? "authentic 1900s traditional khadi" : "traditional")}. Demeanor: ${c.personality}.`;
+    const consistencyAnchor = `${c.name}: ${c.appearance}. Wardrobe: ${
+      c.wardrobe || profile.characterIdentity.wardrobeLock || "consistent wardrobe"
+    }. Demeanor: ${c.personality}.`;
     const cleanTag = `@${c.name.replace(/[^a-zA-Z0-9]/g, "")}`;
+    const prior = priorMediaByName.get(`CHARACTER:${c.name.toLowerCase()}`);
 
-    await prisma.productionAsset.create({
+    const created = await prisma.productionAsset.create({
       data: {
         projectId,
         assetType: "CHARACTER",
@@ -114,16 +166,53 @@ Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, per
           personality: c.personality,
           arc: c.arc,
           characterTag: cleanTag,
-          googleFlowCharacterPrompt: c.googleFlowCharacterPrompt || `${c.name}, ${c.appearance}, wearing ${c.wardrobe || (isVintage ? "authentic 1900s hand-spun khadi attire" : "traditional attire")}. ${defaultStyleSuffix}`,
-          voiceProfile: c.voiceProfile || `Authentic ${project.storyLanguage || "regional"} voice, natural cadence.`,
+          googleFlowCharacterPrompt:
+            c.googleFlowCharacterPrompt ||
+            `${c.name}, ${c.appearance}, wearing ${c.wardrobe || "consistent attire"}. ${defaultStyleSuffix}`,
+          voiceProfile:
+            c.voiceProfile ||
+            (profile.audio.mode === "PURE_ASMR_FOLEY"
+              ? "Pure ASMR Foley, no spoken dialogue."
+              : `Authentic ${profile.audio.mode} voice direction in ${project.storyLanguage || "English"}.`),
           consistencyAnchor,
+          workflowModuleId: module.id,
         }),
+        continuityRules: JSON.stringify(profile.characterIdentity.continuityNotes ?? []),
         approvalStatus: "DRAFT",
       },
     });
+
+    if (prior && prior.mediaAssets.length > 0) {
+      let restoredCanonicalId: string | null = null;
+      for (const m of prior.mediaAssets) {
+        const cloned = await prisma.assetMedia.create({
+          data: {
+            assetId: created.id,
+            filename: m.filename,
+            storagePath: m.storagePath,
+            mimeType: m.mimeType,
+            fileSize: m.fileSize,
+            checksum: m.checksum,
+            isCanonical: m.isCanonical,
+            source: m.source,
+            providerId: m.providerId,
+            modelId: m.modelId,
+            prompt: m.prompt,
+          },
+        });
+        if (m.id === prior.canonicalMediaId || m.isCanonical) {
+          restoredCanonicalId = cloned.id;
+        }
+      }
+      if (restoredCanonicalId) {
+        await prisma.productionAsset.update({
+          where: { id: created.id },
+          data: { canonicalMediaId: restoredCanonicalId },
+        });
+      }
+    }
   }
 
-  // Save locations
   for (const l of bible.locations) {
     await prisma.productionAsset.create({
       data: {
@@ -131,13 +220,19 @@ Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, per
         assetType: "LOCATION",
         name: l.name,
         description: l.description,
-        attributes: JSON.stringify({ lighting: l.lighting, timeOfDayVariants: l.timeOfDayVariants }),
+        attributes: JSON.stringify({
+          lighting: l.lighting || profile.lighting.subjectExposure,
+          timeOfDayVariants: l.timeOfDayVariants,
+          workflowModuleId: module.id,
+        }),
+        continuityRules: JSON.stringify([
+          `Maintain consistent environment geometry (${l.name}) and lighting (${l.lighting || profile.lighting.colorTemperature}).`,
+        ]),
         approvalStatus: "DRAFT",
       },
     });
   }
 
-  // Save props
   for (const p of bible.props ?? []) {
     await prisma.productionAsset.create({
       data: {
@@ -145,7 +240,13 @@ Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, per
         assetType: "PROP",
         name: p.name,
         description: p.description,
-        attributes: JSON.stringify({ owner: p.owner }),
+        attributes: JSON.stringify({
+          owner: p.owner,
+          workflowModuleId: module.id,
+        }),
+        continuityRules: JSON.stringify([
+          `Preserve exact material appearance and dimensions of ${p.name} across all shots.`,
+        ]),
         approvalStatus: "DRAFT",
       },
     });
@@ -156,5 +257,5 @@ Return JSON matching: { characters: [{name, role, age, appearance, wardrobe, per
     data: { currentStage: "BIBLE" },
   });
 
-  logger.info({ projectId }, "bible extraction complete");
+  logger.info({ projectId, workflowModule: module.id }, "bible extraction complete");
 }

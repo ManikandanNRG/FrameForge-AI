@@ -11,3 +11,8 @@
   execute sequentially or with bounded concurrency.
 - **Transitive dependency advisories.** `npm audit` reports advisories that have
   not been force-fixed (see `DECISIONS_REQUIRED.md`).
+- **Interactive browser E2E testing not yet performed.** The repository does not
+  currently include Playwright or Cypress. Phase 2 UI components (`TransformationDesigner`
+  and AI Director card additions) are verified through `npx tsc --noEmit`,
+  `npm run build`, SSR route responses, and API integration tests rather than
+  interactive DOM browser automation.

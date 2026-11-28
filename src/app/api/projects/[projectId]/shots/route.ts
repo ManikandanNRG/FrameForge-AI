@@ -6,6 +6,8 @@ import { requireUserId } from "@/lib/auth/session";
 import { enqueue } from "@/lib/jobs/queue";
 import { runJobsInBackground } from "@/lib/jobs/run-inline";
 import { getShotAudioData } from "@/lib/shots/audio-defaults";
+import { deriveShotProductionStatus } from "@/lib/production/job-status";
+import { CLIP_PLAN_TRACE_ARTIFACT_TYPE, type ClipPlanShotTrace } from "@/lib/production/clip-compiler";
 
 export const GET = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -14,22 +16,62 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!project) throw notFound();
   if (project.ownerId !== ownerId) throw forbidden();
 
-  const scenes = await prisma.scene.findMany({
-    where: { projectId: projectId as string },
-    include: {
-      shots: {
-        include: {
-          mediaVersions: { orderBy: { versionNumber: "desc" } },
+  const [scenes, jobs, traceArtifact] = await Promise.all([
+    prisma.scene.findMany({
+      where: { projectId: projectId as string },
+      include: {
+        shots: {
+          include: {
+            mediaVersions: { orderBy: { versionNumber: "desc" } },
+            assetRefs: {
+              include: {
+                asset: {
+                  select: { id: true, name: true, assetType: true, canonicalMediaId: true },
+                },
+              },
+            },
+          },
+          orderBy: { shotNumber: "asc" },
         },
-        orderBy: { shotNumber: "asc" },
       },
-    },
-    orderBy: { sceneNumber: "asc" },
-  });
+      orderBy: { sceneNumber: "asc" },
+    }),
+    prisma.generationJob.findMany({
+      where: {
+        projectId: projectId as string,
+        jobType: { in: ["IMAGE_GENERATION", "VIDEO_GENERATION"] },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    }),
+    prisma.storyArtifact.findFirst({
+      where: { projectId: projectId as string, artifactType: CLIP_PLAN_TRACE_ARTIFACT_TYPE },
+      include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+    }),
+  ]);
+
+  let clipTraces: ClipPlanShotTrace[] = [];
+  if (traceArtifact?.versions[0]?.contentJson) {
+    try {
+      const parsed = JSON.parse(traceArtifact.versions[0].contentJson);
+      if (Array.isArray(parsed)) clipTraces = parsed;
+    } catch {}
+  }
+
   const scenesWithAudio = scenes.map((sc) => ({
     ...sc,
     shots: sc.shots.map((sh) => {
       const audio = getShotAudioData(sh.negativeConstraints, sc.sceneNumber, sh.shotNumber, sh.actionDescription);
+      const productionStatus = deriveShotProductionStatus({
+        shotId: sh.id,
+        mediaVersions: sh.mediaVersions,
+        jobs,
+      });
+      const clipPlanTrace =
+        clipTraces.find(
+          (t) => t.sceneNumber === sc.sceneNumber && t.shotNumber === sh.shotNumber,
+        ) ?? null;
+
       return {
         ...sh,
         voiceover: audio.voiceover,
@@ -38,6 +80,8 @@ export const GET = apiHandler(async (_req, ctx) => {
         characterAnchor: audio.characterAnchor,
         characterTag: audio.characterTag,
         characterName: audio.characterName,
+        productionStatus,
+        clipPlanTrace,
       };
     }),
   }));

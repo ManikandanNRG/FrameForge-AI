@@ -1,13 +1,13 @@
 import { apiHandler } from "@/lib/api/handler";
-import { forbidden, notFound, badRequest } from "@/lib/errors";
+import { forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
-import { enqueue } from "@/lib/jobs/queue";
+import { enqueueShotGenerationJob, runShotGenerationJobs } from "@/lib/production/job-status";
 
 /**
  * POST /api/projects/[projectId]/shots/generate-images
- * Enqueues an IMAGE_GENERATION job for every shot that doesn't yet have
- * an approved or draft AI-generated STORYBOARD_STILL.
+ * Enqueues an IMAGE_GENERATION job per target shot with active-job deduplication
+ * and bounded transient retry handling.
  */
 export const POST = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -21,7 +21,6 @@ export const POST = apiHandler(async (_req, ctx) => {
   const force = body.force ?? false;
   const targetShotId = body.shotId;
 
-  // Get shots with their storyboard stills (filtered by targetShotId if single shot requested)
   const shots = await prisma.shot.findMany({
     where: {
       projectId: projectId as string,
@@ -36,53 +35,47 @@ export const POST = apiHandler(async (_req, ctx) => {
   let shotsNeedingImages: typeof shots = [];
 
   if (targetShotId) {
-    // Single shot explicit on-demand request: always generate for this shot
     shotsNeedingImages = shots;
   } else {
-    // Bulk generation: either all (if force) or those without a still yet
     shotsNeedingImages = force
       ? shots.filter((s) => s.imagePrompt || s.actionDescription)
       : shots.filter((s) => s.mediaVersions.length === 0 && (s.imagePrompt || s.actionDescription));
 
     if (shotsNeedingImages.length === 0) {
-      // If all already have images and user clicked button, re-generate all
       shotsNeedingImages = shots.filter((s) => s.imagePrompt || s.actionDescription);
     }
   }
 
   if (shotsNeedingImages.length === 0) {
-    return { queued: 0, message: "No shots found to generate images" };
+    return { queued: 0, reused: 0, message: "No shots found to generate images" };
   }
 
-  const jobs = await Promise.all(
-    shotsNeedingImages.map((shot) =>
-      enqueue({
-        jobType: "IMAGE_GENERATION",
+  const results = [];
+  for (const shot of shotsNeedingImages) {
+    results.push(
+      await enqueueShotGenerationJob({
         projectId: projectId as string,
+        shotId: shot.id,
+        jobType: "IMAGE_GENERATION",
         requestPayload: { projectId: projectId as string, shotId: shot.id },
-        idempotencyKey: `img-${shot.id}-${Date.now()}`,
+        force,
       }),
-    ),
-  );
+    );
+  }
 
-  // Execute in Next.js runtime so jobs run immediately without external worker dependency
-  setImmediate(async () => {
-    const { imageGenerationHandler } = await import("@/lib/jobs/image-generation-handler");
-    const { claimSpecificJob, markRunning, markSucceeded, markFailed } = await import("@/lib/jobs/queue");
-    for (const job of jobs) {
-      try {
-        const claimed = await claimSpecificJob(job.id);
-        if (claimed) {
-          await markRunning(claimed.id);
-          const result = await imageGenerationHandler(claimed);
-          await markSucceeded(claimed.id, result);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await markFailed(job.id, { code: "GENERATION_FAILED", message: msg, retryable: false }).catch(() => {});
-      }
-    }
-  });
+  const freshJobIds = results.filter((r) => !r.reused).map((r) => r.job.id);
+  const reusedCount = results.filter((r) => r.reused).length;
 
-  return { queued: jobs.length, jobIds: jobs.map((j) => j.id) };
+  if (freshJobIds.length > 0) {
+    setImmediate(() => {
+      void runShotGenerationJobs({ jobIds: freshJobIds, jobType: "IMAGE_GENERATION" });
+    });
+  }
+
+  return {
+    queued: results.length,
+    newlyEnqueued: freshJobIds.length,
+    reused: reusedCount,
+    jobIds: results.map((r) => r.job.id),
+  };
 });

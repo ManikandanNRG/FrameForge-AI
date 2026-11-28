@@ -1,12 +1,13 @@
 import { apiHandler } from "@/lib/api/handler";
-import { forbidden, notFound, badRequest } from "@/lib/errors";
+import { forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
-import { enqueue } from "@/lib/jobs/queue";
+import { enqueueShotGenerationJob, runShotGenerationJobs } from "@/lib/production/job-status";
 
 /**
  * POST /api/projects/[projectId]/shots/generate-videos
- * Enqueues a VIDEO_GENERATION job for every shot that doesn't yet have a VIDEO_CLIP.
+ * Enqueues a VIDEO_GENERATION job per target shot with active-job deduplication
+ * and bounded transient retry handling.
  */
 export const POST = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -21,11 +22,10 @@ export const POST = apiHandler(async (_req, ctx) => {
     shotId?: string;
     useLocalMotion?: boolean;
   };
-  const force = body.force ?? true; // Default to allow regeneration when requested
+  const force = body.force ?? false;
   const singleShotId = body.shotId;
   const useLocalMotion = body.useLocalMotion ?? true;
 
-  // Get all shots with their video clips
   const shots = await prisma.shot.findMany({
     where: {
       projectId: projectId as string,
@@ -37,55 +37,51 @@ export const POST = apiHandler(async (_req, ctx) => {
     orderBy: [{ scene: { sceneNumber: "asc" } }, { shotNumber: "asc" }],
   });
 
-  // If force is true or all shots have videos, regenerate all shots
-  let targetShots = force
+  let targetShots = singleShotId
+    ? shots
+    : force
     ? shots.filter((s) => s.videoPrompt || s.imagePrompt)
     : shots.filter((s) => s.mediaVersions.length === 0 && (s.videoPrompt || s.imagePrompt));
 
-  if (targetShots.length === 0) {
-    // If none are missing, re-generate all shots
+  if (!singleShotId && targetShots.length === 0) {
     targetShots = shots.filter((s) => s.videoPrompt || s.imagePrompt);
   }
 
   if (targetShots.length === 0) {
-    return { queued: 0, message: "No shots found to generate" };
+    return { queued: 0, reused: 0, message: "No shots found to generate" };
   }
 
-  const jobs = await Promise.all(
-    targetShots.map((shot) =>
-      enqueue({
-        jobType: "VIDEO_GENERATION",
+  const results = [];
+  for (const shot of targetShots) {
+    results.push(
+      await enqueueShotGenerationJob({
         projectId: projectId as string,
+        shotId: shot.id,
+        jobType: "VIDEO_GENERATION",
         requestPayload: { projectId: projectId as string, shotId: shot.id, useLocalMotion },
-        idempotencyKey: `vid-${shot.id}-${Date.now()}`,
+        force: Boolean(singleShotId && force),
       }),
-    ),
-  );
+    );
+  }
 
-  // Update project stage to GENERATION
   await prisma.project.update({
     where: { id: projectId as string },
     data: { currentStage: "GENERATION" },
   });
 
-  // Ensure execution starts immediately with latest code in Next.js runtime
-  setImmediate(async () => {
-    const { videoGenerationHandler } = await import("@/lib/jobs/video-generation-handler");
-    const { claimSpecificJob, markRunning, markSucceeded, markFailed } = await import("@/lib/jobs/queue");
-    for (const job of jobs) {
-      try {
-        const claimed = await claimSpecificJob(job.id);
-        if (claimed) {
-          await markRunning(claimed.id);
-          const result = await videoGenerationHandler(claimed);
-          await markSucceeded(claimed.id, result);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await markFailed(job.id, { code: "GENERATION_FAILED", message: msg, retryable: false }).catch(() => {});
-      }
-    }
-  });
+  const freshJobIds = results.filter((r) => !r.reused).map((r) => r.job.id);
+  const reusedCount = results.filter((r) => r.reused).length;
 
-  return { queued: jobs.length, jobIds: jobs.map((j) => j.id) };
+  if (freshJobIds.length > 0) {
+    setImmediate(() => {
+      void runShotGenerationJobs({ jobIds: freshJobIds, jobType: "VIDEO_GENERATION" });
+    });
+  }
+
+  return {
+    queued: results.length,
+    newlyEnqueued: freshJobIds.length,
+    reused: reusedCount,
+    jobIds: results.map((r) => r.job.id),
+  };
 });

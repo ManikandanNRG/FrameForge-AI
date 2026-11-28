@@ -25,7 +25,7 @@ const TERMINAL: ReadonlySet<JobStatus> = new Set([
 ]);
 
 const ALLOWED: Record<JobStatus, JobStatus[]> = {
-  QUEUED: ["SUBMITTING"],
+  QUEUED: ["SUBMITTING", "CANCEL_REQUESTED"],
   SUBMITTING: [
     "SUBMITTED",
     "RUNNING",
@@ -56,7 +56,7 @@ const ALLOWED: Record<JobStatus, JobStatus[]> = {
     "FAILED",
     "CANCEL_REQUESTED",
   ],
-  RETRY_WAIT: ["QUEUED", "FAILED", "NEEDS_USER_ACTION"],
+  RETRY_WAIT: ["QUEUED", "FAILED", "NEEDS_USER_ACTION", "CANCEL_REQUESTED"],
   CANCEL_REQUESTED: ["CANCELLED", "RUNNING", "SUCCEEDED", "FAILED"],
   SUCCEEDED: [],
   FAILED: [],

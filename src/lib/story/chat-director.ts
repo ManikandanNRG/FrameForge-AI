@@ -464,7 +464,7 @@ export async function executeDirectorActions(
 
       let textProv = null;
       let textModel: string | null = null;
-      if (!options?.useMock) {
+      if (!options?.useMock && process.env.E2E_MOCK_PROVIDERS !== "1") {
         try {
           const resolvedProv = await resolveTextProvider(effectiveOwnerId, false);
           textProv = resolvedProv.provider;
@@ -1498,6 +1498,9 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
     // 2. Conversational LLM Mode with 3-Layer Persistent Context
     let llmSuccess = false;
     try {
+      if (process.env.E2E_MOCK_PROVIDERS === "1") {
+        throw new Error("E2E_MOCK_PROVIDERS active");
+      }
       const { provider, modelId } = await resolveTextProvider(ownerId, false);
       const historySummary = recentMessages
         .map((m) => `${m.sender}: ${m.message}`)

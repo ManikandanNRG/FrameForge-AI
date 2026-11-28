@@ -971,7 +971,7 @@ export async function discoverTransformationDesign(params: {
   modelId?: string | null;
 }): Promise<{ design: TransformationDesign; usedAI: boolean }> {
   const deterministic = discoverTransformationDesignDeterministic(params);
-  if (!params.provider || !params.modelId) {
+  if (!params.provider || !params.modelId || params.provider.id === "mock") {
     return { design: deterministic, usedAI: false };
   }
 

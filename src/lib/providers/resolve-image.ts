@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/client";
 import { decryptSecret } from "@/lib/crypto/encrypt";
 import { OpenAIImageProvider } from "./openai-image";
 import { FluxImageProvider } from "./flux-image";
+import { MockImageProvider } from "./mock-image";
 import type { ImageGenerationProvider } from "./types";
 
 /**
@@ -13,6 +14,12 @@ export async function resolveImageProvider(
   ownerId: string,
   preferred?: "flux" | "openai",
 ): Promise<{ provider: ImageGenerationProvider; modelId: string }> {
+  if (process.env.E2E_MOCK_PROVIDERS === "1") {
+    return {
+      provider: new MockImageProvider(),
+      modelId: "mock-flux",
+    };
+  }
   if (preferred === "openai") {
     const openaiConn = await prisma.providerConnection.findFirst({
       where: { ownerId, providerId: "openai", isEnabled: true, status: "CONNECTED" },

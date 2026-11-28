@@ -768,7 +768,9 @@ export function AiDirectorChatDrawer({
               </div>
               <h4 className="font-semibold text-sm text-slate-200">Your In-App AI Director is Ready</h4>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Ask for script edits, prop continuity fixes, ASMR QC hook audits, or say &ldquo;Create Episode 8 for Cricket Bat and Ball&rdquo; to spin up a new episode.
+                {projectId && !isInedibleWorkflow
+                  ? "Ask for screenplay edits, character or visual continuity fixes, prompt compilation, or click Orchestrate Story, Bible & Storyboard."
+                  : "Ask for script edits, prop continuity fixes, ASMR QC hook audits, or pitch a new episode or film idea."}
               </p>
             </div>
           )}

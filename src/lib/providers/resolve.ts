@@ -69,7 +69,7 @@ export async function resolveTextProvider(
   ownerId: string,
   useMock = false,
 ): Promise<{ provider: TextGenerationProvider; modelId: string }> {
-  if (useMock) {
+  if (useMock || process.env.E2E_MOCK_PROVIDERS === "1") {
     return { provider: new MockTextProvider(), modelId: "mock-model" };
   }
 

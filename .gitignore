@@ -20,6 +20,15 @@ prisma/*.db
 prisma/*.db-journal
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+
+# playwright artifacts
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+tests/e2e/.e2e-*
 
 # local media storage (root folder only)
 /media/

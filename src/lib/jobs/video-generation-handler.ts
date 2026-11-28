@@ -11,6 +11,7 @@ import { normalizeRoot } from "@/lib/media/paths";
 import { getProjectStorageDir } from "@/lib/media/storage-paths";
 import { mkdir } from "node:fs/promises";
 import { logger } from "@/lib/logger";
+import { resolveShotProductionContext } from "@/lib/production/continuity-resolver";
 
 const POLL_INTERVAL_MS = 5_000;
 const MAX_WAIT_MS = 10 * 60 * 1000; // 10 minutes
@@ -65,20 +66,57 @@ export async function videoGenerationHandler(
   let durationSeconds = Math.round(shot.targetDurationSeconds ?? 5);
 
   let attemptedKling = false;
+  const ctx = await resolveShotProductionContext({ projectId, shotId });
+  const existingStill =
+    (shot.selectedStillId
+      ? await prisma.shotMedia.findUnique({ where: { id: shot.selectedStillId } })
+      : null) ??
+    (await prisma.shotMedia.findFirst({
+      where: { shotId, kind: "STORYBOARD_STILL" },
+      orderBy: { versionNumber: "desc" },
+    }));
+
+  const refStorageKeys = Array.from(
+    new Set([
+      ...(existingStill?.storagePath ? [existingStill.storagePath] : []),
+      ...ctx.referenceMedia.map((r) => r.storagePath),
+    ]),
+  );
+
   try {
     if (useLocalMotion) {
       throw new Error("Direct in-app motion & speech video generation requested");
     }
 
     const { provider, modelId } = await resolveVideoProvider(project.ownerId);
+    const caps = await provider.getCapabilities(modelId);
     attemptedKling = true;
-    logger.info({ projectId, shotId, model: modelId }, "attempting raw video generation via Kling");
+
+    const continuitySuffix =
+      !caps.supportsImageToVideo && ctx.continuityRules.length > 0
+        ? ` Continuity: ${ctx.continuityRules.slice(0, 2).join("; ")}`
+        : "";
+    const promptWithContinuity = `${shot.videoPrompt}${continuitySuffix}`;
+
+    logger.info(
+      {
+        projectId,
+        shotId,
+        model: modelId,
+        supportsImageToVideo: Boolean(caps.supportsImageToVideo),
+        refCount: caps.supportsImageToVideo ? refStorageKeys.length : 0,
+      },
+      "attempting video generation via provider",
+    );
 
     const jobRef = await provider.submit({
       modelId,
-      prompt: shot.videoPrompt,
+      prompt: promptWithContinuity,
       durationSeconds,
       aspectRatio: shot.aspectRatio ?? "16:9",
+      ...(caps.supportsImageToVideo && refStorageKeys.length > 0
+        ? { referenceImageStorageKeys: refStorageKeys }
+        : {}),
     });
     providerJobId = jobRef.providerJobId;
 
@@ -155,7 +193,7 @@ export async function videoGenerationHandler(
       shot.actionDescription,
     );
     const isPureAsmr =
-      project.visualStyle === "CULINARY_MACRO_ASMR" ||
+      ctx.profile.audio.mode === "PURE_ASMR_FOLEY" ||
       project.dialogueMode === "PURE_ASMR_FOLEY" ||
       project.dialogueMode === "NO_DIALOGUE";
     const speechText = isPureAsmr ? "" : (audioData.dialogue || audioData.voiceover || "");

@@ -9,6 +9,7 @@ import { getProjectStorageDir } from "@/lib/media/storage-paths";
 import { mkdir } from "node:fs/promises";
 import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 import { logger } from "@/lib/logger";
+import { resolveShotProductionContext } from "@/lib/production/continuity-resolver";
 
 export async function imageGenerationHandler(
   job: GenerationJob,
@@ -28,9 +29,21 @@ export async function imageGenerationHandler(
   });
   if (!project) throw new Error(`Project not found: ${projectId}`);
 
+  const ctx = await resolveShotProductionContext({ projectId, shotId });
   const { provider, modelId } = await resolveImageProvider(project.ownerId);
+  const caps = await provider.getCapabilities(modelId);
 
-  logger.info({ projectId, shotId, model: modelId }, "image generation starting");
+  logger.info(
+    {
+      projectId,
+      shotId,
+      model: modelId,
+      workflowModule: ctx.resolvedProfile.module.id,
+      supportsImageInput: caps.supportsImageInput,
+      refCount: ctx.referenceMedia.length,
+    },
+    "image generation starting",
+  );
 
   // Determine aspect ratio dimensions (vertical 9:16 for mobile, 16:9 for cinematic, or 1:1)
   let width = 1024;
@@ -43,78 +56,55 @@ export async function imageGenerationHandler(
     height = 720;
   }
 
-  // Fetch production bible character & location assets for this project to ensure 100% character continuity
-  const assets = await prisma.productionAsset.findMany({ where: { projectId } });
-  const characterAssets = assets.filter((a) => a.assetType === "CHARACTER");
-  const locationAssets = assets.filter((a) => a.assetType === "LOCATION");
-
-  // Detect which character is featured in this shot
-  let characterAnchor = "";
-  let wardrobeLock = "";
-  const shotText = `${shot.actionDescription} ${shot.imagePrompt || ""} ${shot.videoPrompt || ""}`;
-  for (const ca of characterAssets) {
-    const bTag = `[@${ca.name.replace(/[^a-zA-Z0-9]/g, "")}]`;
-    if (
-      shotText.includes(bTag) ||
-      shotText.includes(`@${ca.name}`) ||
-      new RegExp(`\\b${ca.name}\\b`, "i").test(shotText)
-    ) {
-      let attr: any = {};
-      try { attr = JSON.parse(ca.attributes || "{}"); } catch {}
-      wardrobeLock = attr.wardrobe || "";
-      characterAnchor = `${ca.name}, ${ca.description}${wardrobeLock ? `, strictly wearing ${wardrobeLock}` : ""}`;
-      break;
-    }
-  }
-
-  // Clean raw action description of internal bracket tags
-  let actionCleaned = (shot.actionDescription || shot.imagePrompt || "")
-    .replace(/\[@([A-Za-z0-9_-]+)\]/g, "$1")
-    .replace(/@([A-Za-z0-9_-]+)/g, "$1")
-    .replace(/\((?:wearing|dressed in)[^)]*\)\s*/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-
-  // Location environment
-  const defaultLocation = (() => {
-    const style = (project.visualStyle || "").toUpperCase();
-    if (style === "GHIBLI_ANIME") return "Lush green countryside meadow, rolling hills, blooming wildflowers under sunny blue sky";
-    if (style === "CARTOON_2D" || style === "ANIMATION_3D") return "Bright cheerful animated storybook landscape";
-    if (style === "CULINARY_MACRO_ASMR") return "Bright sunlit master kitchen workstation, natural light-grain oak cutting board, seasoned cast iron cookware, crisp 5600K daylight illumination";
-    if (style === "VINTAGE_FILM") return "Authentic 1900s historical village setting, dusty rustic pathway";
-    if (style === "DOCUMENTARY") return "Authentic natural documentary environment";
-    return "Authentic cinematic story environment";
-  })();
-
-  const locationEnv =
-    locationAssets[0]?.description ||
-    ((shot as any).scene?.location && (shot as any).scene.location !== "Location" && (shot as any).scene.location !== "Main Story World" ? (shot as any).scene.location : defaultLocation);
-
-  // Synthesize master cinematic photographic prompt using Universal Prompt Compiler
   const bundle = compileCinematicPrompt({
     actionDescription: shot.actionDescription || shot.imagePrompt || "",
     shotSize: shot.shotSize,
-    lighting: shot.lighting,
-    characterName: characterAnchor ? characterAnchor.split(",")[0] : null,
-    characterDescription: characterAnchor,
-    wardrobeLock,
-    locationDescription: locationEnv,
+    cameraMovement: shot.cameraMovement,
+    lighting: ctx.lighting,
+    characterName: ctx.characterName,
+    characterDescription: ctx.characterDescription,
+    wardrobeLock: ctx.wardrobeLock,
+    locationDescription: ctx.locationDescription,
+    heroPropLock: ctx.heroPropLock || undefined,
+    heroObject: ctx.heroObject || undefined,
     aspectRatio: project.aspectRatio,
     storyLanguage: project.storyLanguage,
-    visualStyle: project.visualStyle,
+    visualStyle: ctx.profile.visualStyle,
     sourceIdea: project.sourceIdea,
-    genre: project.genre,
+    genre: ctx.profile.genre,
     tone: project.tone,
   });
 
-  const promptToUse = bundle.fluxStillPrompt;
+  // Preserve Google Flow / FLUX still prompt structure; append canonical fallback anchors when
+  // the image provider does not support image-reference inputs natively.
+  const fallbackAnchors: string[] = [];
+  if (!caps.supportsImageInput && ctx.propLocks.length > 0) {
+    fallbackAnchors.push(`Locked Props & Assets: ${ctx.propLocks.slice(0, 3).join("; ")}`);
+  }
+  if (ctx.continuityRules.length > 0) {
+    fallbackAnchors.push(ctx.continuityRules[0]);
+  }
+  const promptToUse =
+    fallbackAnchors.length > 0
+      ? `${bundle.fluxStillPrompt}\nContinuity Anchors: ${fallbackAnchors.join(" | ")}`
+      : bundle.fluxStillPrompt;
 
-  // Generate image
+  const negativePrompt = Array.from(
+    new Set([
+      ...bundle.universalNegativePrompt.split(",").map((s) => s.trim()).filter(Boolean),
+      ...ctx.negativeGuards,
+    ]),
+  ).join(", ");
+
   const jobRef = await provider.generate({
     modelId,
     prompt: promptToUse,
+    negativePrompt,
     width,
     height,
+    ...(caps.supportsImageInput && ctx.referenceMedia.length > 0
+      ? { referenceImageStorageKeys: ctx.referenceMedia.map((r) => r.storagePath) }
+      : {}),
   });
 
   // Fetch result URL

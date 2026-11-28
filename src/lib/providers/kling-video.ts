@@ -51,6 +51,7 @@ export class KlingVideoProvider implements VideoGenerationProvider {
       resolutions: ["720p", "1080p"],
       supportsAudio: false,
       asyncJob: true,
+      supportsImageToVideo: true,
     };
   }
 
@@ -65,17 +66,46 @@ export class KlingVideoProvider implements VideoGenerationProvider {
     };
   }
 
+  private async resolveImagePayload(refKey?: string): Promise<string | null> {
+    if (!refKey) return null;
+    if (/^https?:\/\//i.test(refKey)) return refKey;
+    if (refKey.startsWith("data:image/")) {
+      return refKey.replace(/^data:image\/\w+;base64,/, "");
+    }
+    try {
+      const { readFile } = await import("node:fs/promises");
+      const buf = await readFile(refKey);
+      return buf.toString("base64");
+    } catch {
+      return null;
+    }
+  }
+
   async submit(input: VideoInput): Promise<ProviderJobReference> {
-    const body = {
-      model_name: input.modelId,
-      prompt: input.prompt.slice(0, 2500),
-      negative_prompt: input.durationSeconds ? undefined : undefined,
-      cfg_scale: 0.5,
-      mode: "std",
-      duration: String(input.durationSeconds ?? 5),
-      aspect_ratio: input.aspectRatio ?? "16:9",
-    };
-    const res = await fetch(`${KLING_BASE}/v1/videos/text2video`, {
+    const firstRef = input.referenceImageStorageKeys?.[0];
+    const resolvedRef = await this.resolveImagePayload(firstRef);
+    const useI2V = Boolean(resolvedRef);
+
+    const body = useI2V
+      ? {
+          model_name: input.modelId,
+          image: resolvedRef,
+          prompt: input.prompt.slice(0, 2500),
+          cfg_scale: 0.5,
+          mode: "std",
+          duration: String(input.durationSeconds ?? 5),
+        }
+      : {
+          model_name: input.modelId,
+          prompt: input.prompt.slice(0, 2500),
+          cfg_scale: 0.5,
+          mode: "std",
+          duration: String(input.durationSeconds ?? 5),
+          aspect_ratio: input.aspectRatio ?? "16:9",
+        };
+
+    const endpoint = useI2V ? "/v1/videos/image2video" : "/v1/videos/text2video";
+    const res = await fetch(`${KLING_BASE}${endpoint}`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(body),
@@ -85,11 +115,14 @@ export class KlingVideoProvider implements VideoGenerationProvider {
     if (data.code !== 0 || !data.data?.task_id) {
       throw Object.assign(new Error(`Kling submit failed: ${data.message}`), { code: "PROVIDER_UNAVAILABLE" });
     }
-    return { providerJobId: data.data.task_id };
+    return { providerJobId: useI2V ? `i2v:${data.data.task_id}` : data.data.task_id };
   }
 
   async getJob(jobId: string): Promise<ProviderJobStatus> {
-    const res = await fetch(`${KLING_BASE}/v1/videos/text2video/${jobId}`, {
+    const isI2V = jobId.startsWith("i2v:");
+    const rawId = isI2V ? jobId.slice(4) : jobId;
+    const endpoint = isI2V ? `/v1/videos/image2video/${rawId}` : `/v1/videos/text2video/${rawId}`;
+    const res = await fetch(`${KLING_BASE}${endpoint}`, {
       headers: this.headers(),
       signal: AbortSignal.timeout(15_000),
     });
@@ -110,7 +143,10 @@ export class KlingVideoProvider implements VideoGenerationProvider {
   }
 
   async fetchResults(jobId: string): Promise<ProviderMediaResult[]> {
-    const res = await fetch(`${KLING_BASE}/v1/videos/text2video/${jobId}`, {
+    const isI2V = jobId.startsWith("i2v:");
+    const rawId = isI2V ? jobId.slice(4) : jobId;
+    const endpoint = isI2V ? `/v1/videos/image2video/${rawId}` : `/v1/videos/text2video/${rawId}`;
+    const res = await fetch(`${KLING_BASE}${endpoint}`, {
       headers: this.headers(),
       signal: AbortSignal.timeout(15_000),
     });

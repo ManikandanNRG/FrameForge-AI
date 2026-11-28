@@ -4,7 +4,7 @@ export type ProviderCapabilityStatus = "VERIFIED" | "UNVERIFIED" | "DISABLED" | 
 export interface ModelDescriptor     { id: string; displayName: string; }
 export interface TextCapabilities    { structuredOutput: boolean; contextLimit: number | null; }
 export interface ImageCapabilities   { maxWidth: number | null; maxHeight: number | null; formats: string[]; supportsImageInput: boolean; }
-export interface VideoCapabilities   { durationsSeconds: number[]; aspectRatios: string[]; resolutions: string[]; supportsAudio: boolean; asyncJob: boolean; }
+export interface VideoCapabilities   { durationsSeconds: number[]; aspectRatios: string[]; resolutions: string[]; supportsAudio: boolean; asyncJob: boolean; supportsImageToVideo?: boolean; }
 export interface CostEstimate        { providerId: string; modelId: string; amountMinor: number | null; currency: string; basis: string; isEstimate: boolean; pricingSource: string | null; pricingVerifiedAt: string | null; }
 
 export interface TextAttachmentInput {
@@ -28,7 +28,7 @@ export interface GenerationResult<T> {
   usage: Record<string, unknown> | null;
 }
 
-export interface ImageInput  { modelId: string; prompt: string; negativePrompt?: string; width?: number; height?: number; }
+export interface ImageInput  { modelId: string; prompt: string; negativePrompt?: string; width?: number; height?: number; referenceImageStorageKeys?: string[]; }
 export interface VideoInput  { modelId: string; prompt: string; durationSeconds?: number; aspectRatio?: string; referenceImageStorageKeys?: string[]; }
 export interface ProviderJobReference { providerJobId: string; }
 export interface ProviderJobStatus    { state: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; progressPercent: number | null; errorCode: string | null; }

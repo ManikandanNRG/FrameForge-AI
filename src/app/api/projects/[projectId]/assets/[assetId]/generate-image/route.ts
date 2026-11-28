@@ -9,17 +9,21 @@ import { normalizeRoot } from "@/lib/media/paths";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { logger } from "@/lib/logger";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
 
 /**
  * POST /api/projects/[projectId]/assets/[assetId]/generate-image
- * Generates an ultra-high-definition character portrait or asset reference image
- * using free FLUX.1 (Pollinations), saves it locally, and attaches it as canonical AssetMedia.
+ * Generates a high-definition character, location, or prop canonical reference image
+ * tailored to the project's WorkflowModule & CreativeProfile, and saves it as canonical AssetMedia.
  */
 export const POST = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId, assetId } = await ctx.params;
 
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: { series: true },
+  });
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
@@ -36,44 +40,56 @@ export const POST = apiHandler(async (req, ctx) => {
     attr = JSON.parse(asset.attributes || "{}");
   } catch {}
 
+  const resolved = resolveProjectCreativeProfile(project, project.series);
+  const { profile, module } = resolved;
+  const directives = module.getPromptDirectives(profile);
+  const isInedibleOrCulinary = module.id === "inedible-kitchen" || directives.allowCulinaryAsmrRules;
   const isVintage =
-    project.visualStyle === "VINTAGE_FILM" ||
-    (project.sourceIdea && /1900|vintage|old years|historical|retro|ancient|heritage/i.test(project.sourceIdea));
-
-  const isCulinary =
-    project.visualStyle === "CULINARY_MACRO_ASMR" ||
-    (project.genre && /culinary|cooking/i.test(project.genre)) ||
-    (project.sourceIdea && /cook|recipe|kitchen|knife|food|dish/i.test(project.sourceIdea));
+    module.id === "historical-documentary" ||
+    profile.visualStyle === "VINTAGE_FILM" ||
+    (project.sourceIdea && /\b(1900|vintage|old years|historical|retro|ancient|heritage)\b/i.test(project.sourceIdea));
 
   let promptToUse = body.customPrompt?.trim();
 
   if (!promptToUse) {
-    const charName = asset.name;
-    const charDesc = (asset.description || "authentic expressive facial features").replace(/\.+$/, "");
-    const wardrobe = attr.wardrobe || (isVintage ? "authentic 1900s traditional hand-spun khadi cotton attire" : "traditional attire");
+    const assetName = asset.name;
+    const assetDesc = (asset.description || "distinct visual reference").replace(/\.+$/, "");
+    const wardrobe = attr.wardrobe || profile.characterIdentity.wardrobeLock || "";
+    const styleNote = `${profile.visualStyle.toLowerCase().replace(/_/g, " ")}, ${profile.lighting.subjectExposure}, ${profile.lighting.keyLight}`;
+    const guardsNote =
+      directives.negativeGuards.length > 0
+        ? `Avoid: ${directives.negativeGuards.join(", ")}.`
+        : "";
 
-    if (isVintage) {
-      promptToUse = `Authentic 1900s vintage 35mm archival photographic portrait of ${charName}, ${charDesc}, strictly wearing ${wardrobe}. Early 20th-century vintage portrait, soft warm sepia and muted earth tones, authentic cellulose film grain, period-accurate natural daylight, gentle optical bloom, authentic hand-spun khadi textile weave. Ultra-photorealistic documentary portrait masterpiece. Strictly NO modern 4K digital crispness, NO modern collared shirts, NO modern buttoned clothing, NO modern western fashion, NO modern buildings or concrete, NO CGI, NO 3D animation, NO plastic skin.`;
-    } else if (isCulinary) {
-      promptToUse = `Master culinary chef macro portrait of ${charName}, ${charDesc}, wearing ${wardrobe || "crisp linen chef apron with rolled sleeves"}. Bright 5600K high-visibility daylight kitchen lighting with clean white bounce fill, crisp true-to-life skin texture and object clarity, zero murky dark shadows, clean chef presentation, 85mm portrait lens. Master food photography award winner, authentic human hands, crisp textures. Strictly NO CGI, NO 3D render, NO extra limbs, NO distorted hands.`;
+    if (asset.assetType === "LOCATION") {
+      promptToUse = `Architectural and atmospheric environment reference still of ${assetName}: ${assetDesc}. Lighting: ${attr.lighting || profile.lighting.subjectExposure}. Visual Style: ${styleNote}. Empty environment set reference with crisp depth and zero text or watermarks. ${guardsNote}`;
+    } else if (asset.assetType === "PROP" || asset.assetType === "COSTUME" || asset.assetType === "VEHICLE") {
+      promptToUse = `Isolated hero ${asset.assetType.toLowerCase()} production reference still of ${assetName}: ${assetDesc}. Clean studio or workshop lighting (${profile.lighting.subjectExposure}), razor-sharp material texture detail, Visual Style: ${styleNote}. Zero text or watermarks. ${guardsNote}`;
+    } else if (isVintage) {
+      promptToUse = `Authentic archival 35mm photographic character portrait of ${assetName}, ${assetDesc}, strictly wearing ${wardrobe || "period-accurate hand-spun khadi garments"}. Warm sepia/natural archival lighting, authentic textile weave, zero modern clothes or digital sheen.`;
+    } else if (isInedibleOrCulinary) {
+      promptToUse = `Master artisan culinary portrait of ${assetName}, ${assetDesc}, wearing ${wardrobe || "clean dark rolled-sleeve work shirt and apron"}. Bright 5600K high-visibility daylight lighting, zero murky shadows, 85mm portrait lens, crisp realism. ${guardsNote}`;
     } else {
-      promptToUse = attr.googleFlowCharacterPrompt ||
-        `Ultra-photorealistic cinematic master portrait of ${charName}, ${charDesc}, wearing ${wardrobe}. Shot on 35mm master prime lens, natural golden hour lighting, authentic human skin pores, Kodak Portra film grain, soft bokeh background, 8k resolution cinematic master portrait.`;
+      promptToUse =
+        attr.googleFlowCharacterPrompt ||
+        `Character reference sheet portrait of ${assetName}: ${assetDesc}${wardrobe ? `, wearing ${wardrobe}` : ""}. Visual Style: ${styleNote}. Consistent silhouette and expressive detail, zero text or watermarks. ${guardsNote}`;
     }
   }
 
-  const finalPrompt: string = promptToUse || "Master cinematic portrait";
+  const finalPrompt: string = promptToUse || "Master cinematic reference image";
 
   const { provider, modelId } = await resolveImageProvider(project.ownerId);
 
-  logger.info({ projectId, assetId, model: modelId }, "character portrait generation starting");
+  logger.info({ projectId, assetId, assetType: asset.assetType, workflowModule: module.id, model: modelId }, "asset reference image generation starting");
 
-  // Generate 1:1 portrait (1024x1024)
+  const width = asset.assetType === "LOCATION" && project.aspectRatio === "LANDSCAPE_16_9" ? 1280 : 1024;
+  const height = asset.assetType === "LOCATION" && project.aspectRatio === "LANDSCAPE_16_9" ? 720 : 1024;
+
   const jobRef = await provider.generate({
     modelId,
     prompt: finalPrompt,
-    width: 1024,
-    height: 1024,
+    width,
+    height,
   });
 
   const results = await provider.fetchResults(jobRef.providerJobId);

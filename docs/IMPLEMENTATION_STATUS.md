@@ -861,4 +861,60 @@
         - `prisma/dev.db` SHA-256: `b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4` (unchanged). No schema migrations added. No Phase 1–6 behavior modified.
         - Commit: `e98cfa4` on `feat/phase7-analytics-originality`.
 
+## Phase 8 — Full Regression Testing
+**Status:** COMPLETE (verified) · **Date:** 2026-11-29
 
+### Merge
+- Phase 7 branch `feat/phase7-analytics-originality` merged into `main` via fast-forward (ancestry: `416b497 → 1535c1f`).
+- All three Phase 7 commits present on `main`: `8564306`, `e98cfa4`, `1535c1f`.
+- No rewriting or squashing of history.
+- Not pushed to remote.
+
+### Automated Regression Results (on `main` at `1535c1f`)
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | ✅ 0 errors |
+| `npx vitest run` (full suite) | ✅ **35/35 test files, 178/178 tests** (46.74s), 0 paid AI calls |
+| `npm run build` | ✅ Exit 0 — compiled 12.0s, TypeScript clean, 23/23 static pages |
+| `npx playwright test` (all 4 specs, 14 tests) | ✅ **14/14 passed** (37.6s): `phase5-thumbnail` ×4, `phase6-external-tracking` ×1, `phase7-analytics-originality` ×1, `studio-workflows` ×8 |
+| `npx prisma migrate status` | ✅ 5/5 migrations, schema up to date |
+| SQLite `PRAGMA integrity_check` | ✅ Executed successfully — no corruption |
+| `prisma/dev.db` SHA-256 (before) | `b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4` |
+| `prisma/dev.db` SHA-256 (after) | `b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4` ✅ Unchanged |
+
+### Historical Record Preservation
+Production `prisma/dev.db` confirmed intact via Prisma client query:
+- **19 projects** (all pre-Phase-1 legacy projects preserved, including "Welcome project (demo)", "The Potter's Clay", "Midnight Garlic Butter Ribeye", and all 8 Inedible Kitchen episodes through ep8)
+- **119 shots**, **84 story artifacts** (8 artifact types: `CHARACTER_ARCS`, `LOGLINE`, `OUTLINE`, `PREMISE`, `SCREENPLAY`, `SYNOPSIS`, `TRANSFORMATION_DESIGN`, `YOUTUBE_THUMBNAIL`)
+- **159 artifact versions** (full history preserved)
+- **1 series**, **56 production assets**, **100 scenes**, **45 generation jobs**
+- Zero records deleted, modified, or orphaned.
+
+### Workflow-by-Workflow Verification
+
+| Workflow / Feature | Phase | Test Coverage | Result |
+|---|---|---|---|
+| Project creation, story generation, scene management | 1–2 | `chat-director`, `workflow-isolation-e2e`, `studio-workflows` E2E | ✅ |
+| Transformation graph, versioned approval, safety gates | 2 | `transformation-graph`, `director-orchestration` | ✅ |
+| Clip compiler, shot planning, workflow profiles | 3 | `clip-compiler`, `workflow-profiles`, `workflow-isolation-e2e` | ✅ |
+| Multi-style, Ghibli, Documentary, Wildlife, Custom workflow isolation | 4 | `multi-style`, `workflow-isolation-e2e`, `studio-workflows` E2E tests 11–12 | ✅ |
+| Thumbnail Studio, Launch Kit, Canvas PNG export | 5 | `launch-kit`, `thumbnail-route`, `phase5-thumbnail` E2E (4 tests) | ✅ |
+| External Production Tracking, master import, completion/reopen | 6 | `external-tracker`, `external-tracking-routes`, `phase6-external-tracking` E2E | ✅ |
+| Analytics ingestion, CSV import, structured retention, originality | 7 | `analytics-service`, `originality-checker`, `phase7-routes`, `phase7-analytics-originality` E2E | ✅ |
+| Series/episode architecture, storage paths, continuity | All | `series`, `storage-paths`, `continuity-resolver`, `episode-structures` | ✅ |
+| In-App AI Director Chat Co-Pilot | 3–4 | `chat-director` (16 tests), `director-copilot`, `director-orchestration` | ✅ |
+| DB guard, path safety, env config | All | `db-guard`, `paths`, `env`, `checksum` | ✅ |
+| Historical project compatibility | 4/8 | `studio-workflows` E2E test 12 | ✅ |
+
+### Known Limitations (unchanged from Phase 7)
+- FFmpeg watermark crop emits a benign server-log warning when E2E test stub images are 1×1 px; the app catches and continues. All 14 E2E tests pass despite this pre-existing log message.
+- Originality engine uses deterministic text/structural matching, not semantic embedding.
+- Analytics comparison requires real recorded or CSV-imported data; no AI forecasts.
+- Comparison coverage caps (50 series / 25 standalone) explicitly flagged as `PARTIAL_COVERAGE` when exceeded.
+
+### Final State
+- Branch: `main`
+- HEAD commit: `1535c1f`
+- Working tree: clean
+- Remote: not pushed (per requirements)

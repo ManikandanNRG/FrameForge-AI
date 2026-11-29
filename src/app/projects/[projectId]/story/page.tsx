@@ -279,14 +279,25 @@ export default function StoryStudioPage() {
   const currentVersion = activeArtifact?.versions.find(v => v.id === activeArtifact.currentVersionId)
     ?? activeArtifact?.versions[activeArtifact.versions.length - 1];
 
-  // Parse scenes from current screenplay version
+  // Parse scenes from current screenplay version and normalize legacy { num, foley } fields
   let screenplayScenes: SceneData[] = [];
   let screenplayTitle = project?.title || "Screenplay";
   if (activeArtifact?.artifactType === "SCREENPLAY" && currentVersion?.contentText) {
     try {
       const parsed = JSON.parse(currentVersion.contentText);
       if (parsed && Array.isArray(parsed.scenes)) {
-        screenplayScenes = parsed.scenes;
+        screenplayScenes = parsed.scenes.map((s: any, idx: number) => ({
+          ...s,
+          sceneNumber: Number(s?.sceneNumber ?? s?.num ?? idx + 1),
+          heading: String(s?.heading || `SCENE ${idx + 1}`),
+          location: String(s?.location || project?.title || "Main Workstation"),
+          timeOfDay: String(s?.timeOfDay || "DAY"),
+          action: String(s?.action ?? s?.actionSummary ?? ""),
+          dialogue: String(s?.dialogue ?? ""),
+          voiceover: String(s?.voiceover ?? ""),
+          audioScript: String(s?.audioScript ?? s?.foley ?? ""),
+          estimatedDurationSeconds: Number(s?.estimatedDurationSeconds) || 8,
+        }));
         if (parsed.title) screenplayTitle = parsed.title;
       }
     } catch {}
@@ -574,7 +585,7 @@ export default function StoryStudioPage() {
 
   return (
     <AppShell>
-      <div className="flex flex-col min-h-screen bg-black text-zinc-100">
+      <div className="flex flex-col min-h-screen bg-slate-50 text-slate-900">
         
         {/* Global Film Production 5-Step Workflow Nav */}
         <ProjectWorkflowNav
@@ -1692,7 +1703,8 @@ export default function StoryStudioPage() {
               {/* Idea Prompt Input Bar (If user wants to refine their one-line idea) */}
               <div className="px-6 py-4 bg-slate-50/80 border-b border-slate-200 space-y-3.5">
                 
-                {/* 1. Viral Cash-Cow 1-Click Presets (Sabarkaro Mode) */}
+                {/* 1. Viral Cash-Cow 1-Click Presets (Only for non-Inedible general storytelling workflows) */}
+                {!requiresTransformation && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-mono font-bold text-amber-700 uppercase tracking-wider flex items-center gap-1.5">
@@ -1716,6 +1728,7 @@ export default function StoryStudioPage() {
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* 2. Core Idea Input */}
                 <div>
@@ -1790,11 +1803,21 @@ export default function StoryStudioPage() {
                 </div>
               </div>
 
-              {optionsError && (
-                <div className="mx-6 mt-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex flex-wrap items-center justify-between gap-2 font-medium">
+              {(optionsError || (requiresTransformation && !transformationState?.isLatestVersionApproved)) && (
+                <div
+                  className={`mx-6 mt-3 p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 font-medium ${
+                    requiresTransformation && !transformationState?.isLatestVersionApproved
+                      ? "bg-amber-50 border-amber-300 text-amber-900"
+                      : "bg-rose-50 border-rose-200 text-rose-700"
+                  }`}
+                >
                   <div className="flex items-start gap-2">
-                    <span className="font-bold">Error:</span>
-                    <span>{optionsError}</span>
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                      {optionsError
+                        ? optionsError.replace(/^TRANSFORMATION_APPROVAL_REQUIRED:\s*/i, "")
+                        : "Step 1 Required: Approve your Object-to-Dish Blueprint before generating new story options."}
+                    </span>
                   </div>
                   {requiresTransformation && !transformationState?.isLatestVersionApproved && (
                     <button
@@ -1803,9 +1826,9 @@ export default function StoryStudioPage() {
                         setShowOptionsModal(false);
                         setActiveTab("TRANSFORMATION_DESIGN");
                       }}
-                      className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px]"
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px]"
                     >
-                      Open Transformation Designer
+                      Open &amp; Approve Blueprint →
                     </button>
                   )}
                 </div>

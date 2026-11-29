@@ -350,5 +350,23 @@ describe("Bayashi / Zach Choi Rapid ASMR Quality Checker (QC Engine)", () => {
       expect(stoneNostalgia?.recommendation).toContain("prioritize iconic consumer tech");
       expect(slowLoop?.passed).toBe(false);
     });
+
+    it("does not misclassify 'Light-Oak Butcher Block' scripts as light-bulb samosa episodes", () => {
+      const typewriterScenes: RapidAsmrSceneInput[] = [
+        {
+          sceneNumber: 1,
+          heading: "INT. BUTCHER BLOCK WORKBENCH - OBJECT REVEAL",
+          action:
+            "Inside a Natural Light-Oak Butcher Block Workstation, black-gloved hands place a Vintage Mechanical Typewriter (*THUD*).",
+        },
+      ];
+      const report = auditRapidAsmrProject(typewriterScenes, {
+        title: "Vintage Mechanical Typewriter Chocolate Dessert",
+        visualStyle: "CULINARY_MACRO_ASMR",
+        seriesSlug: "inedible-tech-asmr",
+        sourceIdea: "Transform Vintage Mechanical Typewriter into chocolate dessert",
+      });
+      expect(report.violations.some((v) => /bulb/i.test(v))).toBe(false);
+    });
   });
 });

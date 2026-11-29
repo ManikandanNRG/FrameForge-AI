@@ -245,9 +245,15 @@ export function generateScenesFromTransformationDesign(
       stepMethods ? ` Method: ${stepMethods}.` : ""
     }${stepTools ? ` Tools & vessel: ${stepTools}.` : ""} 90% screen real estate filled in tactile macro clarity.${finalFlourish}`;
 
+    const upperHeading = unit.heading.toUpperCase();
+    const formattedHeading =
+      upperHeading.startsWith("INT.") || upperHeading.startsWith("EXT.")
+        ? `${upperHeading} (${startClock} - ${endClock})`
+        : `INT. ${unit.station.toUpperCase()} - ${upperHeading} (${startClock} - ${endClock})`;
+
     return {
       num: unit.sceneNumber,
-      heading: `INT. ${unit.station.toUpperCase()} - ${unit.heading.toUpperCase()} (${startClock} - ${endClock})`,
+      heading: formattedHeading,
       action,
       shotSize: cam.shotSize,
       cameraMovement: cam.cameraMovement,

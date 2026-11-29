@@ -288,7 +288,9 @@ export function auditRapidAsmrProject(
     }
   }
 
-  const isBulbProject = /\b(bulb|bulbs|serial|lamp|fairy|light|filament|samosa)\b/i.test(fullScript);
+  const isBulbProject = /\b(bulb|bulbs|serial\s+lights?|fairy\s+lights?|edison\s+bulbs?|incandescent\s+(?:bulb|filament)s?|tungsten\s+filament)\b/i.test(
+    fullScript,
+  );
   if (isBulbProject) {
     const hasBulbs = /\b(bulb|glass|serial|rice bulb|fairy)\b/i.test(fullScript);
     const hasFilament = /\b(filament|tungsten|coil|wire)\b/i.test(fullScript);

@@ -30,10 +30,6 @@
   untouched. Vitest (`30/30` files, `161/161` tests) and Playwright E2E (`8/8` tests)
   now execute strictly against isolated ephemeral databases without modifying
   `prisma/dev.db`.
-- **Phase 5 UI interactive E2E & live thumbnail image generation not executed.**
-  The Phase 5 `LaunchKitModal.tsx` controls (3-concept selector, mobile-size feed
-  preview, configurable disclaimer/disclosure toggles, confirmed credits) were verified
-  via TypeScript (`npx tsc --noEmit`), Next.js production bundling (`npm run build`),
-  and unit/route contract tests (`tests/unit/thumbnail-route.test.ts` with mocked image
-  provider). Dedicated Playwright browser interactions for these new modal controls
-  and live paid/remote image generation remain unexecuted until explicitly approved.
+- **Phase 5 live paid image generation & inline modal validation editing limitations.**
+  - Focused Chromium Playwright verification (`tests/e2e/phase5-thumbnail.spec.ts`, `3/3` passed in `14.1s`) exercised the 3 thumbnail concepts, text-free AI prompt updates, separate DOM overlay isolation, `16:9` mobile feed / `9:16` Shorts previews, confirmed-credit/disclaimer/synthetic-disclosure persistence (`PATCH` + reload), mocked `POST` image rendering (`MockImageProvider`), and historical `YOUTUBE_THUMBNAIL` artifact preservation.
+  - Remaining UI/provider limitations: YouTube titles, description, AI prompt textareas, and explicit quantity/dish overrides inside `LaunchKitModal.tsx` remain `readOnly` (validation mismatches are tested deterministically in `tests/unit/launch-kit.test.ts` rather than inline browser edits), HTML5 Canvas PNG export download (`Download Master`) and live paid image provider calls were not executed in browser E2E, and Playwright logs an expected harmless FFmpeg crop warning when attempting a `42px` bottom watermark crop against the `1x1` mock PNG (`try/catch` preserves the generated file cleanly).

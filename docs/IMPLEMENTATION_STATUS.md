@@ -824,4 +824,5 @@
         - `npx tsc --noEmit`: `0` errors.
         - `npx vitest run`: `30/30` test files passed, `161/161` tests passed (including `tests/unit/launch-kit.test.ts` `12/12`, `tests/unit/episode-structures.test.ts` `4/4`, `tests/unit/thumbnail-route.test.ts` `3/3`), `0` paid AI calls, `prisma/dev.db` SHA-256 invariant before & after Vitest (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
         - `npm run build`: exited `0` outside Windows sandbox (`23/23` static pages generated cleanly), `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
+        - `npx playwright test tests/e2e/phase5-thumbnail.spec.ts`: `3/3` Playwright Chromium specs passed in `14.1s` (run outside Windows sandbox against isolated `.e2e-test.db` + `.e2e-media` with `E2E_MOCK_PROVIDERS=1`, zero paid AI calls, `prisma/dev.db` SHA-256 unchanged at `b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
 

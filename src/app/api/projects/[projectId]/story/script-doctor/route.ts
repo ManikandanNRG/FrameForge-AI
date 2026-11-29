@@ -10,15 +10,18 @@ const requestSchema = z.object({
   action: z.enum(["audit", "polish"]).default("audit"),
   scenes: z.array(
     z.object({
-      sceneNumber: z.number(),
-      heading: z.string(),
-      location: z.string(),
-      timeOfDay: z.string(),
-      action: z.string(),
-      dialogue: z.string().optional().default(""),
-      voiceover: z.string().optional().default(""),
-      audioScript: z.string().optional().default(""),
-      estimatedDurationSeconds: z.number().optional().default(8),
+      sceneNumber: z.number().optional(),
+      num: z.number().optional(),
+      heading: z.string().optional().default("SCENE"),
+      location: z.string().optional().default("Main Location"),
+      timeOfDay: z.string().optional().default("DAY"),
+      action: z.string().optional(),
+      actionSummary: z.string().optional(),
+      dialogue: z.string().nullable().optional().default(""),
+      voiceover: z.string().nullable().optional().default(""),
+      audioScript: z.string().nullable().optional().default(""),
+      foley: z.string().nullable().optional().default(""),
+      estimatedDurationSeconds: z.number().nullable().optional().default(8),
     })
   ).optional(),
 });
@@ -45,10 +48,20 @@ export const POST = apiHandler(async (req, ctx) => {
   const parsed = requestSchema.safeParse(body);
   if (!parsed.success) throw badRequest("Invalid script doctor parameters", parsed.error.issues);
 
-  const { action, scenes: incomingScenes } = parsed.data;
+  const { action, scenes: rawIncomingScenes } = parsed.data;
 
-  // 1. Resolve scenes: incoming from client OR from SCREENPLAY artifact OR from DB scenes
-  let scenes: RawSceneInput[] = incomingScenes || [];
+  // 1. Resolve scenes: normalize incoming (handling legacy { num, foley } shape) OR from SCREENPLAY artifact OR DB scenes
+  let scenes: RawSceneInput[] = (rawIncomingScenes || []).map((s, idx) => ({
+    sceneNumber: s.sceneNumber ?? s.num ?? idx + 1,
+    heading: s.heading || `SCENE ${idx + 1}`,
+    location: s.location || "Main Location",
+    timeOfDay: s.timeOfDay || "DAY",
+    action: s.action ?? s.actionSummary ?? "",
+    dialogue: s.dialogue ?? "",
+    voiceover: s.voiceover ?? "",
+    audioScript: (s.audioScript || s.foley) ?? "",
+    estimatedDurationSeconds: s.estimatedDurationSeconds ?? 8,
+  }));
   if (scenes.length === 0) {
     const spArtifact = project.storyArtifacts.find((a) => a.artifactType === "SCREENPLAY");
     const spVersion = spArtifact?.versions[0];

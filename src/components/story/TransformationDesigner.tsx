@@ -71,24 +71,43 @@ const CULINARY_ROLE_OPTIONS: CulinaryRole[] = [
   "VESSEL_ELEMENT",
 ];
 
+const CULINARY_ROLE_LABELS: Record<CulinaryRole, string> = {
+  BASE: "Main Dish Base",
+  PROTEIN_ANALOGUE: "Centerpiece / Protein-Style",
+  NOODLE_RIBBON: "Noodles / Strips / Ribbons",
+  SPICE_DUST: "Powder / Crumbs / Spice",
+  GLAZE_SAUCE: "Sauce / Glaze / Broth",
+  GARNISH: "Garnish / Topping",
+  VESSEL_ELEMENT: "Serving Shell / Bowl",
+};
+
+const STAGE_TYPE_LABELS: Record<string, string> = {
+  OBJECT_REVEAL: "1. Opening Reveal",
+  EXTRACT: "2. Take Apart",
+  TRANSFORM_PREP: "3. Prep & Shape",
+  COOK_SPECTACLE: "4. Cooking Action",
+  ASSEMBLE_PLATE: "5. Plating",
+  FINAL_REVEAL: "6. Final Reveal",
+};
+
 function confidenceBadge(confidence: ConfidenceSource | undefined) {
   if (confidence === "REGISTRY_KNOWN") {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-        REGISTRY KNOWN
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+        Known Object
       </span>
     );
   }
   if (confidence === "UNKNOWN_NEEDS_INPUT") {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-300">
-        NEEDS INPUT
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-300">
+        Needs Your Input
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-50 text-sky-700 border border-sky-200">
-      INFERRED
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+      AI Draft
     </span>
   );
 }
@@ -331,8 +350,8 @@ export function TransformationDesigner({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-amber-500 text-slate-950">
-                The Inedible Kitchen · Phase 2 Gate
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500 text-slate-950">
+                Inedible Kitchen · Creative Blueprint
               </span>
               {isApproved ? (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
@@ -554,12 +573,11 @@ export function TransformationDesigner({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  3. Extracted Physical Components ({draft.components.filter((c) => c.isSelected).length}{" "}
+                  3. Object Parts Used in Video ({draft.components.filter((c) => c.isSelected).length}{" "}
                   selected of {draft.components.length})
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Select which authentic hardware sub-parts enter the transformation. Edit any{" "}
-                  <code>UNKNOWN_NEEDS_INPUT</code> descriptions directly.
+                  Choose which real object parts appear in the story. Edit any missing or unconfirmed fields directly.
                 </p>
               </div>
               <Button
@@ -699,10 +717,10 @@ export function TransformationDesigner({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  4. Culinary Equivalents &amp; Origin Traceability (1→Many / Many→1)
+                  4. How Each Object Part Becomes Food
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Map each fictional dish element to one or more source components from{" "}
+                  Each fictional food element below links back to real parts of{" "}
                   <strong>{draft.heroObject.name}</strong>.
                 </p>
               </div>
@@ -753,7 +771,7 @@ export function TransformationDesigner({
                       >
                         {CULINARY_ROLE_OPTIONS.map((role) => (
                           <option key={role} value={role}>
-                            {role}
+                            {CULINARY_ROLE_LABELS[role] ?? role}
                           </option>
                         ))}
                       </select>
@@ -872,7 +890,7 @@ export function TransformationDesigner({
               <div className="flex items-center gap-2">
                 <Layers className="h-4 w-4 text-amber-600" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  5. Transformation Steps ({draft.steps.length})
+                  5. Step-by-Step Cooking Plan ({draft.steps.length})
                 </h3>
               </div>
               <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
@@ -885,8 +903,8 @@ export function TransformationDesigner({
                       <span className="font-bold text-slate-900">
                         {step.order}. {step.title}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[10px]">
-                        {step.stageType} · {step.station}
+                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-medium">
+                        {STAGE_TYPE_LABELS[step.stageType] ?? step.stageType} · {step.station}
                       </span>
                     </div>
                     <p className="text-slate-600 leading-relaxed">{step.method}</p>

@@ -96,12 +96,26 @@ export interface OriginalityEpisodeInput {
 
 const STOP_WORDS = new Set([
   "the", "and", "for", "with", "into", "from", "that", "this", "onto", "over",
-  "under", "into", "then", "slowly", "rapid", "close", "macro", "scene", "shot",
+  "under", "then", "slowly", "rapid", "close", "macro", "scene", "shot",
   "frame", "camera", "angle", "lighting", "studio", "high", "speed", "sound",
-  "audio", "foley", "chef", "hands", "black", "gloved", "brass", "table", "workstation",
+  "audio", "foley", "chef", "hands", "black", "gloved", "gloves", "grip", "brass",
+  "table", "workstation", "workbench", "butcher", "block", "counter", "countertop",
   "clean", "cuts", "cutting", "using", "across", "about", "after", "before",
   "while", "where", "which", "their", "there", "these", "those", "very", "more",
   "episode", "story", "film", "video", "youtube", "shorts", "asmr", "inedible",
+  // Recurring channel / series branding & template words that appear across unrelated episodes
+  "shadow", "alchemist", "theshadowalchemist", "masked", "goggles", "apron",
+  "masterpiece", "gourmet", "conceptual", "artwork", "entertainment", "fictional",
+  "transformed", "transformation", "transmutation", "culinary", "surreal",
+  "daylight", "sunlit", "natural", "kitchen", "artisan", "bright", "open",
+  "platter", "plate", "reveal", "hook", "prep", "station", "vessel", "tools",
+  "method", "loud", "acoustic", "impact", "thud", "visual", "analogue", "feast",
+  "pure", "second", "first", "final", "intact", "object", "physical", "component",
+  "components", "ingredient", "ingredients", "hardware", "authentic", "original",
+  "distinct", "surface", "finish", "assortment", "presentation",
+  "vintage", "place", "places", "placing", "create", "creating", "present",
+  "presents", "presenting", "followed", "calm", "focus", "showing", "clear",
+  "zero", "eating", "tasting", "strictly", "sorted", "sort", "bowl", "bowls",
 ]);
 
 export function tokenizeSignificantWords(text: string | null | undefined): string[] {
@@ -169,12 +183,23 @@ function extractSignals(ep: OriginalityEpisodeInput): ExtractedEpisodeSignals {
 
   if (trans) {
     const hero = trans.heroObject as Record<string, unknown> | undefined;
-    const dish = trans.finalDish as Record<string, unknown> | undefined;
+    // Support both canonical TransformationDesignSchema (`dish.dishName`, `ingredients`, `steps`)
+    // and legacy/compact test fixtures (`finalDish.name`, `fictionalIngredients`, `transformationMethod`)
+    const dish = (trans.dish ?? trans.finalDish) as Record<string, unknown> | undefined;
     if (typeof hero?.name === "string" && hero.name.trim()) {
-      heroObjectName = hero.name.trim();
+      heroObjectName = hero.name
+        .replace(/^episode\s+\d+\s*:\s*/i, "")
+        .replace(/\s*\(asmr\)\s*$/i, "")
+        .trim();
     }
-    if (typeof dish?.name === "string" && dish.name.trim()) {
-      finalDishName = dish.name.trim();
+    const rawDishName =
+      typeof dish?.dishName === "string"
+        ? dish.dishName
+        : typeof dish?.name === "string"
+          ? dish.name
+          : "";
+    if (rawDishName.trim()) {
+      finalDishName = rawDishName.trim();
     }
     const components = Array.isArray(trans.components)
       ? (trans.components as Array<Record<string, unknown>>)
@@ -184,13 +209,23 @@ function extractSignals(ep: OriginalityEpisodeInput): ExtractedEpisodeSignals {
       if (typeof c.id === "string" && typeof c.name === "string") {
         compMap.set(c.id, c.name);
       }
+      if (typeof c.extractionMethod === "string" && c.extractionMethod.trim()) {
+        transformationMethods.push(c.extractionMethod.trim());
+      }
     }
-    const equivs = Array.isArray(trans.fictionalIngredients)
-      ? (trans.fictionalIngredients as Array<Record<string, unknown>>)
-      : [];
+    const equivs = Array.isArray(trans.ingredients)
+      ? (trans.ingredients as Array<Record<string, unknown>>)
+      : Array.isArray(trans.fictionalIngredients)
+        ? (trans.fictionalIngredients as Array<Record<string, unknown>>)
+        : [];
     for (const eq of equivs) {
       const ingName = typeof eq.name === "string" ? eq.name.trim() : "";
-      const method = typeof eq.transformationMethod === "string" ? eq.transformationMethod.trim() : "";
+      const method =
+        typeof eq.transformationMethod === "string"
+          ? eq.transformationMethod.trim()
+          : typeof eq.visualStateAfterTransform === "string"
+            ? eq.visualStateAfterTransform.trim()
+            : "";
       const srcIds = Array.isArray(eq.sourceComponentIds)
         ? (eq.sourceComponentIds as string[])
         : [];
@@ -201,6 +236,9 @@ function extractSignals(ep: OriginalityEpisodeInput): ExtractedEpisodeSignals {
       if (method) {
         transformationMethods.push(method);
       }
+    }
+    if (typeof dish?.culinaryConcept === "string" && dish.culinaryConcept.trim()) {
+      transformationMethods.push(dish.culinaryConcept.trim());
     }
   } else if (module.id === "inedible-kitchen") {
     const parts = (ep.title || ep.sourceIdea || "").split(/\b(?:into|to|vs|—|-)\b/i);
@@ -277,7 +315,7 @@ function checkTextOverlapAgainstPeers(params: {
 
   for (const peer of comparablePeers) {
     const { ratio, shared } = jaccardSimilarity(targetWords, peer.words);
-    if (ratio >= params.overlapThreshold || shared.length >= 4) {
+    if (ratio >= params.overlapThreshold || (ratio >= params.reviewThreshold && shared.length >= 5)) {
       maxStatus = "POTENTIAL_OVERLAP";
       overlapsWith.push({
         projectId: peer.ep.id,

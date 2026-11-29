@@ -388,4 +388,112 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
     expect(noHistoryReport.coverageStatus).toBe("NO_HISTORY");
     expect(noHistoryReport.isCoverageTruncated).toBe(false);
   });
+
+  it("reads canonical TransformationDesignSchema fields (dish.dishName, ingredients, steps) and ignores recurring channel boilerplate words", () => {
+    const epPrev = makeInedibleEpisode({
+      id: "ep-prev-canonical",
+      episodeNumber: 4,
+      title: "Episode 4: Bulk Vintage Nokia Phones — Village Feast (ASMR)",
+      sourceIdea: "Transform bulk vintage Nokia phones into village feast with @TheShadowAlchemist",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "OBJECT REVEAL",
+          actionSummary:
+            "Inside the bright sunlit kitchen butcher block workstation, @TheShadowAlchemist places intact vintage Nokia phones onto the counter creating a visual masterpiece.",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL REVEAL",
+          actionSummary:
+            "Shadow Alchemist presents Nokia Copper Lachha Thali masterpiece in slow macro.",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Vintage Nokia 1100 Phones" },
+                components: [{ id: "c1", name: "Copper Antenna Ribbon" }],
+                ingredients: [
+                  {
+                    sourceComponentIds: ["c1"],
+                    name: "Golden Spiced Copper Lachha Noodles",
+                    visualStateAfterTransform: "Crisp blistered tawa ribbons",
+                  },
+                ],
+                steps: [
+                  { order: 1, method: "Searing copper ribbons across high-heat village tawa" },
+                ],
+                dish: { dishName: "Nokia Copper Ribbon Village Thali" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const epTypewriter = makeInedibleEpisode({
+      id: "ep-typewriter",
+      episodeNumber: 9,
+      title: "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)",
+      sourceIdea: "Transform vintage typewriter into chocolate dessert with @TheShadowAlchemist",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "OBJECT REVEAL",
+          actionSummary:
+            "Inside the bright sunlit kitchen butcher block workstation, @TheShadowAlchemist places intact mechanical typewriter creating a surreal visual masterpiece.",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL REVEAL",
+          actionSummary:
+            "Shadow Alchemist presents Mechanical Typewriter Chocolate Dessert Assortment masterpiece.",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Episode 9: Vintage Mechanical Typewriter (ASMR)" },
+                components: [{ id: "comp_1", name: "Glass-topped circular letter keys" }],
+                ingredients: [
+                  {
+                    sourceComponentIds: ["comp_1"],
+                    name: "Glossy domed chocolate truffles",
+                    visualStateAfterTransform: "Tempered dark chocolate truffle domes",
+                  },
+                ],
+                steps: [
+                  { order: 1, method: "Tempering chocolate wafers on cold marble slab" },
+                ],
+                dish: { dishName: "Mechanical Typewriter Chocolate Dessert Assortment" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const report = evaluateEpisodeOriginality({
+      target: epTypewriter,
+      peers: [epPrev],
+      comparisonScope: "SERIES",
+    });
+
+    const componentCheck = report.checks.find((c) => c.checkKey === "COMPONENT_MAPPING");
+    const dishCheck = report.checks.find((c) => c.checkKey === "FICTIONAL_FINAL_DISH");
+    const conceptCheck = report.checks.find((c) => c.checkKey === "TRANSFORMATION_CONCEPT");
+    expect(componentCheck?.status).toBe("DISTINCTIVE");
+    expect(dishCheck?.status).toBe("DISTINCTIVE");
+    expect(conceptCheck?.status).toBe("DISTINCTIVE");
+    expect(report.overallStatus).toBe("DISTINCTIVE");
+  });
 });

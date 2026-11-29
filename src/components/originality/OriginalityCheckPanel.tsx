@@ -66,7 +66,20 @@ function statusPillStyle(status: OriginalityReportView["overallStatus"]) {
 }
 
 function statusLabel(status: OriginalityReportView["overallStatus"]) {
-  return status.replace(/_/g, " ");
+  switch (status) {
+    case "DISTINCTIVE":
+      return "Distinctive (Fresh)";
+    case "PARTIAL_COVERAGE":
+      return "Partial Check (Capped)";
+    case "POTENTIAL_OVERLAP":
+      return "Possible Overlap";
+    case "NEEDS_REVIEW":
+      return "Review Recommended";
+    case "INSUFFICIENT_DATA":
+      return "Needs More Info";
+    default:
+      return String(status).replace(/_/g, " ");
+  }
 }
 
 function StatusIcon({ status }: { status: OriginalityReportView["overallStatus"] }) {
@@ -169,7 +182,7 @@ export function OriginalityCheckPanel({
                 {active.totalEligibleInScope !== undefined &&
                 active.totalEligibleInScope > active.comparedEpisodeCount
                   ? `${active.comparedEpisodeCount}/${active.totalEligibleInScope} compared (${active.excludedEpisodeCount} excluded)`
-                  : `${active.comparedEpisodeCount} peer(s) compared`}
+                  : `${active.comparedEpisodeCount} prior episode(s) compared`}
               </span>
             )}
             {versionNumber > 0 && (

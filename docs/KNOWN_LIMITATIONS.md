@@ -11,17 +11,14 @@
   execute sequentially or with bounded concurrency.
 - **Transitive dependency advisories.** `npm audit` reports advisories that have
   not been force-fixed (see `DECISIONS_REQUIRED.md`).
-- **Interactive browser E2E testing not yet performed.** The repository does not
-  currently include Playwright or Cypress. Phase 2 and Phase 3 UI components
-  (`TransformationDesigner`, AI Director chat drawer, and `Storyboard` production
-  status/retry UI) are verified through `npx tsc --noEmit`, `npm run build`, SSR
-  route responses, and API integration tests rather than interactive DOM browser
-  automation.
+- **Pending consolidated Phase 4 verification & Next.js Windows `EPERM` build issue.**
+  Consolidated final verification (`npx tsc --noEmit`, `npx vitest run`, `npm run build`,
+  and `npm run test:e2e` across all 8 Playwright specs after the latest edits) is
+  intentionally deferred to the consolidated verification stage. The previous build
+  attempt hit a transient Windows `EPERM: operation not permitted, mkdir` error at
+  `.next\server\app\_not-found.segments\_not-found` during static prerendering.
 - **Live paid image/video provider calls not executed in automated tests.**
-  Image and video generation continuity (`supportsImageInput`, `supportsImageToVideo`,
-  Kling `image2video` / `text2video`) is verified through mocked provider contract
-  tests and unit tests rather than paid live generation runs.
-- **Actual retry-path runtime verification remains outstanding.** Unit tests cover
-  `enqueueShotGenerationJob` deduplication and retry state transitions, whereas the
-  Phase 3 live HTTP runtime check on `/api/projects/[projectId]/shots/[shotId]/retry`
-  only exercised `action: "cancel"` (`200`), not an end-to-end live retry cycle.
+  Automated unit, contract, and Playwright browser suites run strictly mocked/offline
+  (`MockTextProvider`, `MockImageProvider`, `E2E_MOCK_PROVIDERS=1`). Manual paid
+  provider verification lives in `tests/e2e/live-smoke.manual.ts` and requires explicit
+  user approval before execution.

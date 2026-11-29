@@ -7,6 +7,7 @@ import { enqueue } from "@/lib/jobs/queue";
 import { runJobsInBackground } from "@/lib/jobs/run-inline";
 import { getShotAudioData } from "@/lib/shots/audio-defaults";
 import { deriveShotProductionStatus } from "@/lib/production/job-status";
+import { getProjectProductionSummary } from "@/lib/production/external-tracker";
 import { CLIP_PLAN_TRACE_ARTIFACT_TYPE, type ClipPlanShotTrace } from "@/lib/production/clip-compiler";
 
 export const GET = apiHandler(async (_req, ctx) => {
@@ -16,7 +17,7 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!project) throw notFound();
   if (project.ownerId !== ownerId) throw forbidden();
 
-  const [scenes, jobs, traceArtifact] = await Promise.all([
+  const [scenes, jobs, traceArtifact, trackerData] = await Promise.all([
     prisma.scene.findMany({
       where: { projectId: projectId as string },
       include: {
@@ -48,6 +49,7 @@ export const GET = apiHandler(async (_req, ctx) => {
       where: { projectId: projectId as string, artifactType: CLIP_PLAN_TRACE_ARTIFACT_TYPE },
       include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
     }),
+    getProjectProductionSummary(project.id),
   ]);
 
   let clipTraces: ClipPlanShotTrace[] = [];
@@ -81,6 +83,7 @@ export const GET = apiHandler(async (_req, ctx) => {
         characterTag: audio.characterTag,
         characterName: audio.characterName,
         productionStatus,
+        externalTracking: trackerData.summary.shotViews[sh.id] ?? null,
         clipPlanTrace,
       };
     }),
@@ -100,6 +103,7 @@ export const GET = apiHandler(async (_req, ctx) => {
       studioEnvironment: project.studioEnvironment,
     },
     scenes: scenesWithAudio,
+    productionSummary: trackerData.summary,
   };
 });
 

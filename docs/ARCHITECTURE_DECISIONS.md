@@ -1079,3 +1079,16 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`30/30` files, `161/161` tests passed using mocked providers on isolated test DB), `npm run build` (`0` exit outside Windows sandbox; `23/23` static routes), with `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
 
+## ADR-060: Zero-Migration External Production Tracking, Stage Separation & Explicit Completion
+- **Date**: 2026-11-29 · **Status**: Implemented & Verified (Mocked)
+- **Context**:
+  - Creators often run hybrid workflows across external AI tools (Google Flow, Veo, Kling, Runway, Luma, FLUX.1, Midjourney) and external NLEs (Premiere Pro, DaVinci Resolve, CapCut) while using FrameForge AI for prompts, continuity, version selection, and delivery.
+  - External tracking needed independent Still/Video/Asset state, accurate distinction between prompt handoffs vs confirmed external generation vs `IMPORTED` (`DRAFT`) vs `SELECTED` vs `APPROVED`, explicit non-auto-resolving revision loops, prompt drift detection, and explicit creator-controlled completion without adding unnecessary DB migrations.
+- **Decision**:
+  1. **Zero-Migration Versioned Tracker (`src/lib/production/external-tracker.ts`)**: Persisted structured tracker state in `StoryArtifact` (`artifactType: "EXTERNAL_PRODUCTION_TRACKER"`) + `ArtifactVersion` using `updateExternalTrackerTx` (`prisma.$transaction` + `P2002` conflict retry + optional `expectedVersionNumber` CAS guard returning `409 CONFLICT`) and `AuditEvent` (`PHASE6_*`) logs.
+  2. **Strict Accuracy Across Handoff, Import, Selection & Approval**: Copying a prompt / opening an external tool records `PROMPT_COPIED` (never claiming external generation started); `GENERATING_EXTERNAL` requires explicit `CONFIRM_EXTERNAL_GENERATION`. Manual uploads create `ShotMedia` (`approvalStatus: "DRAFT"`, `source: "MANUAL_IMPORT"`) or `AssetMedia` without auto-selecting (`selectOnImport` optional) or auto-approving.
+  3. **Independent Track Units, Drift Detection & Explicit Revisions**: Tracked `still`, `video`, and Bible `assetTrackers` independently with `handoffPromptHash` (`SHA-256`) drift flags (`isPromptStale`) and immutable `revisions[]` rounds that never auto-resolve on upload and block `APPROVE_MEDIA` / `shots/[shotId]/approve` / `assets/[assetId]/approve` (`422`) until resolved via `RESOLVE_REVISION`.
+  4. **Explicit Completion & Reopen History Preservation**: Internal `ExportJob` completion and `master-import` advance stage to `EXPORT` without marking `Project.status = "COMPLETED"`, keeping completion capped at `<= 95%` until `COMPLETE_PRODUCTION` (`100%`) and preserving all `completion.history[]` entries across `REOPEN_PRODUCTION`.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`32/32` files, `166/166` tests passed), `npm run build` (`0` outside Windows sandbox; `23/23` static routes), and `npm run test:e2e` (`13/13` Playwright Chromium tests passed in `34.9s`) with `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
+

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { enqueue } from "@/lib/jobs/queue";
 import { runJobsInBackground } from "@/lib/jobs/run-inline";
+import { getProjectProductionSummary } from "@/lib/production/external-tracker";
 
 export const GET = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
@@ -13,12 +14,22 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!project) throw notFound();
   if (project.ownerId !== ownerId) throw forbidden();
 
-  const assets = await prisma.productionAsset.findMany({
-    where: { projectId: projectId as string },
-    include: { mediaAssets: true },
-    orderBy: [{ assetType: "asc" }, { name: "asc" }],
-  });
-  return { assets };
+  const [assets, trackerData] = await Promise.all([
+    prisma.productionAsset.findMany({
+      where: { projectId: projectId as string },
+      include: { mediaAssets: { orderBy: { createdAt: "desc" } } },
+      orderBy: [{ assetType: "asc" }, { name: "asc" }],
+    }),
+    getProjectProductionSummary(project.id),
+  ]);
+
+  return {
+    assets: assets.map((a) => ({
+      ...a,
+      assetTracking: trackerData.summary.assetViews[a.id] ?? null,
+    })),
+    productionSummary: trackerData.summary,
+  };
 });
 
 const generateSchema = z.object({ modelId: z.string().optional(), useMock: z.boolean().optional() });

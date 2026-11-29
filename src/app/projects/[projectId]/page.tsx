@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppShell } from "@/components/nav/AppShell";
 import { ProjectWorkflowNav } from "@/components/nav/ProjectWorkflowNav";
+import { ExternalProductionSummaryCard } from "@/components/production/ExternalProductionSummaryCard";
 import { Button } from "@/components/ui/button";
 import { Badge, jobStatusBadge } from "@/components/ui/badge";
 import {
@@ -421,6 +422,9 @@ export default function ProjectPage() {
               </div>
             </div>
           </section>
+
+          {/* 1B. EXTERNAL & HYBRID PRODUCTION TRACKER */}
+          <ExternalProductionSummaryCard projectId={projectId} />
 
           {/* 2. THE 5-STEP FILM PRODUCTION PIPELINE */}
           <section className="space-y-4">

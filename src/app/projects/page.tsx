@@ -8,6 +8,13 @@ import { Film, Plus, ArrowRight, Trash2 } from "lucide-react";
 interface Project {
   id: string; title: string; description?: string;
   currentStage: string; status: string; updatedAt: string;
+  productionSummary?: {
+    completionPercent: number;
+    isCompleted: boolean;
+    shotsTotal: number;
+    shotsApproved: number;
+    openRevisionsCount: number;
+  } | null;
 }
 
 const stageLabel: Record<string, string> = {
@@ -107,11 +114,32 @@ export default function ProjectsPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-100">
-                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 font-medium text-slate-700">
-                    {stageLabel[p.currentStage] ?? p.currentStage}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
+                <div className="flex items-center justify-between text-xs text-slate-500 pt-3 border-t border-slate-100 gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 font-medium text-slate-700">
+                      {stageLabel[p.currentStage] ?? p.currentStage}
+                    </span>
+                    {p.productionSummary && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+                          p.productionSummary.isCompleted
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : p.productionSummary.openRevisionsCount > 0
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-slate-50 text-slate-600 border-slate-200"
+                        }`}
+                      >
+                        {p.productionSummary.completionPercent}%
+                        {p.productionSummary.shotsTotal > 0
+                          ? ` · ${p.productionSummary.shotsApproved}/${p.productionSummary.shotsTotal} clips`
+                          : ""}
+                        {p.productionSummary.openRevisionsCount > 0
+                          ? ` · ${p.productionSummary.openRevisionsCount} rev`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-400 shrink-0">
                     {new Date(p.updatedAt).toLocaleDateString()}
                   </span>
                 </div>

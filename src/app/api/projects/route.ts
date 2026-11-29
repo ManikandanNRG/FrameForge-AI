@@ -26,13 +26,44 @@ const createSchema = z.object({
   creativeProfileJson: z.string().max(20000).optional(),
 });
 
+import { getProjectProductionSummary } from "@/lib/production/external-tracker";
+
 export const GET = apiHandler(async () => {
   const ownerId = await requireUserId();
   const projects = await prisma.project.findMany({
     where: { ownerId },
     orderBy: { updatedAt: "desc" },
   });
-  return { projects };
+
+  const summaries = await Promise.all(
+    projects.map(async (p) => {
+      try {
+        const { summary } = await getProjectProductionSummary(p.id);
+        return [
+          p.id,
+          {
+            completionPercent: summary.completionPercent,
+            isCompleted: summary.isCompleted,
+            shotsTotal: summary.shotsTotal,
+            shotsApproved: summary.shotsApproved,
+            openRevisionsCount: summary.openRevisionsCount,
+            hasFinalMaster: summary.hasFinalMaster,
+            nextRecommendedAction: summary.nextRecommendedAction,
+          },
+        ] as const;
+      } catch {
+        return [p.id, null] as const;
+      }
+    }),
+  );
+  const summaryMap = new Map(summaries);
+
+  return {
+    projects: projects.map((p) => ({
+      ...p,
+      productionSummary: summaryMap.get(p.id) ?? null,
+    })),
+  };
 });
 
 export const POST = apiHandler(async (req) => {

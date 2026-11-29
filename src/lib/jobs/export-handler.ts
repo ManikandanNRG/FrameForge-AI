@@ -82,5 +82,13 @@ export async function exportHandler(job: GenerationJob): Promise<{ ok: true; out
     },
   });
 
+  // Advance stage to EXPORT (never mark Project.status COMPLETED automatically; creator completes explicitly)
+  if (project && project.currentStage !== "COMPLETE") {
+    await prisma.project.update({
+      where: { id: exportJob.projectId },
+      data: { currentStage: "EXPORT" },
+    });
+  }
+
   return { ok: true, outputPath };
 }

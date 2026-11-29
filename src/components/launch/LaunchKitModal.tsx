@@ -161,15 +161,41 @@ export function LaunchKitModal({
     setShowLaunchModal(true);
     setLoadingExport(true);
     try {
-      // 1. Fetch export
+      // 1. Fetch export (in-app ExportJob or externally imported final master)
+      let foundExport: any = null;
       const seqRes = await fetch(`/api/projects/${projectId}/sequences`).then((r) => r.json());
       const firstSeq = seqRes.data?.sequences?.[0];
       if (firstSeq) {
         const expRes = await fetch(`/api/sequences/${firstSeq.id}/export`).then((r) => r.json());
         const successful = (expRes.data?.exports || []).find((e: any) => e.status === "SUCCEEDED");
         if (successful) {
-          setLatestExport(successful);
+          foundExport = successful;
         }
+      }
+      if (!foundExport) {
+        const trackRes = await fetch(`/api/projects/${projectId}/production-tracking`)
+          .then((r) => r.json())
+          .catch(() => null);
+        const trackData = trackRes?.data || trackRes;
+        const activeMaster = trackData?.tracker?.editing?.activeMasterId
+          ? trackData.tracker.editing.externalMasters?.find(
+              (m: any) => m.id === trackData.tracker.editing.activeMasterId,
+            )
+          : trackData?.tracker?.editing?.externalMasters?.[
+              (trackData?.tracker?.editing?.externalMasters?.length || 1) - 1
+            ];
+        if (activeMaster?.storagePath) {
+          foundExport = {
+            id: activeMaster.id,
+            status: "SUCCEEDED",
+            outputPath: activeMaster.storagePath,
+            outputFilename: activeMaster.filename,
+            outputFileSize: activeMaster.fileSize,
+          };
+        }
+      }
+      if (foundExport) {
+        setLatestExport(foundExport);
       }
       // 2. Fetch thumbnail & launch kit
       const thumbRes = await fetch(`/api/projects/${projectId}/thumbnail`);

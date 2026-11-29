@@ -153,7 +153,13 @@ export default function NLEEditorPage() {
 
   // Editor State
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"media" | "audio" | "script">("media");
+  const [activeTab, setActiveTab] = useState<"media" | "audio" | "script" | "external">("media");
+  const [trackingSummary, setTrackingSummary] = useState<any>(null);
+  const [externalTracker, setExternalTracker] = useState<any>(null);
+  const [externalEditTool, setExternalEditTool] = useState<string>("Premiere Pro");
+  const [editRevReason, setEditRevReason] = useState<string>("");
+  const [reopenEditReason, setReopenEditReason] = useState<string>("");
+  const [trackingBusy, setTrackingBusy] = useState<boolean>(false);
   const [pixelsPerSecond, setPixelsPerSecond] = useState<number>(45); // Timeline zoom
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -235,9 +241,81 @@ export default function NLEEditorPage() {
     }
   }
 
+  async function loadExternalTracking() {
+    try {
+      const r = await fetch(`/api/projects/${projectId}/production-tracking`);
+      const d = await r.json();
+      const payload = d.data || d;
+      if (payload?.summary) setTrackingSummary(payload.summary);
+      if (payload?.tracker) {
+        setExternalTracker(payload.tracker);
+        if (payload.tracker.editing?.externalTool) {
+          setExternalEditTool(payload.tracker.editing.externalTool);
+        }
+      }
+    } catch {}
+  }
+
+  async function patchExternalTracking(body: Record<string, unknown>, okMessage?: string) {
+    setTrackingBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/projects/${projectId}/production-tracking`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...body,
+          expectedVersionNumber: trackingSummary?.trackerVersion,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        setError(d.error?.message || "Failed to update external edit tracking");
+        return false;
+      }
+      const payload = d.data || d;
+      if (payload?.summary) setTrackingSummary(payload.summary);
+      if (payload?.tracker) setExternalTracker(payload.tracker);
+      if (okMessage) setSuccessMsg(okMessage);
+      return true;
+    } finally {
+      setTrackingBusy(false);
+    }
+  }
+
+  async function uploadExternalMaster(file: File) {
+    setTrackingBusy(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      if (externalEditTool.trim()) form.append("externalTool", externalEditTool.trim());
+      if (typeof trackingSummary?.trackerVersion === "number") {
+        form.append("expectedVersionNumber", String(trackingSummary.trackerVersion));
+      }
+      const r = await fetch(`/api/projects/${projectId}/production-tracking/master-import`, {
+        method: "POST",
+        body: form,
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        setError(d.error?.message || "External master upload failed");
+        return;
+      }
+      const payload = d.data || d;
+      if (payload?.summary) setTrackingSummary(payload.summary);
+      if (payload?.tracker) setExternalTracker(payload.tracker);
+      setPreviewMode("export");
+      setSuccessMsg("External master imported! Review and click 'Mark Production Complete' when finalized.");
+    } finally {
+      setTrackingBusy(false);
+    }
+  }
+
   useEffect(() => {
     loadSequence();
     loadProjectShots();
+    loadExternalTracking();
   }, [projectId]);
 
   // Polling export job
@@ -300,8 +378,21 @@ export default function NLEEditorPage() {
       selectedClip?.label?.includes(`Scene ${s.scene.sceneNumber} · Shot ${s.shot.shotNumber}`)
   );
 
-  // Latest succeeded master film export
-  const latestExport = exports.find((e) => e.status === "SUCCEEDED" && e.outputPath);
+  // Latest succeeded master film export (in-app FFmpeg export or imported external master)
+  const inAppExport = exports.find((e) => e.status === "SUCCEEDED" && e.outputPath);
+  const externalMasterEntry = externalTracker?.editing?.activeMasterId
+    ? externalTracker.editing.externalMasters?.find((m: any) => m.id === externalTracker.editing.activeMasterId)
+    : externalTracker?.editing?.externalMasters?.[externalTracker.editing.externalMasters.length - 1];
+  const latestExport = inAppExport || (externalMasterEntry
+    ? {
+        id: externalMasterEntry.id,
+        status: "SUCCEEDED",
+        outputPath: externalMasterEntry.storagePath,
+        outputFilename: externalMasterEntry.filename,
+        outputFileSize: externalMasterEntry.fileSize,
+        durationSeconds: externalMasterEntry.durationSeconds,
+      }
+    : undefined);
 
   // Active video source for the cinema monitor
   const activeVideoUrl =
@@ -856,6 +947,16 @@ export default function NLEEditorPage() {
                 >
                   <FileText className="h-3.5 w-3.5" /> Screenplay
                 </button>
+
+                <button
+                  onClick={() => setActiveTab("external")}
+                  className={`px-2.5 py-1.5 rounded-md font-medium flex items-center gap-1 transition ${activeTab === "external"
+                      ? "bg-[#252830] text-amber-400 border border-[#363a46]"
+                      : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                >
+                  <span>External Edit</span>
+                </button>
               </div>
 
               {/* Library Content Grid */}
@@ -1003,6 +1104,177 @@ export default function NLEEditorPage() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {activeTab === "external" && (
+                  <div className="space-y-3 text-xs text-zinc-200">
+                    <div className="p-2.5 rounded-lg bg-[#1c1d22] border border-[#2b2d36] space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-amber-400">External Edit &amp; Master</span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700">
+                          {trackingSummary?.isCompleted
+                            ? "COMPLETED"
+                            : (externalTracker?.editing?.stage || "NOT_STARTED").replace(/_/g, " ")}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-zinc-400 uppercase font-semibold">Editor Tool</label>
+                        <input
+                          type="text"
+                          list="phase6-edit-tools"
+                          value={externalEditTool}
+                          onChange={(e) => setExternalEditTool(e.target.value)}
+                          className="w-full px-2 py-1 rounded bg-[#141518] border border-zinc-700 text-xs text-zinc-100"
+                        />
+                        <datalist id="phase6-edit-tools">
+                          <option value="Premiere Pro" />
+                          <option value="DaVinci Resolve" />
+                          <option value="CapCut" />
+                          <option value="Final Cut Pro" />
+                          <option value="After Effects" />
+                        </datalist>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={trackingBusy}
+                          onClick={() =>
+                            void patchExternalTracking(
+                              {
+                                action: "UPDATE_EDITING",
+                                mode: "EXTERNAL_NLE",
+                                externalTool: externalEditTool.trim() || "External Editor",
+                                stage: "IN_EXTERNAL_EDIT",
+                              },
+                              `Marked In External Edit (${externalEditTool.trim() || "External Editor"})`,
+                            )
+                          }
+                          className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-[11px] font-semibold"
+                        >
+                          Mark In External Edit
+                        </button>
+
+                        <label className="cursor-pointer">
+                          <input
+                            type="file"
+                            accept="video/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void uploadExternalMaster(f);
+                            }}
+                          />
+                          <span className="inline-block px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-bold">
+                            {trackingBusy ? "Uploading..." : "Upload External Master MP4"}
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Edit Revision Notes */}
+                    <div className="p-2.5 rounded-lg bg-[#1c1d22] border border-[#2b2d36] space-y-2">
+                      <span className="font-semibold text-zinc-300 block">Edit Revisions</span>
+                      {(externalTracker?.editing?.revisions || [])
+                        .filter((r: any) => r.status === "OPEN")
+                        .map((rev: any) => (
+                          <div key={rev.id} className="flex items-center justify-between gap-2 p-1.5 rounded bg-rose-950/60 border border-rose-800 text-[11px]">
+                            <span className="truncate">R{rev.round}: {rev.reason}</span>
+                            <button
+                              type="button"
+                              disabled={trackingBusy}
+                              onClick={() =>
+                                void patchExternalTracking({
+                                  action: "RESOLVE_REVISION",
+                                  targetKind: "EDIT",
+                                  revisionId: rev.id,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0"
+                            >
+                              Resolve
+                            </button>
+                          </div>
+                        ))}
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={editRevReason}
+                          onChange={(e) => setEditRevReason(e.target.value)}
+                          placeholder="Log edit revision note..."
+                          className="flex-1 px-2 py-1 rounded bg-[#141518] border border-zinc-700 text-xs text-zinc-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={trackingBusy || !editRevReason.trim()}
+                          onClick={async () => {
+                            const ok = await patchExternalTracking({
+                              action: "REQUEST_REVISION",
+                              targetKind: "EDIT",
+                              reason: editRevReason.trim(),
+                            });
+                            if (ok) setEditRevReason("");
+                          }}
+                          className="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold disabled:opacity-50"
+                        >
+                          Log
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Explicit Completion / Reopen */}
+                    <div className="p-2.5 rounded-lg bg-[#1c1d22] border border-[#2b2d36] space-y-2">
+                      {!trackingSummary?.isCompleted ? (
+                        <button
+                          type="button"
+                          disabled={trackingBusy}
+                          onClick={() =>
+                            void patchExternalTracking(
+                              {
+                                action: "COMPLETE_PRODUCTION",
+                                completionMode: externalMasterEntry ? "EXTERNAL_MASTER" : "IN_APP_EXPORT",
+                              },
+                              "Project marked COMPLETED!",
+                            )
+                          }
+                          className="w-full py-1.5 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                        >
+                          Mark Production Complete
+                        </button>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <p className="text-emerald-400 font-bold text-[11px]">
+                            ✓ Project Completed ({trackingSummary?.completionPercent}%)
+                          </p>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={reopenEditReason}
+                              onChange={(e) => setReopenEditReason(e.target.value)}
+                              placeholder="Reason to reopen..."
+                              className="flex-1 px-2 py-1 rounded bg-[#141518] border border-zinc-700 text-xs text-zinc-100"
+                            />
+                            <button
+                              type="button"
+                              disabled={trackingBusy || !reopenEditReason.trim()}
+                              onClick={async () => {
+                                const ok = await patchExternalTracking({
+                                  action: "REOPEN_PRODUCTION",
+                                  reason: reopenEditReason.trim(),
+                                  resumeStage: "EDITING",
+                                });
+                                if (ok) setReopenEditReason("");
+                              }}
+                              className="px-2 py-1 rounded bg-amber-500 text-zinc-950 text-[11px] font-bold disabled:opacity-50"
+                            >
+                              Reopen
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

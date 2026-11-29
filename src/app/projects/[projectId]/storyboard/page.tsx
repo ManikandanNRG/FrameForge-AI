@@ -30,8 +30,14 @@ interface Shot {
   id: string; shotNumber: number; actionDescription: string; shotSize?: string;
   cameraAngle?: string; cameraMovement?: string; lighting?: string; mood?: string;
   imagePrompt?: string; videoPrompt?: string; approvalStatus: string;
+  selectedStillId?: string | null;
+  selectedVideoId?: string | null;
   targetDurationSeconds: number; mediaVersions: ShotMedia[];
   voiceover?: string; dialogue?: string; audioPrompt?: string;
+  externalTracking?: {
+    still: any;
+    video: any;
+  } | null;
   productionStatus?: {
     status: string;
     hasStill: boolean;
@@ -90,6 +96,10 @@ export default function StoryboardPage() {
   const [genPortraitCharId, setGenPortraitCharId] = useState<string | null>(null);
   const [selectedHook, setSelectedHook]   = useState<"optionA" | "optionB" | null>("optionA");
   const [hookFormatTab, setHookFormatTab] = useState<"flux" | "video" | "flow" | "kling">("video");
+  const [externalToolInput, setExternalToolInput] = useState<string>("Google Flow");
+  const [revisionKindInput, setRevisionKindInput] = useState<"STILL" | "VIDEO">("VIDEO");
+  const [revisionReasonInput, setRevisionReasonInput] = useState<string>("");
+  const [trackerBusy, setTrackerBusy] = useState<boolean>(false);
   const [paidConfirmModal, setPaidConfirmModal] = useState<{
     singleShotId?: string;
     costEstimate: {
@@ -385,6 +395,9 @@ export default function StoryboardPage() {
     setError(null);
     const form = new FormData();
     form.append("file", file);
+    if (externalToolInput.trim()) {
+      form.append("externalTool", externalToolInput.trim());
+    }
     const r = await fetch(`/api/projects/${projectId}/shots/${shotId}/import`, { method: "POST", body: form });
     const d = await r.json();
     setImporting(null);
@@ -392,6 +405,27 @@ export default function StoryboardPage() {
       load();
     } else {
       setError(d.error?.message ?? "Import failed");
+    }
+  }
+
+  async function trackShotAction(payload: Record<string, unknown>) {
+    setTrackerBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/projects/${projectId}/production-tracking`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        setError(d.error?.message ?? "Production tracking update failed");
+        return false;
+      }
+      await load();
+      return true;
+    } finally {
+      setTrackerBusy(false);
     }
   }
 
@@ -419,6 +453,24 @@ export default function StoryboardPage() {
     navigator.clipboard.writeText(text);
     setCopied(tab);
     setTimeout(() => setCopied(null), 2000);
+    if (selected && ["flux", "video", "flow", "kling", "chatgpt", "gemini"].includes(tab)) {
+      const inferredTool =
+        tab === "kling"
+          ? "Kling"
+          : tab === "chatgpt"
+            ? "ChatGPT"
+            : tab === "gemini"
+              ? "Gemini"
+              : tab === "flow"
+                ? "Google Flow"
+                : externalToolInput.trim() || "Google Flow";
+      void trackShotAction({
+        action: "MARK_HANDOFF",
+        targetType: tab === "flux" ? "SHOT_STILL" : "SHOT_VIDEO",
+        targetId: selected.id,
+        externalTool: inferredTool,
+      });
+    }
   }
 
   async function saveEditedCharacter(assetId: string) {
@@ -504,11 +556,19 @@ export default function StoryboardPage() {
     URL.revokeObjectURL(url);
   }
 
-  async function approveShot(shotId: string) {
-    await fetch(`/api/projects/${projectId}/shots/${shotId}/approve`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  async function approveShot(shotId: string, mediaId?: string, kind?: "STORYBOARD_STILL" | "VIDEO_CLIP") {
+    setError(null);
+    const r = await fetch(`/api/projects/${projectId}/shots/${shotId}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(mediaId ? { mediaId } : {}), ...(kind ? { kind } : {}) }),
     });
-    load();
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      setError(d.error?.message ?? "Failed to approve shot");
+      return;
+    }
+    await load();
   }
 
   async function setShotDuration(shotId: string, durationSeconds: number) {
@@ -681,8 +741,14 @@ export default function StoryboardPage() {
   const approvedCount     = allShots.filter(s => s.approvalStatus === "APPROVED").length;
   const hasImages         = allShots.some(s => s.mediaVersions.some(m => m.kind === "STORYBOARD_STILL"));
   const hasVideos         = allShots.some(s => s.mediaVersions.some(m => m.kind === "VIDEO_CLIP"));
-  const selectedImage     = selected?.mediaVersions.find(m => m.kind === "STORYBOARD_STILL");
-  const selectedVideo     = selected?.mediaVersions.find(m => m.kind === "VIDEO_CLIP");
+  const selectedImage =
+    (selected?.selectedStillId
+      ? selected.mediaVersions.find((m) => m.id === selected.selectedStillId)
+      : undefined) || selected?.mediaVersions.find((m) => m.kind === "STORYBOARD_STILL");
+  const selectedVideo =
+    (selected?.selectedVideoId
+      ? selected.mediaVersions.find((m) => m.id === selected.selectedVideoId)
+      : undefined) || selected?.mediaVersions.find((m) => m.kind === "VIDEO_CLIP");
   const selectedScene     = scenes.find(sc => sc.shots.some(sh => sh.id === selected?.id));
 
   // Derive primary character for the selected shot
@@ -1201,8 +1267,14 @@ export default function StoryboardPage() {
               </div>
               <div className="space-y-1">
                 {sc.shots.map(sh => {
-                  const img = sh.mediaVersions.find(m => m.kind === "STORYBOARD_STILL");
-                  const vid = sh.mediaVersions.find(m => m.kind === "VIDEO_CLIP");
+                  const img =
+                    (sh.selectedStillId
+                      ? sh.mediaVersions.find(m => m.id === sh.selectedStillId)
+                      : undefined) || sh.mediaVersions.find(m => m.kind === "STORYBOARD_STILL");
+                  const vid =
+                    (sh.selectedVideoId
+                      ? sh.mediaVersions.find(m => m.id === sh.selectedVideoId)
+                      : undefined) || sh.mediaVersions.find(m => m.kind === "VIDEO_CLIP");
                   const isSelected = selected?.id === sh.id;
                   const sceneShotTag = `S${sc.sceneNumber}${sc.shots.length > 1 ? `.${sh.shotNumber}` : ""}`;
                   return (
@@ -1569,7 +1641,7 @@ export default function StoryboardPage() {
                   {selected.approvalStatus !== "APPROVED" ? (
                     <Button
                       size="sm"
-                      onClick={() => { approveShot(selected.id); setSelected({ ...selected, approvalStatus: "APPROVED" }); }}
+                      onClick={() => void approveShot(selected.id, selectedVideo?.id, "VIDEO_CLIP")}
                       className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
                     >
                       <Check className="h-3.5 w-3.5 mr-1" /> Approve Shot
@@ -1880,6 +1952,276 @@ export default function StoryboardPage() {
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Phase 6: External Production Tracking, Revisions & Media Versions */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div>
+                        <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                          <Wrench className="h-3.5 w-3.5 text-amber-600" />
+                          External Production &amp; Version History
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Still and video prompt handoffs, external generation confirmations, revisions, and selected versions stay independent.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <span className="text-slate-500 font-semibold">Tool:</span>
+                        <input
+                          type="text"
+                          list="phase6-external-tools"
+                          value={externalToolInput}
+                          onChange={(e) => setExternalToolInput(e.target.value)}
+                          placeholder="External tool name..."
+                          className="w-36 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 font-medium"
+                        />
+                        <datalist id="phase6-external-tools">
+                          <option value="Google Flow" />
+                          <option value="Veo" />
+                          <option value="Kling" />
+                          <option value="Runway" />
+                          <option value="Luma" />
+                          <option value="FLUX.1" />
+                          <option value="Midjourney" />
+                        </datalist>
+                      </div>
+                    </div>
+
+                    {/* Independent Still & Video Tracking Strips */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {(["STILL", "VIDEO"] as const).map((kindKey) => {
+                        const isStill = kindKey === "STILL";
+                        const track = isStill
+                          ? selected.externalTracking?.still
+                          : selected.externalTracking?.video;
+                        const effectiveStage = track?.effectiveStage || "NOT_STARTED";
+                        const targetType = isStill ? "SHOT_STILL" : "SHOT_VIDEO";
+                        const openRevs = (track?.revisions || []).filter((r: any) => r.status === "OPEN");
+
+                        return (
+                          <div key={kindKey} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-800">
+                                {isStill ? "📷 Still Image" : "🎬 Video Clip"}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  effectiveStage === "APPROVED"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : effectiveStage === "NEEDS_REVISION"
+                                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                                      : effectiveStage === "SELECTED"
+                                        ? "bg-blue-50 text-blue-700 border-blue-200"
+                                        : effectiveStage === "IMPORTED"
+                                          ? "bg-purple-50 text-purple-700 border-purple-200"
+                                          : effectiveStage === "GENERATING_EXTERNAL"
+                                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                                            : "bg-white text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {effectiveStage.replace(/_/g, " ")}
+                              </span>
+                            </div>
+
+                            <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
+                              {track?.externalTool && (
+                                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px]">
+                                  {track.externalTool}
+                                </span>
+                              )}
+                              {track?.isPromptStale && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-semibold">
+                                  Prompt updated since handoff
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                disabled={trackerBusy}
+                                onClick={() =>
+                                  void trackShotAction({
+                                    action: "CONFIRM_EXTERNAL_GENERATION",
+                                    targetType,
+                                    targetId: selected.id,
+                                    externalTool: externalToolInput.trim() || "Google Flow",
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-[10px] font-semibold text-slate-700 transition disabled:opacity-50"
+                              >
+                                Confirm Generating Externally
+                              </button>
+                            </div>
+
+                            {openRevs.length > 0 && (
+                              <div className="space-y-1 pt-1 border-t border-slate-200">
+                                {openRevs.map((rev: any) => (
+                                  <div
+                                    key={rev.id}
+                                    className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900"
+                                  >
+                                    <span className="truncate">
+                                      <strong>R{rev.round}:</strong> {rev.reason}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={trackerBusy}
+                                      onClick={() =>
+                                        void trackShotAction({
+                                          action: "RESOLVE_REVISION",
+                                          targetKind: kindKey,
+                                          targetId: selected.id,
+                                          revisionId: rev.id,
+                                          resolvedMediaId: isStill ? selectedImage?.id : selectedVideo?.id,
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shrink-0"
+                                    >
+                                      Resolve
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Request Revision Inline Controls */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <select
+                        value={revisionKindInput}
+                        onChange={(e) => setRevisionKindInput(e.target.value as "STILL" | "VIDEO")}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-800 font-semibold"
+                      >
+                        <option value="VIDEO">Video Revision</option>
+                        <option value="STILL">Still Revision</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={revisionReasonInput}
+                        onChange={(e) => setRevisionReasonInput(e.target.value)}
+                        placeholder="Request revision reason (e.g. fix hand motion at 0:03)..."
+                        className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={trackerBusy || !revisionReasonInput.trim()}
+                        onClick={async () => {
+                          const ok = await trackShotAction({
+                            action: "REQUEST_REVISION",
+                            targetKind: revisionKindInput,
+                            targetId: selected.id,
+                            reason: revisionReasonInput.trim(),
+                            mediaId:
+                              revisionKindInput === "STILL"
+                                ? selectedImage?.id
+                                : selectedVideo?.id,
+                          });
+                          if (ok) setRevisionReasonInput("");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        Request Revision
+                      </button>
+                    </div>
+
+                    {/* Media Versions List (honors selectedStillId / selectedVideoId) */}
+                    {selected.mediaVersions.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                        <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block">
+                          Media Versions ({selected.mediaVersions.length})
+                        </span>
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {selected.mediaVersions.map((ver) => {
+                            const isStill = ver.kind === "STORYBOARD_STILL";
+                            const isSelectedVer = isStill
+                              ? selected.selectedStillId === ver.id
+                              : selected.selectedVideoId === ver.id;
+                            return (
+                              <div
+                                key={ver.id}
+                                className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border text-xs ${
+                                  isSelectedVer
+                                    ? "bg-amber-50/70 border-amber-300"
+                                    : "bg-slate-50 border-slate-200"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px] font-bold">
+                                    v{ver.versionNumber} · {isStill ? "STILL" : "VIDEO"}
+                                  </span>
+                                  <span className="text-[11px] text-slate-700 truncate max-w-[180px]">
+                                    {ver.filename}
+                                  </span>
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 font-mono">
+                                    {ver.provenance}
+                                  </span>
+                                  {ver.providerId && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono">
+                                      {ver.providerId.replace(/^external:/, "")}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                                      ver.approvalStatus === "APPROVED"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : ver.approvalStatus === "NEEDS_REVISION"
+                                          ? "bg-rose-100 text-rose-800"
+                                          : "bg-slate-100 text-slate-600"
+                                    }`}
+                                  >
+                                    {ver.approvalStatus}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {!isSelectedVer ? (
+                                    <button
+                                      type="button"
+                                      disabled={trackerBusy}
+                                      onClick={() =>
+                                        void trackShotAction({
+                                          action: "SELECT_MEDIA",
+                                          targetType: isStill ? "SHOT_STILL" : "SHOT_VIDEO",
+                                          targetId: selected.id,
+                                          mediaId: ver.id,
+                                        })
+                                      }
+                                      className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-800"
+                                    >
+                                      Select Version
+                                    </button>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-lg bg-amber-200/80 text-amber-950 text-[10px] font-bold">
+                                      Active Selected
+                                    </span>
+                                  )}
+                                  {ver.approvalStatus !== "APPROVED" && (
+                                    <button
+                                      type="button"
+                                      disabled={trackerBusy}
+                                      onClick={() =>
+                                        void approveShot(
+                                          selected.id,
+                                          ver.id,
+                                          isStill ? "STORYBOARD_STILL" : "VIDEO_CLIP",
+                                        )
+                                      }
+                                      className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold"
+                                    >
+                                      Approve
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

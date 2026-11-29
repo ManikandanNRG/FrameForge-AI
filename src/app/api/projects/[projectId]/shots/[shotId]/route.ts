@@ -14,6 +14,8 @@ const patchSchema = z.object({
   dialogue: z.string().optional(),
   voiceover: z.string().optional(),
   audioPrompt: z.string().optional(),
+  selectedStillId: z.string().min(1).optional(),
+  selectedVideoId: z.string().min(1).optional(),
 });
 
 export const PATCH = apiHandler(async (req, ctx) => {
@@ -46,6 +48,31 @@ export const PATCH = apiHandler(async (req, ctx) => {
   }
   if (parsed.data.lighting !== undefined) {
     dataToUpdate.lighting = parsed.data.lighting;
+  }
+  if (parsed.data.selectedStillId !== undefined) {
+    const stillMedia = await prisma.shotMedia.findFirst({
+      where: {
+        id: parsed.data.selectedStillId,
+        shotId: shot.id,
+        kind: "STORYBOARD_STILL",
+      },
+    });
+    if (!stillMedia) throw notFound("Selected still media not found on this shot");
+    dataToUpdate.selectedStillId = stillMedia.id;
+  }
+  if (parsed.data.selectedVideoId !== undefined) {
+    const videoMedia = await prisma.shotMedia.findFirst({
+      where: {
+        id: parsed.data.selectedVideoId,
+        shotId: shot.id,
+        kind: "VIDEO_CLIP",
+      },
+    });
+    if (!videoMedia) throw notFound("Selected video clip not found on this shot");
+    dataToUpdate.selectedVideoId = videoMedia.id;
+    if (videoMedia.approvalStatus !== "APPROVED") {
+      dataToUpdate.approvalStatus = "DRAFT";
+    }
   }
 
   // Update audio (dialogue, voiceover, sound effects) stored in negativeConstraints

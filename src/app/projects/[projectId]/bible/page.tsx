@@ -6,7 +6,7 @@ import { AppShell } from "@/components/nav/AppShell";
 import { ProjectWorkflowNav } from "@/components/nav/ProjectWorkflowNav";
 import { Button } from "@/components/ui/button";
 import { Badge, artifactStatusBadge } from "@/components/ui/badge";
-import { ChevronRight, Sparkles, User, MapPin, Package, Copy, CheckCheck, ExternalLink, Mic, Volume2, Edit2, Save, X, ArrowRight, RefreshCw, Download, Image as ImageIcon, Shirt, Car, Palette } from "lucide-react";
+import { ChevronRight, Sparkles, User, MapPin, Package, Copy, CheckCheck, ExternalLink, Mic, Volume2, Edit2, Save, X, ArrowRight, RefreshCw, Download, Image as ImageIcon, Shirt, Car, Palette, Upload } from "lucide-react";
 
 interface AssetMediaItem {
   id: string;
@@ -14,6 +14,8 @@ interface AssetMediaItem {
   filename: string;
   isCanonical: boolean;
   mimeType: string;
+  source?: string;
+  providerId?: string | null;
   prompt?: string;
 }
 
@@ -26,6 +28,7 @@ interface Asset {
   attributes: string;
   canonicalMediaId?: string | null;
   mediaAssets?: AssetMediaItem[];
+  assetTracking?: any;
 }
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
@@ -66,6 +69,10 @@ export default function BiblePage() {
   const [editAnchor, setEditAnchor]         = useState("");
   const [savingAsset, setSavingAsset]       = useState(false);
   const [generatingPortraitAssetId, setGeneratingPortraitAssetId] = useState<string | null>(null);
+  const [importingAssetId, setImportingAssetId] = useState<string | null>(null);
+  const [assetToolInput, setAssetToolInput] = useState("Google Flow");
+  const [assetRevisionReason, setAssetRevisionReason] = useState("");
+  const [assetTrackerBusy, setAssetTrackerBusy] = useState(false);
 
   async function generateCharacterPortrait(assetId: string) {
     setGeneratingPortraitAssetId(assetId);
@@ -144,6 +151,57 @@ export default function BiblePage() {
     navigator.clipboard.writeText(text);
     setCopiedField(field);
     setTimeout(() => setCopiedField(null), 2000);
+    if (selected && field === "charPrompt") {
+      void trackAssetAction({
+        action: "MARK_HANDOFF",
+        targetType: "ASSET",
+        targetId: selected.id,
+        externalTool: assetToolInput.trim() || "Google Flow",
+      });
+    }
+  }
+
+  async function trackAssetAction(payload: Record<string, unknown>) {
+    setAssetTrackerBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/production-tracking`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json.error?.message ?? "Asset tracking update failed");
+        return false;
+      }
+      await load();
+      return true;
+    } finally {
+      setAssetTrackerBusy(false);
+    }
+  }
+
+  async function importAssetImage(assetId: string, file: File) {
+    setImportingAssetId(assetId);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      if (assetToolInput.trim()) form.append("externalTool", assetToolInput.trim());
+      const res = await fetch(`/api/projects/${projectId}/assets/${assetId}/import`, {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(json.error?.message ?? "Asset import failed");
+      } else {
+        await load();
+      }
+    } finally {
+      setImportingAssetId(null);
+    }
   }
 
   async function load() {
@@ -188,8 +246,14 @@ export default function BiblePage() {
   }
 
   async function approve(assetId: string) {
-    await fetch(`/api/projects/${projectId}/assets/${assetId}/approve`, { method: "POST" });
-    load();
+    setError(null);
+    const res = await fetch(`/api/projects/${projectId}/assets/${assetId}/approve`, { method: "POST" });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(json.error?.message ?? "Cannot approve asset");
+      return;
+    }
+    await load();
   }
 
   const grouped = ["CHARACTER", "LOCATION", "PROP", "COSTUME", "VEHICLE", "STYLE_REFERENCE"].reduce((acc, t) => {
@@ -290,7 +354,7 @@ export default function BiblePage() {
                       </Button>
 
                       {selected.approvalStatus !== "APPROVED" && (
-                        <Button size="sm" onClick={() => { approve(selected.id); setSelected({ ...selected, approvalStatus: "APPROVED" }); }} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+                        <Button size="sm" onClick={() => void approve(selected.id)} className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
                           Approve
                         </Button>
                       )}
@@ -421,7 +485,12 @@ export default function BiblePage() {
                   <div className="space-y-4">
                     {/* Canonical Visual Reference Station (Supported for Characters, Locations, Props, Costumes, Vehicles & Style References) */}
                     {(() => {
-                      const canonicalMedia = selected.mediaAssets?.find(m => m.isCanonical) || selected.mediaAssets?.[0];
+                      const canonicalMedia =
+                        (selected.canonicalMediaId
+                          ? selected.mediaAssets?.find(m => m.id === selected.canonicalMediaId)
+                          : undefined) ||
+                        selected.mediaAssets?.find(m => m.isCanonical) ||
+                        selected.mediaAssets?.[0];
                       const isGeneratingPortrait = generatingPortraitAssetId === selected.id;
                       const isChar = selected.assetType === "CHARACTER";
                       const stationLabel = isChar ? "Stage 1: Character Casting" : `${selected.assetType} Reference`;
@@ -528,6 +597,152 @@ export default function BiblePage() {
                                   <span>Open Google Flow ↗</span>
                                   <ExternalLink className="h-3 w-3" />
                                 </button>
+
+                                <label className="cursor-pointer">
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) void importAssetImage(selected.id, f);
+                                    }}
+                                  />
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl transition shadow-2xs">
+                                    <Upload className="h-3.5 w-3.5" />
+                                    <span>{importingAssetId === selected.id ? "Importing..." : "Import External Image"}</span>
+                                  </span>
+                                </label>
+                              </div>
+
+                              {/* Asset External Tracking, Revisions & Versions */}
+                              <div className="pt-2 border-t border-amber-200/70 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-bold text-slate-700">External Status:</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-white border border-amber-300 font-bold text-[10px] text-slate-800">
+                                      {(selected.assetTracking?.effectiveStage || "NOT_STARTED").replace(/_/g, " ")}
+                                    </span>
+                                    {selected.assetTracking?.isPromptStale && (
+                                      <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 font-semibold text-[10px]">
+                                        Prompt updated since handoff
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={assetToolInput}
+                                      onChange={(e) => setAssetToolInput(e.target.value)}
+                                      placeholder="External tool..."
+                                      className="w-28 px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={assetTrackerBusy}
+                                      onClick={() =>
+                                        void trackAssetAction({
+                                          action: "CONFIRM_EXTERNAL_GENERATION",
+                                          targetType: "ASSET",
+                                          targetId: selected.id,
+                                          externalTool: assetToolInput.trim() || "Google Flow",
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-white hover:bg-amber-100 border border-amber-300 text-[10px] font-semibold text-slate-800"
+                                    >
+                                      Confirm Generating
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {(selected.assetTracking?.revisions || [])
+                                  .filter((r: any) => r.status === "OPEN")
+                                  .map((rev: any) => (
+                                    <div
+                                      key={rev.id}
+                                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900"
+                                    >
+                                      <span>
+                                        <strong>Revision R{rev.round}:</strong> {rev.reason}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={assetTrackerBusy}
+                                        onClick={() =>
+                                          void trackAssetAction({
+                                            action: "RESOLVE_REVISION",
+                                            targetKind: "ASSET",
+                                            targetId: selected.id,
+                                            revisionId: rev.id,
+                                            resolvedMediaId: canonicalMedia?.id,
+                                          })
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px]"
+                                      >
+                                        Resolve
+                                      </button>
+                                    </div>
+                                  ))}
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={assetRevisionReason}
+                                    onChange={(e) => setAssetRevisionReason(e.target.value)}
+                                    placeholder="Asset revision note..."
+                                    className="flex-1 min-w-[180px] px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={assetTrackerBusy || !assetRevisionReason.trim()}
+                                    onClick={async () => {
+                                      const ok = await trackAssetAction({
+                                        action: "REQUEST_REVISION",
+                                        targetKind: "ASSET",
+                                        targetId: selected.id,
+                                        reason: assetRevisionReason.trim(),
+                                        mediaId: canonicalMedia?.id,
+                                      });
+                                      if (ok) setAssetRevisionReason("");
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold disabled:opacity-50"
+                                  >
+                                    Request Revision
+                                  </button>
+                                </div>
+
+                                {selected.mediaAssets && selected.mediaAssets.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-1">
+                                    {selected.mediaAssets.map((m, idx) => {
+                                      const isSelectedCanonical = selected.canonicalMediaId
+                                        ? selected.canonicalMediaId === m.id
+                                        : m.isCanonical;
+                                      return (
+                                        <button
+                                          key={m.id}
+                                          type="button"
+                                          disabled={assetTrackerBusy}
+                                          onClick={() =>
+                                            void trackAssetAction({
+                                              action: "SELECT_MEDIA",
+                                              targetType: "ASSET",
+                                              targetId: selected.id,
+                                              mediaId: m.id,
+                                            })
+                                          }
+                                          className={`px-2 py-0.5 rounded-lg text-[10px] font-mono border transition ${
+                                            isSelectedCanonical
+                                              ? "bg-amber-500 text-slate-950 border-amber-600 font-bold"
+                                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                                          }`}
+                                        >
+                                          #{selected.mediaAssets!.length - idx} {m.source === "MANUAL_IMPORT" ? "External" : "AI"}
+                                          {isSelectedCanonical ? " ★" : ""}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>

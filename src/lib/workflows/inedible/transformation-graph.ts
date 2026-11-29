@@ -6,6 +6,15 @@ import {
 } from "@/lib/story/world-engine";
 import { resolveDishEquipmentKit } from "@/lib/story/inedible-pipeline";
 import type { TextGenerationProvider } from "@/lib/providers/types";
+import type { DurationPolicy } from "@/lib/workflows/types";
+import {
+  allocateStageDurations,
+  resolveEpisodeStructure,
+  type CustomEpisodeStructureInput,
+  type EpisodeStageBlueprint,
+  type EpisodeStructurePresetId,
+  type EpisodeStructureSpec,
+} from "./structures";
 
 export const CONFIDENCE_SOURCES = [
   "REGISTRY_KNOWN",
@@ -347,54 +356,140 @@ export function validateFictionalSafety(design: TransformationDesign): SafetyIss
  * Story quality and station coherence come first; compatible same-station
  * micro-actions are grouped into fewer GenerationClips to save AI generations.
  */
+function closestStageIndex(
+  stageType: TransformationStageType,
+  stages: EpisodeStageBlueprint[],
+): number {
+  const exactIdx = stages.findIndex((s) => s.stageType === stageType);
+  if (exactIdx !== -1) return exactIdx;
+
+  // Map omitted intermediate stages (e.g. ASSEMBLE_PLATE in 20s rapid) cleanly
+  if (stageType === "ASSEMBLE_PLATE") {
+    const cookIdx = stages.findIndex((s) => s.stageType === "COOK_SPECTACLE");
+    if (cookIdx !== -1) return cookIdx;
+  }
+  const canonicalOrder: TransformationStageType[] = [
+    "OBJECT_REVEAL",
+    "EXTRACT",
+    "TRANSFORM_PREP",
+    "COOK_SPECTACLE",
+    "ASSEMBLE_PLATE",
+    "FINAL_REVEAL",
+  ];
+  const targetRank = canonicalOrder.indexOf(stageType);
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  stages.forEach((st, idx) => {
+    const rank = canonicalOrder.indexOf(st.stageType);
+    const dist = Math.abs(rank - targetRank);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = idx;
+    }
+  });
+  return bestIdx;
+}
+
 export function planScenesAndClipsFromTransformation(
   design: Pick<TransformationDesign, "heroObject" | "components" | "ingredients" | "steps" | "dish">,
-  options?: { targetRuntimeSeconds?: number },
+  options?: {
+    targetRuntimeSeconds?: number;
+    structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+    durationPolicy?: DurationPolicy;
+  },
 ): ScenePlanUnit[] {
   const orderedSteps = [...design.steps].sort((a, b) => a.order - b.order);
   if (orderedSteps.length === 0) return [];
 
-  const targetTotal = Math.max(15, options?.targetRuntimeSeconds ?? 40);
+  const resolvedStructure = options?.structure
+    ? resolveEpisodeStructure(options.structure, {
+        targetRuntimeSeconds: options.targetRuntimeSeconds,
+        durationPolicy: options.durationPolicy,
+      })
+    : undefined;
+
+  const targetTotal = Math.max(
+    10,
+    options?.targetRuntimeSeconds ?? resolvedStructure?.targetRuntimeSeconds ?? 40,
+  );
   const componentMap = new Map(design.components.map((c) => [c.id, c]));
   const ingredientMap = new Map(design.ingredients.map((i) => [i.id, i]));
 
-  // Group steps into coherent Scenes without forcing 1 step = 1 scene:
-  // adjacent steps group only when they share the same physical station and
-  // compatible stage group (OBJECT_REVEAL/EXTRACT or PREP or COOK or PLATE).
-  const stageBucket = (st: TransformationStageType): string => {
-    if (st === "OBJECT_REVEAL" || st === "EXTRACT") return "HARVEST";
-    if (st === "TRANSFORM_PREP") return "PREP";
-    if (st === "COOK_SPECTACLE") return "COOK";
-    if (st === "ASSEMBLE_PLATE") return "ASSEMBLE";
-    return "REVEAL";
-  };
+  const minShotSec = options?.durationPolicy?.minShotSeconds ?? 2;
+  const maxShotSec = options?.durationPolicy?.maxShotSeconds ?? 12;
 
-  const sceneGroups: TransformationStep[][] = [];
-  for (const step of orderedSteps) {
-    const prevGroup = sceneGroups[sceneGroups.length - 1];
-    const prevStep = prevGroup?.[prevGroup.length - 1];
-    const canShareScene =
-      Boolean(prevStep) &&
-      prevStep!.station.toLowerCase() === step.station.toLowerCase() &&
-      stageBucket(prevStep!.stageType) === stageBucket(step.stageType) &&
-      prevGroup!.length < 3;
+  let sceneGroupsWithBlueprint: Array<{
+    steps: TransformationStep[];
+    blueprint?: EpisodeStageBlueprint;
+  }> = [];
 
-    if (canShareScene) {
-      prevGroup!.push(step);
-    } else {
-      sceneGroups.push([step]);
+  if (resolvedStructure) {
+    // Allocate steps across the configured blueprint stages cleanly
+    const buckets: TransformationStep[][] = resolvedStructure.stages.map(() => []);
+    for (const step of orderedSteps) {
+      const idx = closestStageIndex(step.stageType, resolvedStructure.stages);
+      buckets[idx].push(step);
     }
+
+    sceneGroupsWithBlueprint = resolvedStructure.stages
+      .map((bp, idx) => ({ steps: buckets[idx], blueprint: bp }))
+      .filter((entry) => entry.steps.length > 0);
+
+    // Fallback safety if somehow nothing matched
+    if (sceneGroupsWithBlueprint.length === 0) {
+      sceneGroupsWithBlueprint = [{ steps: orderedSteps, blueprint: resolvedStructure.stages[0] }];
+    }
+  } else {
+    // Group steps into coherent Scenes without forcing 1 step = 1 scene:
+    // adjacent steps group only when they share the same physical station and
+    // compatible stage group (OBJECT_REVEAL/EXTRACT or PREP or COOK or PLATE).
+    const stageBucket = (st: TransformationStageType): string => {
+      if (st === "OBJECT_REVEAL" || st === "EXTRACT") return "HARVEST";
+      if (st === "TRANSFORM_PREP") return "PREP";
+      if (st === "COOK_SPECTACLE") return "COOK";
+      if (st === "ASSEMBLE_PLATE") return "ASSEMBLE";
+      return "REVEAL";
+    };
+
+    const sceneGroups: TransformationStep[][] = [];
+    for (const step of orderedSteps) {
+      const prevGroup = sceneGroups[sceneGroups.length - 1];
+      const prevStep = prevGroup?.[prevGroup.length - 1];
+      const canShareScene =
+        Boolean(prevStep) &&
+        prevStep!.station.toLowerCase() === step.station.toLowerCase() &&
+        stageBucket(prevStep!.stageType) === stageBucket(step.stageType) &&
+        prevGroup!.length < 3;
+
+      if (canShareScene) {
+        prevGroup!.push(step);
+      } else {
+        sceneGroups.push([step]);
+      }
+    }
+
+    sceneGroupsWithBlueprint = sceneGroups.map((steps) => ({ steps }));
   }
 
-  const perSceneDuration = Math.max(
-    4,
-    Math.min(12, Math.round(targetTotal / Math.max(1, sceneGroups.length))),
+  const baseWeights = sceneGroupsWithBlueprint.map((entry) =>
+    entry.blueprint ? entry.blueprint.targetDurationSeconds : Math.max(1, entry.steps.length),
+  );
+  const perSceneDurations = allocateStageDurations(
+    baseWeights,
+    targetTotal,
+    Math.min(minShotSec, Math.max(2, Math.floor(targetTotal / sceneGroupsWithBlueprint.length))),
   );
 
   let nextClipOrder = 1;
-  return sceneGroups.map((group, idx) => {
+  return sceneGroupsWithBlueprint.map((entry, idx) => {
+    const group = entry.steps;
+    const blueprint = entry.blueprint;
     const sceneNum = idx + 1;
     const primaryStep = group[0];
+    const sceneDurationTarget = perSceneDurations[idx];
+    const stationName = blueprint?.station || primaryStep.station;
+    const maxClipsForScene = blueprint?.maxClipsPerScene ?? 3;
+
     const compIds = Array.from(
       new Set(group.flatMap((s) => s.inputComponentIds).filter((id) => componentMap.has(id))),
     );
@@ -419,13 +514,21 @@ export function planScenesAndClipsFromTransformation(
 
       if (compatibleState) {
         prevClip!.push(s);
+      } else if (clipBuckets.length >= maxClipsForScene && prevClip) {
+        prevClip.push(s);
       } else {
         clipBuckets.push([s]);
       }
     }
 
-    const clipDur = Math.max(3, Math.round(perSceneDuration / clipBuckets.length));
-    const clipUnits: GenerationClipPlan[] = clipBuckets.map((bucket) => {
+    const clipMin = Math.max(2, Math.min(minShotSec, Math.floor(sceneDurationTarget / clipBuckets.length)));
+    const clipDurations = allocateStageDurations(
+      clipBuckets.map((b) => b.length),
+      sceneDurationTarget,
+      clipMin,
+    ).map((d) => Math.min(maxShotSec * 2, d));
+
+    const clipUnits: GenerationClipPlan[] = clipBuckets.map((bucket, bIdx) => {
       const first = bucket[0];
       const anchors = Array.from(
         new Set([
@@ -453,19 +556,25 @@ export function planScenesAndClipsFromTransformation(
         groupedStepIds: bucket.map((s) => s.id),
         cameraFraming: framing,
         continuityAnchors: anchors,
-        estimatedDurationSeconds: clipDur,
+        estimatedDurationSeconds: clipDurations[bIdx],
         groupingReason:
           bucket.length > 1
-            ? `Grouped ${bucket.length} compatible ${first.stageType} micro-actions at ${first.station} into 1 continuous clip to preserve motion continuity and reduce AI generations.`
-            : `Dedicated clip for distinct ${first.stageType} physical state transition at ${first.station}.`,
+            ? `Grouped ${bucket.length} compatible ${first.stageType} micro-actions at ${stationName} into 1 continuous clip to preserve motion continuity and reduce AI generations.`
+            : `Dedicated clip for distinct ${first.stageType} physical state transition at ${stationName}.`,
       };
     });
 
+    const stageHeadingSuffix = blueprint
+      ? `${blueprint.label.toUpperCase()} (${group.map((s) => s.title.toUpperCase()).join(" & ")})`
+      : group.map((s) => s.title.toUpperCase()).join(" & ");
+
     return {
       sceneNumber: sceneNum,
-      heading: `INT. ${primaryStep.station.toUpperCase()} - ${group.map((s) => s.title.toUpperCase()).join(" & ")}`,
-      narrativePurpose: group.map((s) => s.title).join(" + "),
-      station: primaryStep.station,
+      heading: `INT. ${stationName.toUpperCase()} - ${stageHeadingSuffix}`,
+      narrativePurpose: blueprint
+        ? `${blueprint.label}: ${group.map((s) => s.title).join(" + ")}`
+        : group.map((s) => s.title).join(" + "),
+      station: stationName,
       transformationStepIds: group.map((s) => s.id),
       componentIds: compIds,
       ingredientIds: ingIds,
@@ -662,6 +771,8 @@ export function discoverTransformationDesignDeterministic(params: {
     utensils?: string;
     servingPlatter?: string;
   };
+  structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+  durationPolicy?: DurationPolicy;
 }): TransformationDesign {
   const title = params.title || "";
   const idea = params.sourceIdea || "";
@@ -946,6 +1057,8 @@ export function discoverTransformationDesignDeterministic(params: {
 
   draft.scenePlan = planScenesAndClipsFromTransformation(draft, {
     targetRuntimeSeconds: params.targetRuntimeSeconds ?? 40,
+    structure: params.structure,
+    durationPolicy: params.durationPolicy,
   });
 
   return withDesignHash(draft);
@@ -969,6 +1082,8 @@ export async function discoverTransformationDesign(params: {
   targetRuntimeSeconds?: number | null;
   provider?: TextGenerationProvider | null;
   modelId?: string | null;
+  structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+  durationPolicy?: DurationPolicy;
 }): Promise<{ design: TransformationDesign; usedAI: boolean }> {
   const deterministic = discoverTransformationDesignDeterministic(params);
   if (!params.provider || !params.modelId || params.provider.id === "mock") {
@@ -1016,6 +1131,8 @@ Return JSON with keys: heroObject, components, ingredients, steps, dish.`,
     };
     candidate.scenePlan = planScenesAndClipsFromTransformation(candidate, {
       targetRuntimeSeconds: params.targetRuntimeSeconds ?? 40,
+      structure: params.structure,
+      durationPolicy: params.durationPolicy,
     });
 
     return { design: withDesignHash(candidate), usedAI: true };

@@ -28,8 +28,18 @@ import {
   Star,
   Upload,
   Quote,
+  AlertTriangle,
+  CheckCircle2,
+  Plus,
 } from "lucide-react";
-import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
+import {
+  DEFAULT_INEDIBLE_SAFETY_DISCLAIMER,
+  DEFAULT_SYNTHETIC_DISCLOSURE_REMINDER,
+  generateSocialLaunchKit,
+  selectThumbnailPromptForConcept,
+  type LaunchKitOptions,
+  type ThumbnailConceptId,
+} from "@/lib/story/launch-kit";
 
 interface LaunchKitModalProps {
   projectId: string;
@@ -84,8 +94,15 @@ export function LaunchKitModal({
   // Right-side Editor Sub-Tab: "headline" | "quote" | "prompt"
   const [thumbEditorSubTab, setThumbEditorSubTab] = useState<"headline" | "quote" | "prompt">("headline");
 
-  const [includeHeadlineInPrompt, setIncludeHeadlineInPrompt] = useState<boolean>(true);
-  const [thumbnailPromptStyle, setThumbnailPromptStyle] = useState<"alchemist-feast" | "hero-food-crack">("alchemist-feast");
+  const [selectedConcept, setSelectedConcept] = useState<ThumbnailConceptId>("CHARACTER_PRESENTATION");
+  const [confirmedCredits, setConfirmedCredits] = useState<string[]>([]);
+  const [customCreditInput, setCustomCreditInput] = useState<string>("");
+  const [safetyDisclaimerEnabled, setSafetyDisclaimerEnabled] = useState<boolean>(true);
+  const [safetyDisclaimerText, setSafetyDisclaimerText] = useState<string>(DEFAULT_INEDIBLE_SAFETY_DISCLAIMER);
+  const [syntheticDisclosureEnabled, setSyntheticDisclosureEnabled] = useState<boolean>(true);
+  const [syntheticDisclosureText, setSyntheticDisclosureText] = useState<string>(DEFAULT_SYNTHETIC_DISCLOSURE_REMINDER);
+  const [savingLaunchSettings, setSavingLaunchSettings] = useState<boolean>(false);
+  const [savedSettingsNotice, setSavedSettingsNotice] = useState<string | null>(null);
   const [generatingThumbnail, setGeneratingThumbnail] = useState<boolean>(false);
   const [thumbnailError, setThumbnailError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -112,20 +129,24 @@ export function LaunchKitModal({
           if (!isInedible) {
             setThumbnailHeadline(proj.title.toUpperCase().slice(0, 28));
             setQuoteText(proj.genre || "🎬 ORIGINAL FILM");
-          } else if (/quartz|stone|granite|idiyappam/i.test(comb)) {
-            setQuoteText("💎 QUARTZ IDIYAPPAM");
-          } else if (/soap|kothu/i.test(comb)) {
-            setQuoteText("🧼 SOAP KOTHU PAROTTA");
-          } else if (/bulb|samosa/i.test(comb)) {
-            setQuoteText("💡 BULB SAMOSA");
-          } else if (/game\s*boy|gameboy/i.test(comb)) {
-            setQuoteText("🎮 GAME BOY TEMPURA");
-          } else if (/bicycle|cycle/i.test(comb)) {
-            setQuoteText("🚲 BICYCLE TEMPURA");
-          } else if (/keyboard/i.test(comb)) {
-            setQuoteText("⌨️ CRUNCHY KEYBOARD");
+            setSafetyDisclaimerEnabled(false);
           } else {
-            setQuoteText("⚠️ 100% INEDIBLE");
+            setSafetyDisclaimerEnabled(true);
+            if (/quartz|stone|granite|idiyappam/i.test(comb)) {
+              setQuoteText("💎 QUARTZ IDIYAPPAM");
+            } else if (/soap|kothu/i.test(comb)) {
+              setQuoteText("🧼 SOAP KOTHU PAROTTA");
+            } else if (/bulb|samosa/i.test(comb)) {
+              setQuoteText("💡 BULB SAMOSA");
+            } else if (/game\s*boy|gameboy/i.test(comb)) {
+              setQuoteText("🎮 GAME BOY TEMPURA");
+            } else if (/bicycle|cycle/i.test(comb)) {
+              setQuoteText("🚲 BICYCLE TEMPURA");
+            } else if (/keyboard/i.test(comb)) {
+              setQuoteText("⌨️ CRUNCHY KEYBOARD");
+            } else {
+              setQuoteText("⚠️ 100% INEDIBLE");
+            }
           }
 
   }, [projectData]);
@@ -160,6 +181,24 @@ export function LaunchKitModal({
         }
         if (resData.thumbnail) {
           setThumbnail(resData.thumbnail);
+          if (resData.thumbnail.concept) setSelectedConcept(resData.thumbnail.concept);
+          if (resData.thumbnail.launchOptions) {
+            const opts = resData.thumbnail.launchOptions as LaunchKitOptions;
+            if (opts.selectedConcept) setSelectedConcept(opts.selectedConcept);
+            if (Array.isArray(opts.confirmedCredits)) setConfirmedCredits(opts.confirmedCredits);
+            if (typeof opts.safetyDisclaimer?.enabled === "boolean") {
+              setSafetyDisclaimerEnabled(opts.safetyDisclaimer.enabled);
+            }
+            if (opts.safetyDisclaimer?.customText) {
+              setSafetyDisclaimerText(opts.safetyDisclaimer.customText);
+            }
+            if (typeof opts.syntheticDisclosure?.enabled === "boolean") {
+              setSyntheticDisclosureEnabled(opts.syntheticDisclosure.enabled);
+            }
+            if (opts.syntheticDisclosure?.reminderText) {
+              setSyntheticDisclosureText(opts.syntheticDisclosure.reminderText);
+            }
+          }
           if (resData.thumbnail.headlineText) setThumbnailHeadline(resData.thumbnail.headlineText);
           if (resData.thumbnail.headlineStyle) setHeadlineStyle(resData.thumbnail.headlineStyle);
           if (resData.thumbnail.headlineSize) setHeadlineSize(resData.thumbnail.headlineSize);
@@ -188,6 +227,59 @@ export function LaunchKitModal({
     }
   }
 
+  function buildCurrentLaunchOptions(conceptOverride?: ThumbnailConceptId): LaunchKitOptions {
+    return {
+      selectedConcept: conceptOverride ?? selectedConcept,
+      confirmedCredits,
+      safetyDisclaimer: {
+        enabled: safetyDisclaimerEnabled,
+        customText: safetyDisclaimerText,
+      },
+      syntheticDisclosure: {
+        enabled: syntheticDisclosureEnabled,
+        reminderText: syntheticDisclosureText,
+      },
+    };
+  }
+
+  async function persistLaunchSettings(conceptOverride?: ThumbnailConceptId) {
+    if (!projectId) return;
+    setSavingLaunchSettings(true);
+    setSavedSettingsNotice(null);
+    try {
+      const nextConcept = conceptOverride ?? selectedConcept;
+      const res = await fetch(`/api/projects/${projectId}/thumbnail`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          concept: nextConcept,
+          aspectRatio: thumbnailRatio,
+          headlineText: thumbnailHeadline,
+          headlineStyle,
+          headlineSize,
+          headlineYOffset,
+          overlayPosition,
+          overlayTheme,
+          fontFamily,
+          quoteText,
+          launchOptions: buildCurrentLaunchOptions(nextConcept),
+        }),
+      });
+      const d = await res.json();
+      const resData = d.data || d;
+      if (res.ok && resData?.launchKit) {
+        setLaunchKit(resData.launchKit);
+        if (resData.thumbnail) setThumbnail(resData.thumbnail);
+        setSavedSettingsNotice("Saved");
+        setTimeout(() => setSavedSettingsNotice(null), 2000);
+      }
+    } catch (err) {
+      console.error("Failed to persist launch settings", err);
+    } finally {
+      setSavingLaunchSettings(false);
+    }
+  }
+
   async function handleGenerateThumbnail() {
     setGeneratingThumbnail(true);
     setThumbnailError(null);
@@ -196,6 +288,7 @@ export function LaunchKitModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          concept: selectedConcept,
           style: thumbnailStyle,
           aspectRatio: thumbnailRatio,
           headlineText: thumbnailHeadline,
@@ -205,6 +298,8 @@ export function LaunchKitModal({
           overlayPosition,
           overlayTheme,
           fontFamily,
+          quoteText,
+          launchOptions: buildCurrentLaunchOptions(),
         }),
       });
       const d = await res.json();
@@ -527,43 +622,69 @@ export function LaunchKitModal({
 
   // Base Project Details
   const cleanTitle = projectData?.title || projectTitle || "AI Film Project";
-  const youtubeDescription = `🎬 "${cleanTitle}" - Created with CineFlow AI Filmmaking Studio.
+  const currentLaunchOptions = buildCurrentLaunchOptions();
+  const creditsNote =
+    confirmedCredits.length > 0 ? `\n\n✨ CONFIRMED CREDITS:\n${confirmedCredits.join(" · ")}` : "";
+  const safetyNote = safetyDisclaimerEnabled ? `\n\n${safetyDisclaimerText}` : "";
+  const syntheticNote = syntheticDisclosureEnabled ? `\n\n🤖 ${syntheticDisclosureText}` : "";
+
+  const youtubeDescription = `🎬 "${cleanTitle}"${safetyNote}
 
 📖 STORY SYNOPSIS:
-${projectData?.description || projectData?.sourceIdea || "An exciting cinematic story brought to life with generative AI."}
+${projectData?.description || projectData?.sourceIdea || "An original generative story."}
 
 ✨ PRODUCTION SPECS:
 - Visual Style: ${styleLabel}
 - Audio & Dialogue: ${projectData?.dialogueMode || "Native Dialogue & Narration"}
-- Format: ${projectData?.aspectRatio === "PORTRAIT_9_16" ? "9:16 Shorts / Vertical Video (1080x1920)" : "16:9 Cinematic Widescreen (1920x1080)"}
-- AI Pipeline: FrameForge AI · Google Flow (Veo) · FLUX.1 · FFmpeg
+- Format: ${projectData?.aspectRatio === "PORTRAIT_9_16" ? "9:16 Shorts / Vertical Video (1080x1920)" : "16:9 Cinematic Widescreen (1920x1080)"}${creditsNote}${syntheticNote}`;
 
-#AIFilm #GenerativeAI #ShortFilm #CinematicAI #GoogleFlow #Veo #Filmmaking`;
+  const youtubeTags = `${cleanTitle}, ${styleLabel}, Short Film, Storyboard`;
 
-  const youtubeTags = `${cleanTitle}, AI Film, Generative Video, Google Flow, Veo, AI Director, Cinematic AI, Tamil Short Film, NextGen Cinema`;
+  // Derive Active Launch Kit live with user's confirmed credits/disclaimers/concept
+  const activeKit = projectData
+    ? generateSocialLaunchKit({
+        ...projectData,
+        launchOptions: currentLaunchOptions,
+      })
+    : launchKit;
 
-  // Derive Active Launch Kit (combines fetched kit with instant client fallback)
-  const activeKit = launchKit || (projectData ? generateSocialLaunchKit(projectData) : null);
   const displayYtTitles = activeKit?.youtube?.titles || [
-    `${cleanTitle} | Official AI Cinematic Short Film`,
-    `I Cooked ${cleanTitle} into a 5-Star Feast (Oddly Satisfying ASMR)`,
-    `Cooking ${cleanTitle}... And It Sizzles! 🍳 #ASMR`,
+    `${cleanTitle} | Official Short Film`,
+    `${cleanTitle} (${styleLabel})`,
+    `${cleanTitle} — Behind the Scenes`,
   ];
   const displayYtDesc = activeKit?.youtube?.description || youtubeDescription;
   const displayYtTags = activeKit?.youtube?.tags || youtubeTags;
-  const rawHeadlineText = thumbnailHeadline.replace(/^[⚠️🚫\s]+/, "").trim() || "DO NOT EAT THIS!";
-  const rawQuoteText = quoteText.replace(/^[⚠️🚫\s]+/, "").trim();
-  const baseDualPrompt = thumbnailRatio === "9:16"
-    ? (includeHeadlineInPrompt
-        ? (activeKit?.thumbnailPrompts?.portrait9x16WithHeadline || "").replace("DO NOT EAT THIS!", rawHeadlineText)
-        : (activeKit?.thumbnailPrompts?.portrait9x16 || ""))
-    : (includeHeadlineInPrompt
-        ? (activeKit?.thumbnailPrompts?.landscape16x9WithHeadline || "").replace("DO NOT EAT THIS!", rawHeadlineText)
-        : (activeKit?.thumbnailPrompts?.landscape16x9 || ""));
-  const heroCrackPrompt = thumbnailRatio === "9:16"
-    ? (activeKit?.thumbnailPrompts?.heroFoodCrack || "").replace("DO NOT EAT THIS!", rawHeadlineText)
-    : (activeKit?.thumbnailPrompts?.heroFoodCrack16x9 || activeKit?.thumbnailPrompts?.heroFoodCrack || "").replace("DO NOT EAT THIS!", rawHeadlineText);
-  const displayPrompt = thumbnailPromptStyle === "hero-food-crack" ? heroCrackPrompt : baseDualPrompt;
+  const displayPrompt = activeKit
+    ? selectThumbnailPromptForConcept(activeKit, selectedConcept, thumbnailRatio)
+    : "";
+  const metadataValidation = activeKit?.metadataValidation;
+
+  const THUMBNAIL_CONCEPT_OPTIONS: Array<{
+    id: ThumbnailConceptId;
+    shortLabel: string;
+    label: string;
+    description: string;
+  }> = [
+    {
+      id: "OBJECT_VS_FINAL_DISH",
+      shortLabel: "1. Object vs Dish",
+      label: "1. Object vs Final Dish",
+      description: "50/50 split contrast showing raw intact object alongside finished plated dish (text-free artwork).",
+    },
+    {
+      id: "EXTREME_MACRO_TRANSFORMATION",
+      shortLabel: "2. Extreme Macro",
+      label: "2. Extreme Macro Transformation",
+      description: "Close-up macro food pull or dissection spotlighting texture transformation (text-free artwork).",
+    },
+    {
+      id: "CHARACTER_PRESENTATION",
+      shortLabel: "3. Character",
+      label: "3. Character Presentation",
+      description: "Protagonist/chef dual-hand presentation over cooking vessel with clean overlay headroom (text-free artwork).",
+    },
+  ];
 
   const getHeadlineFontSizeRem = (size: string) => {
     switch (size) {
@@ -782,26 +903,22 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {/* Thumbnail Concept Archetype Toggle */}
-                        <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[10px]">
-                          <button
-                            type="button"
-                            onClick={() => setThumbnailPromptStyle("alchemist-feast")}
-                            className={`px-2 py-0.5 rounded font-bold transition ${
-                              thumbnailPromptStyle === "alchemist-feast" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                            }`}
-                          >
-                            👨‍🍳 Alchemist Feast (Ref 3)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setThumbnailPromptStyle("hero-food-crack")}
-                            className={`px-2 py-0.5 rounded font-bold transition ${
-                              thumbnailPromptStyle === "hero-food-crack" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                            }`}
-                          >
-                            💥 Food Pull / Crack (Ref 4)
-                          </button>
+                        {/* 3 Selectable Thumbnail Concepts */}
+                        <div className="flex flex-wrap items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[10px]">
+                          {THUMBNAIL_CONCEPT_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setSelectedConcept(opt.id)}
+                              className={`px-2 py-0.5 rounded font-bold transition ${
+                                selectedConcept === opt.id
+                                  ? "bg-amber-500 text-slate-950 shadow-xs"
+                                  : "text-slate-600 hover:text-slate-900"
+                              }`}
+                            >
+                              {opt.shortLabel}
+                            </button>
+                          ))}
                         </div>
                         {/* Aspect Ratio Toggle */}
                         <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[10px]">
@@ -849,22 +966,17 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                       value={displayPrompt}
                       className="w-full px-3 py-2 rounded-lg bg-white border border-amber-200 text-[11px] text-slate-800 font-mono leading-relaxed focus:outline-none select-all"
                     />
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
-                      <label className="flex items-center gap-1.5 cursor-pointer text-amber-900 font-medium">
-                        <input
-                          type="checkbox"
-                          checked={includeHeadlineInPrompt}
-                          onChange={(e) => setIncludeHeadlineInPrompt(e.target.checked)}
-                          className="rounded border-amber-300 text-amber-600 focus:ring-0"
-                        />
-                        <span>Include Viral Headline Directive (&ldquo;{rawHeadlineText}&rdquo;) in Prompt</span>
-                      </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium">
+                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                        Text-free AI artwork prompt · Typography rendered separately on canvas overlay
+                      </span>
                       <button
                         type="button"
                         onClick={() => setLaunchPlatformTab("thumbnail")}
                         className="text-amber-700 font-semibold hover:underline flex items-center gap-0.5 ml-auto"
                       >
-                        <span>Open Customizer Studio &amp; Preview →</span>
+                        <span>Open Customizer Studio &amp; Mobile Preview →</span>
                       </button>
                     </div>
                   </div>
@@ -931,6 +1043,140 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                       value={displayYtTags}
                       className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 font-mono focus:outline-none select-all"
                     />
+                  </div>
+
+                  {/* Metadata Consistency, Disclosures & User-Confirmed Credits */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    {/* Metadata Validation Card */}
+                    <div
+                      className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                        metadataValidation?.isValid !== false
+                          ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                          : "bg-amber-50/80 border-amber-300 text-amber-950"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold flex items-center gap-1.5">
+                          {metadataValidation?.isValid !== false ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          ) : (
+                            <AlertTriangle className="h-4 w-4 text-amber-600" />
+                          )}
+                          Launch Metadata Validation
+                        </span>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/80 border border-slate-200">
+                          {metadataValidation?.isValid !== false ? "Aligned" : `${metadataValidation?.issues?.length || 0} issue(s)`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-700">
+                        Object: <strong>{metadataValidation?.checkedObject || cleanTitle}</strong>
+                        {metadataValidation?.checkedQuantity ? ` · Qty: ${metadataValidation.checkedQuantity}` : ""}
+                        {metadataValidation?.checkedDish ? ` · Dish: ${metadataValidation.checkedDish}` : ""}
+                      </p>
+                      {metadataValidation?.issues && metadataValidation.issues.length > 0 && (
+                        <ul className="space-y-1 text-[11px] text-amber-900 list-disc pl-4">
+                          {metadataValidation.issues.map((iss: any, idx: number) => (
+                            <li key={idx}>{iss.message}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {/* Disclosures & User-Confirmed Credits Card */}
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <ShieldCheck className="h-4 w-4 text-slate-600" />
+                          Disclosures &amp; Confirmed Credits
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void persistLaunchSettings()}
+                          disabled={savingLaunchSettings}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-semibold transition disabled:opacity-50"
+                        >
+                          {savingLaunchSettings ? "Saving..." : savedSettingsNotice || "Save Settings"}
+                        </button>
+                      </div>
+
+                      <label className="flex items-start gap-2 cursor-pointer text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={safetyDisclaimerEnabled}
+                          onChange={(e) => setSafetyDisclaimerEnabled(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-0"
+                        />
+                        <span>Include Safety Disclaimer</span>
+                      </label>
+                      {safetyDisclaimerEnabled && (
+                        <input
+                          type="text"
+                          value={safetyDisclaimerText}
+                          onChange={(e) => setSafetyDisclaimerText(e.target.value)}
+                          className="w-full px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-800"
+                        />
+                      )}
+
+                      <label className="flex items-start gap-2 cursor-pointer text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={syntheticDisclosureEnabled}
+                          onChange={(e) => setSyntheticDisclosureEnabled(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-0"
+                        />
+                        <span>Include Synthetic / Altered Content Disclosure Reminder</span>
+                      </label>
+
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-700 block">
+                          User-Confirmed Credits (only shown if added):
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={customCreditInput}
+                            onChange={(e) => setCustomCreditInput(e.target.value)}
+                            placeholder="e.g. Sound by Studio Name"
+                            className="flex-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-800"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = customCreditInput.trim();
+                              if (trimmed && !confirmedCredits.includes(trimmed)) {
+                                setConfirmedCredits([...confirmedCredits, trimmed]);
+                                setCustomCreditInput("");
+                              }
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 flex items-center gap-1"
+                          >
+                            <Plus className="h-3 w-3" /> Add
+                          </button>
+                        </div>
+                        {confirmedCredits.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {confirmedCredits.map((credit) => (
+                              <span
+                                key={credit}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] text-slate-700"
+                              >
+                                {credit}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmedCredits(confirmedCredits.filter((c) => c !== credit))
+                                  }
+                                  className="text-slate-400 hover:text-red-600"
+                                  aria-label={`Remove credit ${credit}`}
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
                   {/* 3-Second Viral Opening Hook Prompts (Google Flow / Kling) */}
@@ -1506,6 +1752,27 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                         )}
                       </div>
 
+                      {/* 3-Concept Selector Bar */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {THUMBNAIL_CONCEPT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSelectedConcept(opt.id)}
+                            className={`p-2 rounded-xl border text-left transition ${
+                              selectedConcept === opt.id
+                                ? "bg-amber-50 border-amber-400 text-slate-950 shadow-xs"
+                                : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                            }`}
+                          >
+                            <span className="text-[11px] font-bold block">{opt.label}</span>
+                            <span className="text-[10px] text-slate-500 leading-tight block mt-0.5">
+                              {opt.description}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
                       {/* Download & Actions Row */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <button
@@ -1515,7 +1782,7 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                           className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-xs shadow-xs flex items-center gap-1.5 transition disabled:opacity-50"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          <span>{generatingThumbnail ? "Rendering AI..." : "Re-Generate AI"}</span>
+                          <span>{generatingThumbnail ? "Rendering AI..." : "Re-Generate Text-Free Art"}</span>
                         </button>
 
                         {activeImageUrl && (
@@ -1539,6 +1806,66 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                             </a>
                           </div>
                         )}
+                      </div>
+
+                      {/* Mobile-Size Thumbnail Preview */}
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                            <Smartphone className="h-3.5 w-3.5 text-amber-600" />
+                            Mobile Feed Legibility Preview ({thumbnailRatio})
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {thumbnailRatio === "9:16" ? "112×200 Shorts Shelf" : "200×112 Mobile Feed"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`relative shrink-0 rounded-lg bg-slate-950 border border-slate-300 overflow-hidden shadow-xs ${
+                              thumbnailRatio === "9:16" ? "w-[112px] aspect-[9/16]" : "w-[200px] aspect-video"
+                            }`}
+                          >
+                            {activeImageUrl ? (
+                              <img
+                                src={activeImageUrl}
+                                alt="Mobile Thumbnail Preview"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-[9px] text-slate-400 p-2 text-center">
+                                Concept: {selectedConcept.replace(/_/g, " ")}
+                              </div>
+                            )}
+                            {showHeadlineOverlay && thumbnailHeadline.trim() && (
+                              <div
+                                style={{ top: `${Math.min(72, Math.max(4, headlineYOffset))}%` }}
+                                className="absolute inset-x-1 text-center pointer-events-none"
+                              >
+                                <span className="inline-block px-1 py-0.5 rounded bg-black/75 text-amber-300 font-black uppercase text-[8px] leading-tight tracking-tight truncate max-w-full">
+                                  {thumbnailHeadline}
+                                </span>
+                              </div>
+                            )}
+                            {showQuoteOverlay && quoteText.trim() && (
+                              <div
+                                style={{ bottom: "6%" }}
+                                className="absolute inset-x-1 text-center pointer-events-none"
+                              >
+                                <span className="inline-block px-1 py-0.5 rounded bg-yellow-400 text-black font-bold uppercase text-[7px] leading-tight truncate max-w-full">
+                                  {quoteText}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600 space-y-1 min-w-0">
+                            <p className="font-semibold text-slate-800 line-clamp-2">
+                              {displayYtTitles[0]}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Verify headline legibility at actual phone feed scale while keeping base AI art text-free.
+                            </p>
+                          </div>
+                        </div>
                       </div>
                     </div>
 
@@ -2011,37 +2338,27 @@ ${projectData?.description || projectData?.sourceIdea || "An exciting cinematic 
                             </button>
                           </div>
 
-                          {/* Archetype switcher */}
+                          {/* 3-Concept Switcher */}
                           <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px]">
-                            <button
-                              type="button"
-                              onClick={() => setThumbnailPromptStyle("alchemist-feast")}
-                              className={`flex-1 py-1 rounded font-bold transition text-center ${
-                                thumbnailPromptStyle === "alchemist-feast" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                              }`}
-                            >
-                              👨‍🍳 Alchemist Feast (Ref 3)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setThumbnailPromptStyle("hero-food-crack")}
-                              className={`flex-1 py-1 rounded font-bold transition text-center ${
-                                thumbnailPromptStyle === "hero-food-crack" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-slate-600 hover:text-slate-900"
-                              }`}
-                            >
-                              💥 Food Pull / Crack (Ref 4)
-                            </button>
+                            {THUMBNAIL_CONCEPT_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setSelectedConcept(opt.id)}
+                                className={`flex-1 py-1 px-1.5 rounded font-bold transition text-center ${
+                                  selectedConcept === opt.id
+                                    ? "bg-amber-500 text-slate-950 shadow-xs"
+                                    : "text-slate-600 hover:text-slate-900"
+                                }`}
+                              >
+                                {opt.shortLabel}
+                              </button>
+                            ))}
                           </div>
 
-                          <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-amber-900 font-medium">
-                            <input
-                              type="checkbox"
-                              checked={includeHeadlineInPrompt}
-                              onChange={(e) => setIncludeHeadlineInPrompt(e.target.checked)}
-                              className="rounded border-amber-300 text-amber-600 focus:ring-0"
-                            />
-                            <span>Include Headline Directive (&ldquo;{rawHeadlineText}&rdquo;) in Prompt for Google Flow</span>
-                          </label>
+                          <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-medium">
+                            Base AI prompt stays 100% text-free. Headlines and quotes in Tabs 1 &amp; 2 render on the separate HTML5 Canvas overlay layer.
+                          </div>
 
                           <textarea
                             rows={8}

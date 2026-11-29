@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
+import {
+  DEFAULT_SYNTHETIC_DISCLOSURE_REMINDER,
+  generateSocialLaunchKit,
+  selectThumbnailPromptForConcept,
+  validateLaunchMetadata,
+} from "@/lib/story/launch-kit";
 
 describe("Social Launch Kit & Thumbnail Engine", () => {
   const sampleProject = {
@@ -17,47 +22,51 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     ],
   };
 
-  it("compiles verified high-CTR thumbnail prompts for both 16:9 and 9:16", () => {
+  it("compiles text-free high-CTR thumbnail prompts across all three selectable concepts while keeping typography separate", () => {
     const kit = generateSocialLaunchKit(sampleProject);
 
-    // 16:9 Landscape (Ref 3: Alchemist Feast with Sizzling Wok)
+    // 16:9 & 9:16 Character Presentation (text-free base artwork)
     expect(kit.thumbnailPrompts.landscape16x9).toContain("@TheShadowAlchemist");
     expect(kit.thumbnailPrompts.landscape16x9).toContain("fractured, severed rectangular chunk");
     expect(kit.thumbnailPrompts.landscape16x9).toContain("raw green PCB circuit board backing");
     expect(kit.thumbnailPrompts.landscape16x9).toContain("seasoned black carbon-steel culinary wok sits sizzling");
     expect(kit.thumbnailPrompts.landscape16x9).not.toContain("white ceramic dinner plate");
     expect(kit.thumbnailPrompts.landscape16x9).toContain("NO username on image");
-    expect(kit.thumbnailPrompts.landscape16x9).toContain("Viral Text Header Directive");
-    expect(kit.thumbnailPrompts.landscape16x9).toContain("DO NOT EAT THIS!");
-    expect(kit.thumbnailPrompts.landscape16x9).toContain("heavy bold YouTube action display font");
-    expect(kit.thumbnailPrompts.landscape16x9).toContain("rich fiery sunset gradient");
-    expect(kit.thumbnailPrompts.landscape16x9).not.toContain("NO text");
-    expect(kit.thumbnailPrompts.landscape16x9).not.toContain("NO font overlay");
+    expect(kit.thumbnailPrompts.landscape16x9).toContain("Strictly text-free base artwork");
+    expect(kit.thumbnailPrompts.landscape16x9).not.toContain("Viral Text Header Directive");
+    expect(kit.thumbnailPrompts.landscape16x9).not.toContain("DO NOT EAT THIS!");
 
-    // 9:16 Vertical (Ref 3: Alchemist Feast with Sizzling Wok)
     expect(kit.thumbnailPrompts.portrait9x16).toContain("@TheShadowAlchemist");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("athletic male artisan culinary alchemist chef");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("fractured, severed rectangular chunk");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("seasoned black carbon-steel culinary wok sits sizzling");
     expect(kit.thumbnailPrompts.portrait9x16).not.toContain("white ceramic dinner plate");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("crimson-red ESC keycap");
-    expect(kit.thumbnailPrompts.portrait9x16).toContain("Viral Text Header Directive");
-    expect(kit.thumbnailPrompts.portrait9x16).toContain("DO NOT EAT THIS!");
-    expect(kit.thumbnailPrompts.portrait9x16).toContain("heavy bold YouTube action display font");
-    expect(kit.thumbnailPrompts.portrait9x16).toContain("rich fiery sunset gradient");
-    expect(kit.thumbnailPrompts.portrait9x16).not.toContain("NO text");
-    expect(kit.thumbnailPrompts.portrait9x16).not.toContain("NO typography");
+    expect(kit.thumbnailPrompts.portrait9x16).toContain("Strictly text-free base artwork");
+    expect(kit.thumbnailPrompts.portrait9x16).not.toContain("DO NOT EAT THIS!");
 
-    // Invariant Viral Headline Directives for Text-Capable AI Generators (Google Flow / Imagen 3)
-    expect(kit.thumbnailPrompts.portrait9x16WithHeadline).toContain("Viral Text Header Directive");
-    expect(kit.thumbnailPrompts.portrait9x16WithHeadline).toContain("DO NOT EAT THIS!");
-    expect(kit.thumbnailPrompts.landscape16x9WithHeadline).toContain("Viral Text Header Directive");
-    expect(kit.thumbnailPrompts.landscape16x9WithHeadline).toContain("DO NOT EAT THIS!");
+    // Separate presentation overlay metadata
+    expect(kit.overlayPresentation.defaultHeadline).toBe("DO NOT EAT THIS!");
+    expect(kit.overlayPresentation.headlineSuggestions.length).toBeGreaterThanOrEqual(2);
 
-    // Hero Food Crack / Pull (Ref 4 Money Shot + Ref 3 Feast Plate Hybrid)
+    // Three Distinct Selectable Concepts (16:9 and 9:16)
+    const c1 = selectThumbnailPromptForConcept(kit, "OBJECT_VS_FINAL_DISH", "16:9");
+    const c2 = selectThumbnailPromptForConcept(kit, "EXTREME_MACRO_TRANSFORMATION", "16:9");
+    const c3 = selectThumbnailPromptForConcept(kit, "CHARACTER_PRESENTATION", "16:9");
+    expect(c1).not.toBe(c2);
+    expect(c2).not.toBe(c3);
+    expect(c1).not.toBe(c3);
+    expect(c1).toContain("50/50 side-by-side split-screen comparison");
+    expect(c1).toContain("Strictly text-free base artwork");
+    expect(c2).toContain("Two black-gloved hands cracking open");
+    expect(c2).toContain("wide circular clean white ceramic dinner plate");
+    expect(c2).toContain("Strictly text-free base artwork");
+    expect(c3).toContain("Dual-Handed Props & Invariant Composition");
+
+    // Hero Food Crack / Extreme Macro (text-free)
     expect(kit.thumbnailPrompts.heroFoodCrack).toBeDefined();
     expect(kit.thumbnailPrompts.heroFoodCrack16x9).toBeDefined();
-    expect(kit.thumbnailPrompts.heroFoodCrack).toContain("DO NOT EAT THIS!");
+    expect(kit.thumbnailPrompts.heroFoodCrack).not.toContain("DO NOT EAT THIS!");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("Character Asset Reference: @TheShadowAlchemist");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("Two black-gloved hands cracking open");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("wide circular clean white ceramic dinner plate");
@@ -354,5 +363,89 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(kit.hookPrompts?.optionA_cleaverSlam.videoMotionPrompt).toContain("-1dB");
     expect(kit.hookPrompts?.optionB_sizzleDrop.fluxStillPrompt).toContain("[@TheShadowAlchemist]");
     expect(kit.hookPrompts?.optionB_sizzleDrop.videoMotionPrompt).toContain("-1dB");
+  });
+
+  it("removes unrelated creator tags and unconfirmed credits while honoring user-confirmed credits and configurable disclosures", () => {
+    const defaultKit = generateSocialLaunchKit(sampleProject);
+
+    expect(defaultKit.youtube.tags).not.toContain("Bayashi ASMR");
+    expect(defaultKit.youtube.tags).not.toContain("Zach Choi ASMR");
+    expect(defaultKit.youtube.description).not.toContain("CineFlow AI Studio");
+    expect(defaultKit.youtube.description).not.toContain("Google Flow & Veo");
+    expect(defaultKit.youtube.description).not.toContain("CineFlow Audio Lab");
+    expect(defaultKit.confirmedCredits).toEqual([]);
+    expect(defaultKit.syntheticDisclosure.enabled).toBe(true);
+    expect(defaultKit.youtube.description).toContain(DEFAULT_SYNTHETIC_DISCLOSURE_REMINDER);
+
+    const customKit = generateSocialLaunchKit({
+      ...sampleProject,
+      launchOptions: {
+        selectedConcept: "OBJECT_VS_FINAL_DISH",
+        confirmedCredits: ["Visuals by Shadow Studio", "Sound by Custom Foley Lab"],
+        safetyDisclaimer: {
+          enabled: true,
+          customText: "FICTIONAL PROP ARTWORK — DO NOT HEAT ELECTRONICS.",
+        },
+        syntheticDisclosure: {
+          enabled: false,
+        },
+      },
+    });
+
+    expect(customKit.selectedConcept).toBe("OBJECT_VS_FINAL_DISH");
+    expect(customKit.youtube.description).toContain("Visuals by Shadow Studio · Sound by Custom Foley Lab");
+    expect(customKit.youtube.description).toContain("FICTIONAL PROP ARTWORK — DO NOT HEAT ELECTRONICS.");
+    expect(customKit.youtube.description).not.toContain(DEFAULT_SYNTHETIC_DISCLOSURE_REMINDER);
+    expect(customKit.instagram.caption).toContain("FICTIONAL PROP ARTWORK — DO NOT HEAT ELECTRONICS.");
+  });
+
+  it("validates object name, quantity, dish consistency, and text-free thumbnail artwork via validateLaunchMetadata", () => {
+    const nokiaKit = generateSocialLaunchKit({
+      id: "cmwj-nokia-val",
+      title: "Episode 9: Cooking 25 Vintage Nokia Phones into Biryani (ASMR)",
+      sourceIdea: "Cooking 25 indestructible Nokia phones into street dum biryani.",
+      workflowModule: "inedible-kitchen",
+    });
+
+    expect(nokiaKit.expectedQuantity).toBe("25");
+    expect(nokiaKit.youtube.titles[0]).toContain("25");
+    expect(nokiaKit.youtube.description).toContain("25x Indestructible Vintage Nokia Phones");
+    expect(nokiaKit.metadataValidation.isValid).toBe(true);
+    expect(nokiaKit.metadataValidation.issues.length).toBe(0);
+
+    const mismatched = validateLaunchMetadata({
+      heroObject: "Vintage Nokia Phones",
+      expectedQuantity: "25",
+      dishName: "Biryani",
+      titles: ["I Cooked 15 Mechanical Keyboards into Tempura"],
+      description: "Cooking 15 vintage phones with no dish mentioned.",
+      thumbnailPrompt: "DO NOT EAT THIS! A plate of tempura.",
+    });
+
+    expect(mismatched.isValid).toBe(false);
+    const codes = mismatched.issues.map((i) => i.code);
+    expect(codes).toContain("MISSING_OBJECT_IN_TITLE");
+    expect(codes).toContain("MISSING_OBJECT_IN_THUMBNAIL");
+    expect(codes).toContain("QUANTITY_MISMATCH");
+    expect(codes).toContain("MISSING_DISH_IN_TITLE");
+    expect(codes).toContain("TEXT_IN_THUMBNAIL_PROMPT");
+  });
+
+  it("keeps non-Inedible workflows isolated with clean 3-concept text-free thumbnail prompts", () => {
+    const ghibliKit = generateSocialLaunchKit({
+      id: "ghibli-isolated-kit",
+      title: "The Lantern Keeper of Moss Valley",
+      sourceIdea: "A gentle clockmaker repairs a forgotten mountain shrine.",
+      workflowModule: "ghibli-storytelling",
+      visualStyle: "STUDIO_GHIBLI_HAND_PAINTED",
+    });
+
+    expect(ghibliKit.youtube.description).not.toContain("CineFlow");
+    expect(ghibliKit.youtube.description).not.toContain("The Shadow Alchemist");
+    expect(ghibliKit.thumbnailPrompts.landscape16x9).toContain("Strictly text-free base artwork");
+    expect(ghibliKit.concepts.OBJECT_VS_FINAL_DISH.landscape16x9).not.toBe(
+      ghibliKit.concepts.EXTREME_MACRO_TRANSFORMATION.landscape16x9,
+    );
+    expect(ghibliKit.metadataValidation.isValid).toBe(true);
   });
 });

@@ -1067,3 +1067,15 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`27` files / `148` tests passed), `npm run build` (`0` outside Windows sandbox with `23/23` static routes generated), `npm run test:e2e` (`8/8` Playwright Chromium specs passed in `19.8s` against isolated `.e2e-test.db`), `npx prisma migrate status` (`5` migrations up to date), `PRAGMA integrity_check: ok`, and 19-project / 1-series compatibility verification.
 
+## ADR-059: Configurable Episode Structures, Text-Free Thumbnail Concepts & Launch Metadata Validation
+- **Date**: 2026-11-29 · **Status**: Implemented & Verified (Mocked)
+- **Supersedes**: `ADR-043` ("DO NOT EAT THIS!" baked directly into AI image generation prompts)
+- **Context**:
+  - Creators need selectable short-form pacing structures (40s six-stage vs 20s rapid vs custom) that preserve workflow-specific `DurationPolicy` bounds, clean text-free AI thumbnail artwork decoupled from canvas typography overlays, 3 genuinely distinct thumbnail framing concepts, truthful user-confirmed credits/disclosures, and automated cross-field checks across title, description, and thumbnail prompts.
+- **Decision**:
+  1. **Configurable Episode Structures (`src/lib/workflows/inedible/structures.ts`)**: Defined Zod-validated stage blueprints (`inedible-40s-6stage`, `inedible-20s-rapid`, `custom`) with `allocateStageDurations` and `validateStructureAgainstDurationPolicy`, consumed directly by `planScenesAndClipsFromTransformation` and `generateInediblePipelineScenes` without cross-leaking into non-Inedible workflows.
+  2. **Three Distinct Text-Free Thumbnail Concepts (`launch-kit.ts`, `thumbnail/route.ts`)**: Separated base AI artwork (`OBJECT_VS_FINAL_DISH`, `EXTREME_MACRO_TRANSFORMATION`, `CHARACTER_PRESENTATION` — strictly text-free with clean headroom) from `overlayPresentation` and the HTML5 Canvas presentation layer in `LaunchKitModal.tsx`, removing legacy `GET` prompt rewrites and preserving existing `YOUTUBE_THUMBNAIL` artifacts without schema migrations.
+  3. **Truthful Credits, Disclosures & `validateLaunchMetadata`**: Removed hardcoded unrelated creator tags (`Bayashi ASMR`, `Zach Choi ASMR`) and unconfirmed studio/model credits (`CineFlow AI Studio`, etc.), making credits strictly opt-in (`confirmedCredits`), adding configurable `safetyDisclaimer` and `syntheticDisclosure` controls, and introducing `validateLaunchMetadata` to check object name, quantity, dish name, and text-free compliance across title, description, and thumbnail prompts.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`30/30` files, `161/161` tests passed using mocked providers on isolated test DB), `npm run build` (`0` exit outside Windows sandbox; `23/23` static routes), with `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
+

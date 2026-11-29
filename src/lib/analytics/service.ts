@@ -9,26 +9,103 @@ import { resolveProjectCreativeProfile } from "@/lib/workflows";
 export const EPISODE_ANALYTICS_ARTIFACT_TYPE = "EPISODE_ANALYTICS";
 
 export const RetentionPointSchema = z.object({
+  timeSeconds: z.number().min(0).max(86400).optional(),
   label: z.string().trim().min(1).max(60),
   percentRemaining: z.number().min(0).max(200),
 });
 
-export const AnalyticsMetricsSchema = z.object({
-  views: z.number().int().nonnegative().nullable().default(null),
-  subscribersGained: z.number().int().nullable().default(null),
-  shownInFeed: z.number().int().nonnegative().nullable().default(null),
-  viewedPercent: z.number().min(0).max(100).nullable().default(null),
-  swipedAwayPercent: z.number().min(0).max(100).nullable().default(null),
-  viewedCount: z.number().int().nonnegative().nullable().default(null),
-  swipedAwayCount: z.number().int().nonnegative().nullable().default(null),
-  avgViewDurationSeconds: z.number().nonnegative().nullable().default(null),
-  avgPercentageViewed: z.number().min(0).max(300).nullable().default(null),
-  audienceRetention: z.array(RetentionPointSchema).max(50).nullable().default(null),
-  retentionNotes: z.string().max(1000).nullable().default(null),
-  trafficSources: z.record(z.string(), z.number().min(0)).nullable().default(null),
-  likes: z.number().int().nonnegative().nullable().default(null),
-  comments: z.number().int().nonnegative().nullable().default(null),
-});
+export type RetentionPoint = z.infer<typeof RetentionPointSchema>;
+
+export function parseRetentionTimeSeconds(raw: string): number | null {
+  const t = raw.trim().toLowerCase();
+  if (!t) return null;
+  const secMatch = t.match(/^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?$/);
+  if (secMatch) {
+    const val = Number(secMatch[1]);
+    return Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : null;
+  }
+  const colonMatch = t.match(/^(\d+):([0-5]?\d)(?::([0-5]?\d))?$/);
+  if (colonMatch) {
+    const first = Number(colonMatch[1]);
+    const second = Number(colonMatch[2]);
+    const third = colonMatch[3] !== undefined ? Number(colonMatch[3]) : null;
+    return third !== null ? first * 3600 + second * 60 + third : first * 60 + second;
+  }
+  return null;
+}
+
+export function validateRetentionCurvePoints(points: RetentionPoint[]): string | null {
+  if (points.length === 0) return null;
+  const seenLabels = new Set<string>();
+  const seenTimes = new Set<number>();
+  let prevTime: number | null = null;
+
+  for (let i = 0; i < points.length; i += 1) {
+    const pt = points[i];
+    const normLabel = pt.label.trim().toLowerCase();
+    if (!normLabel) {
+      return `Retention point #${i + 1} is missing a time or label.`;
+    }
+    if (seenLabels.has(normLabel)) {
+      return `Duplicate retention point label "${pt.label}".`;
+    }
+    seenLabels.add(normLabel);
+
+    if (!Number.isFinite(pt.percentRemaining) || pt.percentRemaining < 0 || pt.percentRemaining > 200) {
+      return `Retention point "${pt.label}" percentage must be between 0 and 200.`;
+    }
+
+    const resolvedTime =
+      pt.timeSeconds !== undefined && Number.isFinite(pt.timeSeconds)
+        ? pt.timeSeconds
+        : parseRetentionTimeSeconds(pt.label);
+
+    if (resolvedTime !== null) {
+      if (resolvedTime < 0) {
+        return `Retention point "${pt.label}" time cannot be negative.`;
+      }
+      if (seenTimes.has(resolvedTime)) {
+        return `Duplicate retention timestamp at ${resolvedTime}s.`;
+      }
+      if (prevTime !== null && resolvedTime <= prevTime) {
+        return `Retention timestamps must be strictly increasing (${resolvedTime}s followed ${prevTime}s).`;
+      }
+      seenTimes.add(resolvedTime);
+      prevTime = resolvedTime;
+    }
+  }
+  return null;
+}
+
+export const AnalyticsMetricsSchema = z
+  .object({
+    views: z.number().int().nonnegative().nullable().default(null),
+    subscribersGained: z.number().int().nullable().default(null),
+    shownInFeed: z.number().int().nonnegative().nullable().default(null),
+    viewedPercent: z.number().min(0).max(100).nullable().default(null),
+    swipedAwayPercent: z.number().min(0).max(100).nullable().default(null),
+    viewedCount: z.number().int().nonnegative().nullable().default(null),
+    swipedAwayCount: z.number().int().nonnegative().nullable().default(null),
+    avgViewDurationSeconds: z.number().nonnegative().nullable().default(null),
+    avgPercentageViewed: z.number().min(0).max(300).nullable().default(null),
+    audienceRetention: z.array(RetentionPointSchema).max(50).nullable().default(null),
+    retentionNotes: z.string().max(1000).nullable().default(null),
+    trafficSources: z.record(z.string(), z.number().min(0)).nullable().default(null),
+    likes: z.number().int().nonnegative().nullable().default(null),
+    comments: z.number().int().nonnegative().nullable().default(null),
+  })
+  .superRefine((data, ctx) => {
+    if (data.audienceRetention && data.audienceRetention.length > 0) {
+      const err = validateRetentionCurvePoints(data.audienceRetention);
+      if (err) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["audienceRetention"],
+          message: err,
+        });
+      }
+    }
+  });
 
 export type AnalyticsMetrics = z.infer<typeof AnalyticsMetricsSchema>;
 
@@ -780,6 +857,7 @@ export type CanonicalCsvField =
   | "avgPercentageViewed"
   | "likes"
   | "comments"
+  | "audienceRetention"
   | "retentionNotes"
   | "trafficSources";
 
@@ -831,7 +909,10 @@ const HEADER_ALIAS_MAP: Record<string, CanonicalCsvField> = {
   "likes": "likes",
   "comments added": "comments",
   "comments": "comments",
-  "audience retention": "retentionNotes",
+  "audience retention": "audienceRetention",
+  "retention curve": "audienceRetention",
+  "retention points": "audienceRetention",
+  "audience retention notes": "retentionNotes",
   "retention notes": "retentionNotes",
   "traffic source": "trafficSources",
   "traffic sources": "trafficSources",
@@ -966,6 +1047,103 @@ function parseTrafficSourcesCell(raw: string): Record<string, number> | null | "
   return Object.keys(out).length > 0 ? out : null;
 }
 
+export function parseAudienceRetentionCell(raw: string): {
+  points: RetentionPoint[] | null;
+  qualitativeNote: string | null;
+  error: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "-" || trimmed === "—") {
+    return { points: null, qualitativeNote: null, error: null };
+  }
+
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsedJson = JSON.parse(trimmed);
+      if (!Array.isArray(parsedJson)) {
+        return { points: null, qualitativeNote: null, error: "Retention JSON must be an array." };
+      }
+      const pts: RetentionPoint[] = [];
+      for (const item of parsedJson) {
+        const res = RetentionPointSchema.safeParse(item);
+        if (!res.success) {
+          return {
+            points: null,
+            qualitativeNote: null,
+            error: "Invalid retention point entry in JSON array.",
+          };
+        }
+        const timeSec =
+          res.data.timeSeconds ?? parseRetentionTimeSeconds(res.data.label) ?? undefined;
+        pts.push({
+          ...(timeSec !== undefined ? { timeSeconds: timeSec } : {}),
+          label: res.data.label,
+          percentRemaining: Math.round(res.data.percentRemaining * 100) / 100,
+        });
+      }
+      const curveErr = validateRetentionCurvePoints(pts);
+      if (curveErr) return { points: null, qualitativeNote: null, error: curveErr };
+      return { points: pts.length > 0 ? pts : null, qualitativeNote: null, error: null };
+    } catch {
+      return { points: null, qualitativeNote: null, error: "Malformed JSON in audience retention." };
+    }
+  }
+
+  // Parse delimited points like "0s:100%; 3s:84%; 15s:66%" or "0:00=100; 0:20=62"
+  const segments = trimmed.split(/[;|]/).map((s) => s.trim()).filter(Boolean);
+  const looksStructured = segments.some((seg) => /=|\b\d+(?:\.\d+)?\s*s?\s*:/.test(seg) || /^\d+:\d{2}\s*:/.test(seg));
+
+  if (!looksStructured) {
+    // Plain qualitative text note in the "Audience retention" column
+    return { points: null, qualitativeNote: trimmed.slice(0, 1000), error: null };
+  }
+
+  const pts: RetentionPoint[] = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const sepMatch = seg.match(/^(.+?)\s*(?:=|:(?!\d{2}\s*(?:$|[=:])))\s*(.*)$/);
+    const eqIdx = seg.indexOf("=");
+    const labelPart =
+      eqIdx > 0
+        ? seg.slice(0, eqIdx).trim()
+        : sepMatch
+          ? sepMatch[1].trim()
+          : "";
+    const valPart =
+      eqIdx > 0
+        ? seg.slice(eqIdx + 1).trim()
+        : sepMatch
+          ? sepMatch[2].trim()
+          : "";
+
+    if (!labelPart || !valPart) {
+      return {
+        points: null,
+        qualitativeNote: null,
+        error: `Incomplete retention point "${seg}" (expected "<time>:<percent>", e.g. "0s:100%").`,
+      };
+    }
+    const pct = parseNumericCell(valPart);
+    if (pct === null || Number.isNaN(pct)) {
+      return {
+        points: null,
+        qualitativeNote: null,
+        error: `Invalid retention percentage in "${seg}".`,
+      };
+    }
+    const timeSec = parseRetentionTimeSeconds(labelPart);
+    pts.push({
+      ...(timeSec !== null ? { timeSeconds: timeSec } : {}),
+      label: labelPart.slice(0, 60),
+      percentRemaining: Math.round(pct * 100) / 100,
+    });
+  }
+
+  const curveErr = validateRetentionCurvePoints(pts);
+  if (curveErr) return { points: null, qualitativeNote: null, error: curveErr };
+  return { points: pts.length > 0 ? pts : null, qualitativeNote: null, error: null };
+}
+
 export interface CsvEpisodeCandidate {
   projectId: string;
   title: string;
@@ -1081,6 +1259,16 @@ export function previewAnalyticsCsv(
         videoTitle = cell || null;
       } else if (field === "publishedAt") {
         publishedAt = cell || null;
+      } else if (field === "audienceRetention") {
+        const ret = parseAudienceRetentionCell(cell);
+        if (ret.error) {
+          validationErrors.push(ret.error);
+        } else {
+          if (ret.points) metrics.audienceRetention = ret.points;
+          if (ret.qualitativeNote && !metrics.retentionNotes) {
+            metrics.retentionNotes = ret.qualitativeNote;
+          }
+        }
       } else if (field === "retentionNotes") {
         metrics.retentionNotes = cell ? cell.slice(0, 1000) : null;
       } else if (field === "trafficSources") {

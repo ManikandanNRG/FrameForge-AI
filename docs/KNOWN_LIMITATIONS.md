@@ -39,7 +39,8 @@
   - Uploading large external master files (`<= 500MB`) buffers the multipart `File` into Node memory during `POST /production-tracking/master-import` rather than streaming chunks via a local companion daemon.
 - **Phase 7 analytics ingestion & originality comparison boundaries.**
   - Direct YouTube Analytics API OAuth synchronization is not enabled; YouTube metrics are entered manually or imported via YouTube Studio CSV preview/commit.
-  - Originality checks use deterministic token and structured-artifact similarity across up to `50` series episodes or `25` recent same-workflow standalone projects (`MAX_STANDALONE_COMPARISON_PEERS`) without paid LLM calls; historical episodes missing `TRANSFORMATION_DESIGN` rely on title/idea/scene summaries and report `INSUFFICIENT_DATA` where structured mappings are absent.
-  - `Audience retention` curve points (`audienceRetention[]`) are supported in API schemas/persistence while the UI form captures `retentionNotes` text for creator simplicity.
+  - Originality checks use deterministic token and structured-artifact similarity across up to `50` most-recent series episodes or `25` most-recent same-workflow standalone projects (`MAX_SERIES_COMPARISON_PEERS` / `MAX_STANDALONE_COMPARISON_PEERS`, scanning up to `250` owner project headers first so unrelated workflows do not crowd out matching standalone history); truncated comparison sets report `PARTIAL_COVERAGE` (`isCoverageTruncated: true`, `excludedEpisodeCount > 0`) instead of `DISTINCTIVE`. Historical episodes missing `TRANSFORMATION_DESIGN` rely on title/idea/scene summaries and report `INSUFFICIENT_DATA` (`coverageStatus: "NO_HISTORY"` / `"SPARSE_DATA"`) where structured mappings are absent.
+  - Structured `audienceRetention[]` points (with monotonic timestamp, range, and duplicate validation) and qualitative `retentionNotes` are both supported in UI and CSV import (`"0s:100%; 15s:68%"`); raw second-by-second YouTube Studio chart export files are summarized by sampled retention checkpoints (`<= 50` points per episode).
+
 
 

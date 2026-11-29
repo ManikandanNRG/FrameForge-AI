@@ -304,4 +304,138 @@ describe("Phase 7 — Originality & Analytics API Contract", () => {
     );
     expect(forbiddenSeries.status).toBe(403);
   });
+
+  it("validates structured audienceRetention API payloads and handles standalone workflow filtering & >25 truncation coverage", async () => {
+    const tempIds: string[] = [];
+    const tempUser = await prisma.user.upsert({
+      where: { email: "phase7-coverage-owner@local" },
+      update: {},
+      create: { email: "phase7-coverage-owner@local", displayName: "Coverage Owner" },
+    });
+    mockAuth.userId = tempUser.id;
+
+    try {
+      // Seed 26 unrelated ghibli standalone projects (updated most recently) plus 27 distinct inedible projects
+      // Only create 28 records total cleanly to test BOTH non-crowding AND >25 truncation!
+      const ghibliRows = await Promise.all(
+        Array.from({ length: 26 }, (_, idx) =>
+          prisma.project.create({
+            data: {
+              ownerId: tempUser.id,
+              title: `Ghibli Shrine Story ${idx + 1}`,
+              sourceIdea: `Quiet mountain fox journey ${idx + 1}`,
+              workflowModule: "ghibli-storytelling",
+              visualStyle: "GHIBLI_ANIME",
+            },
+          }),
+        ),
+      );
+      ghibliRows.forEach((p) => tempIds.push(p.id));
+
+      // Create 26 distinct Inedible standalone peers + 1 target Inedible project (27 eligible total -> >25 cap!)
+      const inedibleTarget = await prisma.project.create({
+        data: {
+          ownerId: tempUser.id,
+          title: "Obsidian Kaleidoscope Sorbet",
+          sourceIdea: "Stained glass kaleidoscope into sorbet crystals",
+          workflowModule: "inedible-kitchen",
+          visualStyle: "CULINARY_MACRO_ASMR",
+          dialogueMode: "PURE_ASMR_FOLEY",
+        },
+      });
+      tempIds.push(inedibleTarget.id);
+      await prisma.scene.create({
+        data: {
+          projectId: inedibleTarget.id,
+          sceneNumber: 1,
+          heading: "HOOK",
+          actionSummary: "Diamond cutter splits optical kaleidoscope prism tube",
+        },
+      });
+
+      for (let i = 0; i < 26; i += 1) {
+        const peer = await prisma.project.create({
+          data: {
+            ownerId: tempUser.id,
+            title: `Distinct Artifact ${i + 1} Soup ${i * 17}`,
+            sourceIdea: `Antique brass barometer widget ${i} dish`,
+            workflowModule: "inedible-kitchen",
+            visualStyle: "CULINARY_MACRO_ASMR",
+            dialogueMode: "PURE_ASMR_FOLEY",
+          },
+        });
+        tempIds.push(peer.id);
+        await prisma.scene.create({
+          data: {
+            projectId: peer.id,
+            sceneNumber: 1,
+            heading: "HOOK",
+            actionSummary: `Unique lathe engraving pass number ${i * 19} across alloy bar`,
+          },
+        });
+      }
+
+      // 1. Originality GET must filter Ghibli out FIRST, compare top 25 Inedible peers out of 26 eligible,
+      // and NEVER report definitive DISTINCTIVE (must return PARTIAL_COVERAGE + truncation fields)
+      const origRes = await getOriginality(
+        new NextRequest(`http://localhost/api/projects/${inedibleTarget.id}/originality`),
+        { params: Promise.resolve({ projectId: inedibleTarget.id }) },
+      );
+      expect(origRes.status).toBe(200);
+      const origJson = await origRes.json();
+      const live = origJson.data.liveEvaluation;
+      expect(live.comparisonScope).toBe("OWNER_WORKFLOW");
+      expect(live.comparedEpisodeCount).toBe(25);
+      expect(live.totalEligibleInScope).toBe(26);
+      expect(live.excludedEpisodeCount).toBe(1);
+      expect(live.isCoverageTruncated).toBe(true);
+      expect(live.coverageStatus).toBe("TRUNCATED");
+      expect(live.overallStatus).toBe("PARTIAL_COVERAGE");
+      expect(live.overallStatus).not.toBe("DISTINCTIVE");
+
+      // 2. Reject out-of-order audienceRetention[] with 422, accept valid sorted retention curve
+      const badRetention = await postProjectAnalytics(
+        new NextRequest(`http://localhost/api/projects/${inedibleTarget.id}/analytics`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            metrics: {
+              views: 5000,
+              audienceRetention: [
+                { timeSeconds: 15, label: "15s", percentRemaining: 70 },
+                { timeSeconds: 5, label: "5s", percentRemaining: 88 },
+              ],
+            },
+          }),
+        }),
+        { params: Promise.resolve({ projectId: inedibleTarget.id }) },
+      );
+      expect(badRetention.status).toBe(422);
+
+      const goodRetention = await postProjectAnalytics(
+        new NextRequest(`http://localhost/api/projects/${inedibleTarget.id}/analytics`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            metrics: {
+              views: 5000,
+              audienceRetention: [
+                { timeSeconds: 0, label: "0s", percentRemaining: 100 },
+                { timeSeconds: 15, label: "15s", percentRemaining: 72 },
+              ],
+              retentionNotes: "Good hook hold",
+            },
+          }),
+        }),
+        { params: Promise.resolve({ projectId: inedibleTarget.id }) },
+      );
+      expect(goodRetention.status).toBe(200);
+      const goodJson = await goodRetention.json();
+      expect(goodJson.data.document.current.metrics.audienceRetention).toHaveLength(2);
+      expect(goodJson.data.document.current.metrics.retentionNotes).toBe("Good hook hold");
+    } finally {
+      await prisma.project.deleteMany({ where: { id: { in: tempIds } } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { id: tempUser.id } }).catch(() => {});
+    }
+  });
 });

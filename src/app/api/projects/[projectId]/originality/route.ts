@@ -3,9 +3,8 @@ import { apiHandler } from "@/lib/api/handler";
 import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
-import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import {
-  evaluateEpisodeOriginality,
+  evaluateProjectOriginalityLive,
   loadSavedOriginalityReport,
   ORIGINALITY_REPORT_ARTIFACT_TYPE,
   runAndSaveOriginalityCheckTx,
@@ -28,29 +27,9 @@ export const GET = apiHandler(async (_req, ctx) => {
   if (!project) throw notFound("Project not found");
   if (project.ownerId !== ownerId) throw forbidden();
 
-  const [{ report: savedReport, versionNumber }, targetWithData, auditEvents] = await Promise.all([
+  const [{ report: savedReport, versionNumber }, liveEvaluation, auditEvents] = await Promise.all([
     loadSavedOriginalityReport(project.id),
-    prisma.project.findUniqueOrThrow({
-      where: { id: project.id },
-      include: {
-        scenes: {
-          orderBy: { sceneNumber: "asc" },
-          select: { sceneNumber: true, heading: true, actionSummary: true },
-        },
-        storyArtifacts: {
-          where: {
-            artifactType: { in: ["TRANSFORMATION_DESIGN", "LOGLINE", "YOUTUBE_THUMBNAIL"] },
-          },
-          include: {
-            versions: {
-              orderBy: { versionNumber: "desc" },
-              take: 1,
-              select: { contentJson: true, contentText: true },
-            },
-          },
-        },
-      },
-    }),
+    evaluateProjectOriginalityLive(project.id),
     prisma.auditEvent.findMany({
       where: {
         projectId: project.id,
@@ -60,49 +39,6 @@ export const GET = apiHandler(async (_req, ctx) => {
       take: 10,
     }),
   ]);
-
-  const { module } = resolveProjectCreativeProfile(targetWithData);
-  const comparisonScope: "SERIES" | "OWNER_WORKFLOW" = targetWithData.seriesId
-    ? "SERIES"
-    : "OWNER_WORKFLOW";
-
-  const peerRows = await prisma.project.findMany({
-    where: targetWithData.seriesId
-      ? { seriesId: targetWithData.seriesId, id: { not: targetWithData.id } }
-      : { ownerId: targetWithData.ownerId, id: { not: targetWithData.id } },
-    orderBy: [{ episodeNumber: "asc" }, { updatedAt: "desc" }],
-    take: targetWithData.seriesId ? 50 : 25,
-    include: {
-      scenes: {
-        orderBy: { sceneNumber: "asc" },
-        select: { sceneNumber: true, heading: true, actionSummary: true },
-      },
-      storyArtifacts: {
-        where: {
-          artifactType: { in: ["TRANSFORMATION_DESIGN", "LOGLINE", "YOUTUBE_THUMBNAIL"] },
-        },
-        include: {
-          versions: {
-            orderBy: { versionNumber: "desc" },
-            take: 1,
-            select: { contentJson: true, contentText: true },
-          },
-        },
-      },
-    },
-  });
-
-  const peers = peerRows
-    .map((r) => ({ ...r, artifacts: r.storyArtifacts }))
-    .filter((p) =>
-      targetWithData.seriesId ? true : resolveProjectCreativeProfile(p).module.id === module.id,
-    );
-
-  const liveEvaluation = evaluateEpisodeOriginality({
-    target: { ...targetWithData, artifacts: targetWithData.storyArtifacts },
-    peers,
-    comparisonScope,
-  });
 
   return {
     savedReport,

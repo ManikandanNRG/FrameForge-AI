@@ -9,11 +9,113 @@ import {
   FileSpreadsheet,
   History,
   Info,
+  Plus,
   RefreshCw,
   Save,
+  Trash2,
   TrendingUp,
   Upload,
 } from "lucide-react";
+
+interface RetentionDraftRow {
+  timeInput: string;
+  percentInput: string;
+}
+
+interface ParsedRetentionPoint {
+  timeSeconds?: number;
+  label: string;
+  percentRemaining: number;
+}
+
+function parseClientRetentionTime(raw: string): number | null {
+  const t = raw.trim().toLowerCase();
+  if (!t) return null;
+  const secMatch = t.match(/^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)?$/);
+  if (secMatch) {
+    const val = Number(secMatch[1]);
+    return Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : null;
+  }
+  const colonMatch = t.match(/^(\d+):([0-5]?\d)(?::([0-5]?\d))?$/);
+  if (colonMatch) {
+    const first = Number(colonMatch[1]);
+    const second = Number(colonMatch[2]);
+    const third = colonMatch[3] !== undefined ? Number(colonMatch[3]) : null;
+    return third !== null ? first * 3600 + second * 60 + third : first * 60 + second;
+  }
+  return null;
+}
+
+function buildValidatedRetentionCurve(rows: RetentionDraftRow[]): {
+  points: ParsedRetentionPoint[] | null;
+  error: string | null;
+} {
+  const nonEmpty = rows.filter(
+    (r) => r.timeInput.trim().length > 0 || r.percentInput.trim().length > 0,
+  );
+  if (nonEmpty.length === 0) return { points: null, error: null };
+
+  const points: ParsedRetentionPoint[] = [];
+  const seenLabels = new Set<string>();
+  const seenTimes = new Set<number>();
+  let prevTime: number | null = null;
+
+  for (let i = 0; i < nonEmpty.length; i += 1) {
+    const row = nonEmpty[i];
+    const label = row.timeInput.trim();
+    const pctStr = row.percentInput.trim();
+    if (!label || !pctStr) {
+      return {
+        points: null,
+        error: `Retention row #${i + 1} is incomplete (both time and % remaining are required).`,
+      };
+    }
+    const normLabel = label.toLowerCase();
+    if (seenLabels.has(normLabel)) {
+      return { points: null, error: `Duplicate retention time "${label}".` };
+    }
+    seenLabels.add(normLabel);
+
+    const pct = Number(pctStr.replace(/%$/, ""));
+    if (!Number.isFinite(pct) || pct < 0 || pct > 200) {
+      return {
+        points: null,
+        error: `Retention percentage at "${label}" must be between 0 and 200.`,
+      };
+    }
+
+    const timeSec = parseClientRetentionTime(label);
+    if (timeSec !== null) {
+      if (seenTimes.has(timeSec)) {
+        return { points: null, error: `Duplicate retention timestamp at ${timeSec}s.` };
+      }
+      if (prevTime !== null && timeSec <= prevTime) {
+        return {
+          points: null,
+          error: `Retention timestamps must increase monotonically (${timeSec}s came after ${prevTime}s).`,
+        };
+      }
+      seenTimes.add(timeSec);
+      prevTime = timeSec;
+    }
+
+    points.push({
+      ...(timeSec !== null ? { timeSeconds: timeSec } : {}),
+      label,
+      percentRemaining: Math.round(pct * 100) / 100,
+    });
+  }
+
+  return { points, error: null };
+}
+
+function summarizeRetention(points: ParsedRetentionPoint[] | null | undefined): string {
+  if (!points || points.length === 0) return "—";
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (points.length === 1) return `${first.label}: ${first.percentRemaining}%`;
+  return `${first.label}: ${first.percentRemaining}% → ${last.label}: ${last.percentRemaining}% (${points.length} pts)`;
+}
 
 interface MetricsFormState {
   views: string;
@@ -108,6 +210,7 @@ export function AnalyticsAndComparisonHub({
   const [dimensions, setDimensions] = useState<any>(null);
   const [comparison, setComparison] = useState<any>(null);
   const [form, setForm] = useState<MetricsFormState>(emptyFormState);
+  const [retentionRows, setRetentionRows] = useState<RetentionDraftRow[]>([]);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [needsOverwritePrompt, setNeedsOverwritePrompt] = useState(false);
 
@@ -173,6 +276,17 @@ export function AnalyticsAndComparisonHub({
           recordedTitle: md.recordedTitle || "",
           notes: md.notes || "",
         });
+        setRetentionRows(
+          Array.isArray(m.audienceRetention)
+            ? m.audienceRetention.map((pt: any) => ({
+                timeInput: pt.label || (pt.timeSeconds != null ? `${pt.timeSeconds}s` : ""),
+                percentInput:
+                  pt.percentRemaining !== null && pt.percentRemaining !== undefined
+                    ? String(pt.percentRemaining)
+                    : "",
+              }))
+            : [],
+        );
       }
     } finally {
       setLoading(false);
@@ -184,11 +298,17 @@ export function AnalyticsAndComparisonHub({
   }, [projectId]);
 
   async function saveManualMetrics(forceOverwrite = false) {
-    setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     setNeedsOverwritePrompt(false);
 
+    const validatedRetention = buildValidatedRetentionCurve(retentionRows);
+    if (validatedRetention.error) {
+      setErrorMsg(validatedRetention.error);
+      return;
+    }
+
+    setBusy(true);
     try {
       const payload = {
         metrics: {
@@ -201,7 +321,7 @@ export function AnalyticsAndComparisonHub({
           swipedAwayCount: null,
           avgViewDurationSeconds: toOptNum(String(form.avgViewDurationSeconds)),
           avgPercentageViewed: toOptNum(String(form.avgPercentageViewed)),
-          audienceRetention: null,
+          audienceRetention: validatedRetention.points,
           retentionNotes: form.retentionNotes.trim() || null,
           trafficSources: parseTrafficInput(form.trafficSourcesText),
           likes: toOptInt(String(form.likes)),
@@ -261,6 +381,7 @@ export function AnalyticsAndComparisonHub({
         return;
       }
       setForm(emptyFormState());
+      setRetentionRows([]);
       setSuccessMsg("Active analytics archived. Historical versions and audit logs remain preserved.");
       await loadAll();
     } finally {
@@ -577,6 +698,93 @@ export function AnalyticsAndComparisonHub({
               </label>
             </div>
 
+            {/* Structured Audience Retention Curve */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-slate-800 block">
+                    Structured Audience Retention Curve
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Add timestamp &amp; % remaining points in ascending order (e.g. 0s → 100%, 3s → 82%, 30s → 54%).
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRetentionRows([...retentionRows, { timeInput: "", percentInput: "" }])
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[11px] font-bold text-slate-800"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Add Retention Point</span>
+                </button>
+              </div>
+
+              {retentionRows.length === 0 ? (
+                <p className="text-[11px] text-slate-500 italic">
+                  No structured retention points recorded yet (preserved as unrecorded/null, never zero).
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {retentionRows.map((row, idx) => {
+                    const pctVal = Number(row.percentInput);
+                    const barWidth =
+                      row.percentInput.trim() && Number.isFinite(pctVal) && pctVal >= 0
+                        ? Math.min(100, pctVal)
+                        : 0;
+                    return (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          aria-label={`Retention time point ${idx + 1}`}
+                          value={row.timeInput}
+                          onChange={(e) => {
+                            const next = [...retentionRows];
+                            next[idx] = { ...next[idx], timeInput: e.target.value };
+                            setRetentionRows(next);
+                          }}
+                          placeholder="e.g. 0s or 0:15"
+                          className="col-span-4 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                        />
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          max={200}
+                          aria-label={`Retention percent point ${idx + 1}`}
+                          value={row.percentInput}
+                          onChange={(e) => {
+                            const next = [...retentionRows];
+                            next[idx] = { ...next[idx], percentInput: e.target.value };
+                            setRetentionRows(next);
+                          }}
+                          placeholder="% remaining (0–200)"
+                          className="col-span-3 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-mono"
+                        />
+                        <div className="col-span-4 h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                          <div
+                            className="h-full bg-blue-600 transition-all"
+                            style={{ width: `${barWidth}%` }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remove retention point ${idx + 1}`}
+                          onClick={() =>
+                            setRetentionRows(retentionRows.filter((_, i) => i !== idx))
+                          }
+                          className="col-span-1 p-1 text-slate-400 hover:text-rose-600 flex justify-end"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
                 <span className="font-semibold text-slate-700 block">
@@ -838,6 +1046,9 @@ export function AnalyticsAndComparisonHub({
                             <td className="py-2 pr-3 font-mono text-[11px] text-slate-600">
                               {row.metrics.views ?? "—"} views · {row.metrics.viewedPercent ?? "—"}% viewed ·{" "}
                               {row.metrics.likes ?? "—"} likes
+                              {row.metrics.audienceRetention?.length
+                                ? ` · ${row.metrics.audienceRetention.length} retention pts`
+                                : ""}
                             </td>
                             <td className="py-2 pr-3">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 border border-slate-200">
@@ -1057,6 +1268,7 @@ export function AnalyticsAndComparisonHub({
                     <th className="py-2 pr-3">Views</th>
                     <th className="py-2 pr-3">Viewed %</th>
                     <th className="py-2 pr-3">Avg % Viewed</th>
+                    <th className="py-2 pr-3">Retention Curve</th>
                     <th className="py-2 pr-3">Likes</th>
                     <th className="py-2 pr-3">Hook / Thumbnail</th>
                     <th className="py-2">Duration</th>
@@ -1079,6 +1291,9 @@ export function AnalyticsAndComparisonHub({
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {formatNullableMetric(ep.analytics?.metrics?.avgPercentageViewed, "%")}
+                      </td>
+                      <td className="py-2 pr-3 font-mono text-[11px] text-slate-700">
+                        {summarizeRetention(ep.analytics?.metrics?.audienceRetention)}
                       </td>
                       <td className="py-2 pr-3 font-mono">
                         {formatNullableMetric(ep.analytics?.metrics?.likes)}

@@ -8,9 +8,17 @@ export const ORIGINALITY_REPORT_ARTIFACT_TYPE = "ORIGINALITY_REPORT";
 
 export const ORIGINALITY_STATUSES = [
   "DISTINCTIVE",
+  "PARTIAL_COVERAGE",
   "POTENTIAL_OVERLAP",
   "NEEDS_REVIEW",
   "INSUFFICIENT_DATA",
+] as const;
+
+export const COVERAGE_STATUSES = [
+  "NO_HISTORY",
+  "SPARSE_DATA",
+  "COMPLETE",
+  "TRUNCATED",
 ] as const;
 
 export type OriginalityStatus = (typeof ORIGINALITY_STATUSES)[number];
@@ -42,6 +50,11 @@ export const OriginalityReportSchema = z.object({
   workflowModule: z.string().min(1),
   comparisonScope: z.enum(["SERIES", "OWNER_WORKFLOW"]),
   comparedEpisodeCount: z.number().int().nonnegative(),
+  totalEligibleInScope: z.number().int().nonnegative().default(0),
+  excludedEpisodeCount: z.number().int().nonnegative().default(0),
+  isCoverageTruncated: z.boolean().default(false),
+  comparisonLimit: z.number().int().positive().default(50),
+  coverageStatus: z.enum(COVERAGE_STATUSES).default("COMPLETE"),
   overallStatus: z.enum(ORIGINALITY_STATUSES),
   evaluatedAt: z.string(),
   checks: z.array(OriginalityCheckItemSchema),
@@ -307,6 +320,8 @@ export function evaluateEpisodeOriginality(params: {
   target: OriginalityEpisodeInput;
   peers: OriginalityEpisodeInput[];
   comparisonScope: "SERIES" | "OWNER_WORKFLOW";
+  totalEligibleInScope?: number;
+  comparisonLimit?: number;
 }): OriginalityReport {
   const targetSignals = extractSignals(params.target);
   const peerPairs = params.peers
@@ -485,29 +500,55 @@ export function evaluateEpisodeOriginality(params: {
     }),
   );
 
-  // Determine overall review status deterministically & transparently
+  // Determine overall review status and comparison coverage deterministically
   const hasOverlap = checks.some((c) => c.status === "POTENTIAL_OVERLAP");
   const hasNeedsReview = checks.some((c) => c.status === "NEEDS_REVIEW");
   const allInsufficient = checks.every((c) => c.status === "INSUFFICIENT_DATA");
-  const distinctiveCount = checks.filter((c) => c.status === "DISTINCTIVE").length;
+  const comparisonLimit =
+    params.comparisonLimit ??
+    (params.comparisonScope === "SERIES"
+      ? MAX_SERIES_COMPARISON_PEERS
+      : MAX_STANDALONE_COMPARISON_PEERS);
+  const totalEligibleInScope = Math.max(
+    peerPairs.length,
+    params.totalEligibleInScope ?? peerPairs.length,
+  );
+  const excludedEpisodeCount = Math.max(0, totalEligibleInScope - peerPairs.length);
+  const isCoverageTruncated = excludedEpisodeCount > 0;
+
+  let coverageStatus: (typeof COVERAGE_STATUSES)[number];
+  if (totalEligibleInScope === 0) {
+    coverageStatus = "NO_HISTORY";
+  } else if (isCoverageTruncated) {
+    coverageStatus = "TRUNCATED";
+  } else if (allInsufficient) {
+    coverageStatus = "SPARSE_DATA";
+  } else {
+    coverageStatus = "COMPLETE";
+  }
 
   let overallStatus: OriginalityStatus;
-  if (hasOverlap) {
+  if (totalEligibleInScope === 0 || peerPairs.length === 0 || allInsufficient) {
+    overallStatus = "INSUFFICIENT_DATA";
+  } else if (hasOverlap) {
     overallStatus = "POTENTIAL_OVERLAP";
   } else if (hasNeedsReview) {
     overallStatus = "NEEDS_REVIEW";
-  } else if (allInsufficient || (peerPairs.length === 0 && distinctiveCount === 0)) {
-    overallStatus = "INSUFFICIENT_DATA";
-  } else if (peerPairs.length === 0) {
-    overallStatus = "INSUFFICIENT_DATA";
+  } else if (isCoverageTruncated) {
+    // Never declare definitive DISTINCTIVE when relevant older episodes were excluded by cap
+    overallStatus = "PARTIAL_COVERAGE";
   } else {
     overallStatus = "DISTINCTIVE";
   }
 
   const warnings: string[] = [];
-  if (peerPairs.length === 0) {
+  if (totalEligibleInScope === 0) {
     warnings.push(
       "No prior episodes found in this series or workflow scope — cross-episode overlap could not be verified yet.",
+    );
+  } else if (isCoverageTruncated) {
+    warnings.push(
+      `Comparison coverage truncated: evaluated ${peerPairs.length} most recent of ${totalEligibleInScope} eligible episodes (${excludedEpisodeCount} excluded by ${comparisonLimit}-item cap); full distinctness cannot be confirmed.`,
     );
   }
   for (const ch of checks) {
@@ -526,6 +567,11 @@ export function evaluateEpisodeOriginality(params: {
     workflowModule: targetSignals.workflowModule,
     comparisonScope: params.comparisonScope,
     comparedEpisodeCount: peerPairs.length,
+    totalEligibleInScope,
+    excludedEpisodeCount,
+    isCoverageTruncated,
+    comparisonLimit,
+    coverageStatus,
     overallStatus,
     evaluatedAt: new Date().toISOString(),
     checks,
@@ -536,12 +582,16 @@ export function evaluateEpisodeOriginality(params: {
   };
 }
 
-const MAX_STANDALONE_COMPARISON_PEERS = 25;
+export const MAX_SERIES_COMPARISON_PEERS = 50;
+export const MAX_STANDALONE_COMPARISON_PEERS = 25;
+const STANDALONE_HEADER_SCAN_LIMIT = 250;
 
 async function loadTargetAndComparablePeers(projectId: string): Promise<{
   target: OriginalityEpisodeInput;
   peers: OriginalityEpisodeInput[];
   comparisonScope: "SERIES" | "OWNER_WORKFLOW";
+  totalEligibleInScope: number;
+  comparisonLimit: number;
 }> {
   const selectFields = {
     id: true,
@@ -591,22 +641,6 @@ async function loadTargetAndComparablePeers(projectId: string): Promise<{
     ? "SERIES"
     : "OWNER_WORKFLOW";
 
-  // Bounded query: either siblings in same Series or up to MAX_STANDALONE_COMPARISON_PEERS same-owner projects
-  const peerRows = await prisma.project.findMany({
-    where: targetRow.seriesId
-      ? {
-          seriesId: targetRow.seriesId,
-          id: { not: targetRow.id },
-        }
-      : {
-          ownerId: targetRow.ownerId,
-          id: { not: targetRow.id },
-        },
-    orderBy: [{ episodeNumber: "asc" }, { updatedAt: "desc" }],
-    take: targetRow.seriesId ? 50 : MAX_STANDALONE_COMPARISON_PEERS,
-    select: selectFields,
-  });
-
   const mapRow = (row: typeof targetRow): OriginalityEpisodeInput => ({
     ...row,
     artifacts: row.storyArtifacts.map((a) => ({
@@ -615,18 +649,87 @@ async function loadTargetAndComparablePeers(projectId: string): Promise<{
     })),
   });
 
-  const mappedPeers = peerRows
-    .map(mapRow)
-    .filter((p) => {
-      if (targetRow.seriesId) return true;
-      return resolveProjectCreativeProfile(p).module.id === module.id;
-    });
+  if (targetRow.seriesId) {
+    const [totalEligibleInScope, peerRows] = await Promise.all([
+      prisma.project.count({
+        where: { seriesId: targetRow.seriesId, id: { not: targetRow.id } },
+      }),
+      prisma.project.findMany({
+        where: { seriesId: targetRow.seriesId, id: { not: targetRow.id } },
+        orderBy: [{ episodeNumber: "desc" }, { updatedAt: "desc" }, { id: "desc" }],
+        take: MAX_SERIES_COMPARISON_PEERS,
+        select: selectFields,
+      }),
+    ]);
+
+    return {
+      target: mapRow(targetRow),
+      peers: peerRows.map(mapRow),
+      comparisonScope,
+      totalEligibleInScope,
+      comparisonLimit: MAX_SERIES_COMPARISON_PEERS,
+    };
+  }
+
+  // Standalone workflow scope: scan lightweight headers first so non-matching workflows
+  // cannot crowd out relevant same-workflow history, then load full details only for top 25 IDs.
+  const ownerHeaders = await prisma.project.findMany({
+    where: { ownerId: targetRow.ownerId, id: { not: targetRow.id } },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    take: STANDALONE_HEADER_SCAN_LIMIT,
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      sourceIdea: true,
+      genre: true,
+      tone: true,
+      visualStyle: true,
+      dialogueMode: true,
+      targetRuntime: true,
+      aspectRatio: true,
+      studioEnvironment: true,
+      chefWardrobeOverride: true,
+      workflowModule: true,
+      creativeProfileJson: true,
+    },
+  });
+
+  const matchingIds = ownerHeaders
+    .filter((p) => resolveProjectCreativeProfile(p).module.id === module.id)
+    .map((p) => p.id);
+
+  const selectedIds = matchingIds.slice(0, MAX_STANDALONE_COMPARISON_PEERS);
+  const peerRows =
+    selectedIds.length > 0
+      ? await prisma.project.findMany({
+          where: { id: { in: selectedIds } },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          select: selectFields,
+        })
+      : [];
 
   return {
     target: mapRow(targetRow),
-    peers: mappedPeers,
+    peers: peerRows.map(mapRow),
     comparisonScope,
+    totalEligibleInScope: matchingIds.length,
+    comparisonLimit: MAX_STANDALONE_COMPARISON_PEERS,
   };
+}
+
+export async function evaluateProjectOriginalityLive(
+  projectId: string,
+): Promise<OriginalityReport> {
+  const { target, peers, comparisonScope, totalEligibleInScope, comparisonLimit } =
+    await loadTargetAndComparablePeers(projectId);
+  return evaluateEpisodeOriginality({
+    target,
+    peers,
+    comparisonScope,
+    totalEligibleInScope,
+    comparisonLimit,
+  });
 }
 
 export async function loadSavedOriginalityReport(projectId: string): Promise<{
@@ -660,12 +763,7 @@ export async function runAndSaveOriginalityCheckTx(params: {
   userId: string;
   expectedVersionNumber?: number;
 }): Promise<{ report: OriginalityReport; versionNumber: number }> {
-  const { target, peers, comparisonScope } = await loadTargetAndComparablePeers(params.projectId);
-  const report = evaluateEpisodeOriginality({
-    target,
-    peers,
-    comparisonScope,
-  });
+  const report = await evaluateProjectOriginalityLive(params.projectId);
 
   let attempt = 0;
   while (attempt < 3) {

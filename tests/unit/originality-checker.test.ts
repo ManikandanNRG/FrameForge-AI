@@ -300,5 +300,92 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
     expect(report.checks.some((c) => c.checkKey === "OBJECT_SELECTION")).toBe(false);
     expect(report.checks.some((c) => c.checkKey === "PREMISE_CONCEPT")).toBe(true);
     expect(report.overallStatus).toBe("DISTINCTIVE");
+    expect(report.coverageStatus).toBe("COMPLETE");
+    expect(report.isCoverageTruncated).toBe(false);
+  });
+
+  it("never reports DISTINCTIVE when relevant history was excluded (PARTIAL_COVERAGE vs INSUFFICIENT_DATA)", () => {
+    const prevEp = makeInedibleEpisode({
+      id: "ep-1",
+      title: "Copper Kettle Ramen",
+      scenes: [
+        { sceneNumber: 1, heading: "HOOK", actionSummary: "Torque wrench bends copper kettle spout" },
+        { sceneNumber: 2, heading: "FINAL", actionSummary: "Amber kettle broth reveal" },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Antique Copper Kettle" },
+                components: [{ id: "c1", name: "Patina Spout" }],
+                fictionalIngredients: [
+                  { sourceComponentIds: ["c1"], name: "Spun Copper Strands", transformationMethod: "Wire drawing lathe" },
+                ],
+                finalDish: { name: "Oxide Saffron Ramen" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const targetEp = makeInedibleEpisode({
+      id: "ep-55",
+      episodeNumber: 55,
+      title: "Porcelain Typewriter Risotto",
+      scenes: [
+        { sceneNumber: 1, heading: "HOOK", actionSummary: "Carriage bell snap slices porcelain keys cleanly" },
+        { sceneNumber: 2, heading: "FINAL", actionSummary: "Pearlescent ceramic ink risotto reveal" },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Porcelain Typewriter" },
+                components: [{ id: "c1", name: "Ceramic Letter Stems" }],
+                fictionalIngredients: [
+                  { sourceComponentIds: ["c1"], name: "Ivory Risotto Grains", transformationMethod: "Porcelain roller shatter" },
+                ],
+                finalDish: { name: "Monochrome Ink Risotto" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const truncatedReport = evaluateEpisodeOriginality({
+      target: targetEp,
+      peers: [prevEp],
+      comparisonScope: "SERIES",
+      totalEligibleInScope: 62,
+      comparisonLimit: 50,
+    });
+
+    expect(truncatedReport.overallStatus).toBe("PARTIAL_COVERAGE");
+    expect(truncatedReport.overallStatus).not.toBe("DISTINCTIVE");
+    expect(truncatedReport.coverageStatus).toBe("TRUNCATED");
+    expect(truncatedReport.isCoverageTruncated).toBe(true);
+    expect(truncatedReport.comparedEpisodeCount).toBe(1);
+    expect(truncatedReport.totalEligibleInScope).toBe(62);
+    expect(truncatedReport.excludedEpisodeCount).toBe(61);
+    expect(truncatedReport.warnings[0]).toMatch(/Comparison coverage truncated/i);
+
+    const noHistoryReport = evaluateEpisodeOriginality({
+      target: targetEp,
+      peers: [],
+      comparisonScope: "SERIES",
+      totalEligibleInScope: 0,
+      comparisonLimit: 50,
+    });
+    expect(noHistoryReport.overallStatus).toBe("INSUFFICIENT_DATA");
+    expect(noHistoryReport.coverageStatus).toBe("NO_HISTORY");
+    expect(noHistoryReport.isCoverageTruncated).toBe(false);
   });
 });

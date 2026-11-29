@@ -217,4 +217,54 @@ describe("Phase 7 — Analytics CSV Parser & Empirical Comparison", () => {
     expect(comp.truthfulnessNotice).toMatch(/no future view predictions or monetization guarantees/i);
     expect(comp.observations.length).toBeGreaterThan(0);
   });
+
+  it("validates structured audienceRetention curves, rejects bad order/duplicates/ranges, and retains CSV curves", () => {
+    const validPreview = previewAnalyticsCsv(
+      [
+        "Video title,Views,Audience retention,Retention notes",
+        "Nokia 3310 Into Glass Kothu Parotta,12000,0s:100%; 3s:86%; 20s:58%,Sharp 3s hold",
+      ].join("\n"),
+      [
+        {
+          projectId: "p1",
+          title: "Nokia 3310 Into Glass Kothu Parotta",
+          episodeNumber: 1,
+          existingYoutubeVideoId: null,
+          existingSignature: null,
+          hasExistingAnalytics: false,
+        },
+      ],
+    );
+
+    expect(validPreview.rows[0].status).toBe("READY");
+    expect(validPreview.rows[0].metrics.audienceRetention).toEqual([
+      { timeSeconds: 0, label: "0s", percentRemaining: 100 },
+      { timeSeconds: 3, label: "3s", percentRemaining: 86 },
+      { timeSeconds: 20, label: "20s", percentRemaining: 58 },
+    ]);
+    expect(validPreview.rows[0].metrics.retentionNotes).toBe("Sharp 3s hold");
+
+    const invalidCurveCsv = previewAnalyticsCsv(
+      [
+        "Video title,Views,Audience retention",
+        "Ep A,5000,0s:100%; 20s:70%; 10s:80%",
+        "Ep B,5000,0s:100%; 0:00=90",
+        "Ep C,5000,0s:250%",
+        "Ep D,5000,0s:",
+      ].join("\n"),
+      [],
+    );
+
+    expect(invalidCurveCsv.rows[0].status).toBe("INVALID");
+    expect(invalidCurveCsv.rows[0].validationErrors[0]).toMatch(/strictly increasing/i);
+
+    expect(invalidCurveCsv.rows[1].status).toBe("INVALID");
+    expect(invalidCurveCsv.rows[1].validationErrors[0]).toMatch(/Duplicate retention timestamp/i);
+
+    expect(invalidCurveCsv.rows[2].status).toBe("INVALID");
+    expect(invalidCurveCsv.rows[2].validationErrors[0]).toMatch(/between 0 and 200/i);
+
+    expect(invalidCurveCsv.rows[3].status).toBe("INVALID");
+    expect(invalidCurveCsv.rows[3].validationErrors[0]).toMatch(/Incomplete retention point/i);
+  });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/db/client";
 import {
   discoverTransformationDesignDeterministic,
+  extractCleanHeroObjectName,
   planScenesAndClipsFromTransformation,
   validateFictionalSafety,
   validateTransformationDesign,
@@ -549,5 +550,39 @@ describe("Phase 2 — Object-to-Dish Transformation Graph, Safety & Versioned Ap
         expectedVersionId: unsafeDraft.latestVersion!.id,
       }),
     ).rejects.toThrow(/TransformationDesign validation failed/);
+  });
+
+  it("extracts clean physical hero object names without episode/dish suffixes and clears comparison-table UNKNOWN spam", () => {
+    expect(
+      extractCleanHeroObjectName({
+        title: "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)",
+        sourceIdea: "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)",
+      }),
+    ).toBe("Vintage Mechanical Typewriter");
+
+    expect(
+      extractCleanHeroObjectName({
+        title: "Pocket Compass",
+        sourceIdea: "Transform an antique brass pocket compass into caramelized sugar tart",
+      }),
+    ).toBe("Antique Brass Pocket Compass");
+
+    const aiPlanned = discoverTransformationDesignDeterministic({
+      title: "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)",
+      sourceIdea: "Turn vintage mechanical typewriter into chocolate dessert",
+      dishNameOverride: "Mechanical Typewriter Chocolate Dessert Assortment",
+      comparisonTable: [
+        {
+          realElement: "Glossy domed chocolate truffles",
+          inedibleCounterpart: "Glass-topped circular letter keys",
+          cookingMethod: "Tempering chocolate onto chilled circular molds",
+        },
+      ],
+    });
+    expect(aiPlanned.heroObject.name).toBe("Vintage Mechanical Typewriter");
+    expect(aiPlanned.heroObject.confidence).not.toBe("UNKNOWN_NEEDS_INPUT");
+    expect(aiPlanned.heroObject.originContext).not.toMatch(/UNKNOWN_NEEDS_INPUT/);
+    expect(aiPlanned.dish.confidence).toBe("INFERRED");
+    expect(validateTransformationDesign(aiPlanned).canAutoApprove).toBe(true);
   });
 });

@@ -664,7 +664,7 @@ export function validateTransformationDesign(
     warnings.push({
       code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
       fieldPath: "heroObject",
-      message: `Hero object "${design.heroObject.name}" has unverified properties requiring creator review.`,
+      message: `Confirm where "${design.heroObject.name}" comes from (Origin Workshop / Habitat Context) before approving.`,
     });
   }
   selectedComponents.forEach((comp, idx) => {
@@ -684,7 +684,7 @@ export function validateTransformationDesign(
       warnings.push({
         code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
         fieldPath: `components[${idx}]`,
-        message: `Component "${comp.name}" is marked UNKNOWN_NEEDS_INPUT and must be reviewed or edited before approval.`,
+        message: `Confirm the material/texture details for "${comp.name}" before approving.`,
       });
     }
   });
@@ -697,7 +697,7 @@ export function validateTransformationDesign(
       warnings.push({
         code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
         fieldPath: `ingredients[${idx}]`,
-        message: `Culinary equivalent "${ing.name}" is marked UNKNOWN_NEEDS_INPUT and requires creator confirmation.`,
+        message: `Review food equivalent "${ing.name}" before approving.`,
       });
     }
   });
@@ -713,7 +713,7 @@ export function validateTransformationDesign(
     warnings.push({
       code: "UNKNOWN_FIELDS_REQUIRE_INPUT",
       fieldPath: "dish",
-      message: "Proposed dish design is marked UNKNOWN_NEEDS_INPUT and requires creator review.",
+      message: "Review the proposed fictional dish concept and confirm it looks right before approving.",
     });
   }
 
@@ -735,6 +735,56 @@ export function validateTransformationDesign(
     warnings,
     safetyIssues,
   };
+}
+
+/**
+ * Extracts a clean physical hero-object name without episode prefixes, ASMR tags,
+ * or trailing dish titles (so raw-object video prompts stay clean and accurate).
+ */
+export function extractCleanHeroObjectName(params: {
+  title?: string | null;
+  sourceIdea?: string | null;
+  detectedHeroObject?: string | null;
+}): string {
+  const detected = params.detectedHeroObject?.trim();
+  if (detected && !/^artisan mechanical hardware$/i.test(detected) && !/^gourmet subject$/i.test(detected)) {
+    return detected;
+  }
+
+  const rawIdea = (params.sourceIdea || "").trim();
+  const rawTitle = (params.title || "").trim();
+
+  // Prefer "X into Y" / "Transform X into Y" patterns from sourceIdea or title
+  for (const candidateSource of [rawIdea, rawTitle]) {
+    if (!candidateSource) continue;
+    const stripped = candidateSource
+      .replace(/^episode\s*\d+\s*:\s*/i, "")
+      .replace(/\s*\(asmr\)\s*$/i, "")
+      .trim();
+    const intoMatch = stripped.match(
+      /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?(.+?)\s+(?:into|to|→|->)\s+.+$/i,
+    );
+    if (intoMatch?.[1] && intoMatch[1].trim().length >= 3) {
+      const cleanedObj = intoMatch[1].replace(/^(?:an|a|the)\s+/i, "").trim();
+      return cleanedObj.replace(/\b([a-z])/g, (m) => m.toUpperCase());
+    }
+  }
+
+  // Strip dish suffixes from episode title (e.g., "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)")
+  const cleanedTitle = rawTitle
+    .replace(/^episode\s*\d+\s*:?\s*/i, "")
+    .replace(/\s*\((?:pure\s+)?asmr(?:\s+feast)?\)\s*$/i, "")
+    .replace(
+      /\s+(?:chocolate\s+dessert|gourmet\s+feast|surreal\s+(?:gourmet\s+)?feast|village\s+feast|dum\s+biryani|samosa\s+feast|idiyappam\s+feast|kothu\s+parotta|stir[\s-]?fry|tempura|biryani|samosas?|idiyappam|parotta|ramen|noodles|dessert|cake|pastry|curry|masala|roast|feast)\s*$/i,
+      "",
+    )
+    .replace(/^the\s+/i, "")
+    .trim();
+
+  if (cleanedTitle.length >= 3) {
+    return cleanedTitle;
+  }
+  return detected || "Unspecified Physical Object";
 }
 
 function inferDishNameFromText(ideaText: string, heroName: string): string {
@@ -779,9 +829,11 @@ export function discoverTransformationDesignDeterministic(params: {
   const combined = `${title} ${idea}`.trim();
 
   const entities = detectPhysicalEntities(title, idea);
-  const heroName =
-    entities.inedibleHeroObject ||
-    (title.replace(/^Episode\s*\d+\s*:?\s*/i, "").trim() || "Unspecified Physical Object");
+  const heroName = extractCleanHeroObjectName({
+    title,
+    sourceIdea: idea,
+    detectedHeroObject: entities.inedibleHeroObject,
+  });
 
   const specs = resolveObjectComponentSpecs(heroName, idea);
   const matchedRegistry = OBJECT_COMPONENT_REGISTRY.find(
@@ -789,6 +841,7 @@ export function discoverTransformationDesignDeterministic(params: {
   );
   const hasComparisonTable = Boolean(params.comparisonTable && params.comparisonTable.length > 0);
   const isRegistryKnown = Boolean(matchedRegistry);
+  const hasVerifiedStructure = isRegistryKnown || hasComparisonTable;
   const dishName =
     params.dishNameOverride?.trim() || inferDishNameFromText(combined, heroName);
   const defaultKit = resolveDishEquipmentKit({
@@ -1032,15 +1085,23 @@ export function discoverTransformationDesignDeterministic(params: {
     finalVisualAppearance: `Glistening plated ${dishName} on ${equipmentKit.servingPlatter}, preserving authentic textures of ${components.map((c) => c.name).join(", ")} flanked by intact ${heroName} proof.`,
     servingPlatter: equipmentKit.servingPlatter,
     equipmentKit,
-    confidence: isRegistryKnown ? "INFERRED" : "UNKNOWN_NEEDS_INPUT",
+    confidence: hasVerifiedStructure ? "INFERRED" : "UNKNOWN_NEEDS_INPUT",
   };
 
   const draft: TransformationDesign = {
     version: 1,
     heroObject: {
       name: heroName,
-      originContext: matchedRegistry?.nativeOriginHabitat || "UNKNOWN_NEEDS_INPUT — specify origin workshop or environment",
-      confidence: isRegistryKnown ? "REGISTRY_KNOWN" : "UNKNOWN_NEEDS_INPUT",
+      originContext:
+        matchedRegistry?.nativeOriginHabitat ||
+        (hasComparisonTable
+          ? "Studio workbench & natural craft collection"
+          : "UNKNOWN_NEEDS_INPUT — specify origin workshop or environment"),
+      confidence: isRegistryKnown
+        ? "REGISTRY_KNOWN"
+        : hasComparisonTable
+          ? "INFERRED"
+          : "UNKNOWN_NEEDS_INPUT",
     },
     components,
     ingredients,

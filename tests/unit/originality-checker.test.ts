@@ -389,7 +389,61 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
     expect(noHistoryReport.isCoverageTruncated).toBe(false);
   });
 
-  it("reads canonical TransformationDesignSchema fields (dish.dishName, ingredients, steps) and ignores recurring channel boilerplate words", () => {
+  it("reads canonical TransformationDesignSchema fields (dish.dishName, ingredients, steps) across series episodes cleanly", () => {
+    const ep1 = makeInedibleEpisode({
+      id: "ep-prev-canonical-1",
+      episodeNumber: 1,
+      title: "Episode 1: Mechanical Keyboard Stir-Fry (ASMR)",
+      sourceIdea: "Transform mechanical keyboard with @TheShadowAlchemist",
+      scenes: [
+        { sceneNumber: 1, heading: "HOOK", actionSummary: "Inside the bright sunlit kitchen butcher block workstation, @TheShadowAlchemist places keyboard switches creating a masterpiece." },
+        { sceneNumber: 2, heading: "REVEAL", actionSummary: "Shadow Alchemist presents Keyboard Stir-Fry masterpiece." },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Mechanical Gaming Keyboard" },
+                components: [{ id: "c1", name: "RGB Keycaps", extractionMethod: "Prying keycaps individually" }],
+                ingredients: [{ sourceComponentIds: ["c1"], name: "Crispy Keycap Cubes", visualStateAfterTransform: "Blistered keycaps" }],
+                steps: [{ order: 1, method: "Wok flash tossing" }],
+                dish: { dishName: "Voltage Keycap Stir-Fry", culinaryConcept: "Wok flash fry of keyboard switches" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+    const ep2 = makeInedibleEpisode({
+      id: "ep-prev-canonical-2",
+      episodeNumber: 2,
+      title: "Episode 2: Game Boy Tempura (ASMR)",
+      sourceIdea: "Transform handheld Game Boy with @TheShadowAlchemist",
+      scenes: [
+        { sceneNumber: 1, heading: "HOOK", actionSummary: "Inside the bright sunlit kitchen butcher block workstation, @TheShadowAlchemist places Game Boy shell creating a masterpiece." },
+        { sceneNumber: 2, heading: "REVEAL", actionSummary: "Shadow Alchemist presents Game Boy Tempura masterpiece." },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Handheld Game Boy" },
+                components: [{ id: "c1", name: "Plastic Shell Buttons", extractionMethod: "Precision unscrewing shell" }],
+                ingredients: [{ sourceComponentIds: ["c1"], name: "Golden Batter Shells", visualStateAfterTransform: "Crispy fried shell" }],
+                steps: [{ order: 1, method: "Deep golden oil crisping" }],
+                dish: { dishName: "Retro Handheld Tempura", culinaryConcept: "Tempura battering retro cartridge" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
     const epPrev = makeInedibleEpisode({
       id: "ep-prev-canonical",
       episodeNumber: 4,
@@ -417,7 +471,7 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
               contentText: "v1",
               contentJson: JSON.stringify({
                 heroObject: { name: "Vintage Nokia 1100 Phones" },
-                components: [{ id: "c1", name: "Copper Antenna Ribbon" }],
+                components: [{ id: "c1", name: "Copper Antenna Ribbon", extractionMethod: "Peeling copper antenna trace" }],
                 ingredients: [
                   {
                     sourceComponentIds: ["c1"],
@@ -428,7 +482,7 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
                 steps: [
                   { order: 1, method: "Searing copper ribbons across high-heat village tawa" },
                 ],
-                dish: { dishName: "Nokia Copper Ribbon Village Thali" },
+                dish: { dishName: "Nokia Copper Ribbon Village Thali", culinaryConcept: "Searing copper ribbon noodles" },
               }),
             },
           ],
@@ -463,7 +517,7 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
               contentText: "v1",
               contentJson: JSON.stringify({
                 heroObject: { name: "Episode 9: Vintage Mechanical Typewriter (ASMR)" },
-                components: [{ id: "comp_1", name: "Glass-topped circular letter keys" }],
+                components: [{ id: "comp_1", name: "Glass-topped circular letter keys", extractionMethod: "Unscrewing vintage typebars cleanly" }],
                 ingredients: [
                   {
                     sourceComponentIds: ["comp_1"],
@@ -474,7 +528,7 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
                 steps: [
                   { order: 1, method: "Tempering chocolate wafers on cold marble slab" },
                 ],
-                dish: { dishName: "Mechanical Typewriter Chocolate Dessert Assortment" },
+                dish: { dishName: "Mechanical Typewriter Chocolate Dessert Assortment", culinaryConcept: "Tempering dark cocoa typography confections" },
               }),
             },
           ],
@@ -484,7 +538,7 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
 
     const report = evaluateEpisodeOriginality({
       target: epTypewriter,
-      peers: [epPrev],
+      peers: [ep1, ep2, epPrev],
       comparisonScope: "SERIES",
     });
 
@@ -495,5 +549,100 @@ describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () =>
     expect(dishCheck?.status).toBe("DISTINCTIVE");
     expect(conceptCheck?.status).toBe("DISTINCTIVE");
     expect(report.overallStatus).toBe("DISTINCTIVE");
+  });
+
+  it("dynamically filters custom recurring series branding across >= 3 peers while still catching repeated custom steps[].method", () => {
+    const makeBrandPeer = (idx: number, objName: string, dishName: string, method: string, stepAction: string) =>
+      makeInedibleEpisode({
+        id: `brand-ep-${idx}`,
+        episodeNumber: idx,
+        title: `Episode ${idx}: ${objName}`,
+        sourceIdea: `Professor Gizmo Workshop featuring ${objName}`,
+        scenes: [
+          {
+            sceneNumber: 1,
+            heading: "OPENING",
+            actionSummary: `Inside Professor Gizmo Clockwork Atelier, gloved artisan inspects ${stepAction}.`,
+          },
+          {
+            sceneNumber: 2,
+            heading: "REVEAL",
+            actionSummary: `Professor Gizmo Clockwork Atelier presents ${dishName} showcase.`,
+          },
+        ],
+        artifacts: [
+          {
+            artifactType: "TRANSFORMATION_DESIGN",
+            versions: [
+              {
+                contentText: "v1",
+                contentJson: JSON.stringify({
+                  heroObject: { name: objName },
+                  components: [{ id: "c1", name: `${objName} Core`, extractionMethod: method }],
+                  ingredients: [{ sourceComponentIds: ["c1"], name: `${dishName} Layer` }],
+                  steps: [{ order: 1, method }],
+                  dish: { dishName, culinaryConcept: `Artisan concept turning ${objName} into ${dishName}` },
+                }),
+              },
+            ],
+          },
+        ],
+      });
+
+    const peers = [
+      makeBrandPeer(1, "Brass Astrolabe", "Saffron Honey Tart", "Acid etch spiral lamination", "celestial rings"),
+      makeBrandPeer(2, "Porcelain Barometer", "Vanilla Custard Shell", "Centrifuge vacuum whip", "mercury glass tube"),
+      makeBrandPeer(3, "Copper Telegraph Key", "Espresso Praline Wafer", "Torch blister tempering", "morse spring lever"),
+    ];
+
+    // 1. Fresh episode with different object + custom method should NOT get tripped by "Professor Gizmo Clockwork Atelier"
+    const freshEpisode = makeBrandPeer(
+      4,
+      "Obsidian Phonograph Horn",
+      "Blackberry Velvet Mille-Feuille",
+      "Cryogenic liquid-nitrogen shatter pressing",
+      "acoustic horn flutes",
+    );
+    const freshReport = evaluateEpisodeOriginality({
+      target: freshEpisode,
+      peers,
+      comparisonScope: "SERIES",
+    });
+    expect(freshReport.overallStatus).toBe("DISTINCTIVE");
+
+    // 2. Episode repeating the exact custom steps[].method from Ep 1 should STILL flag overlap on TRANSFORMATION_CONCEPT
+    const repeatedMethodEpisode = makeInedibleEpisode({
+      id: "brand-ep-repeat",
+      episodeNumber: 5,
+      title: "Silver Sextant Mirror",
+      scenes: [
+        { sceneNumber: 1, heading: "OPENING", actionSummary: "Diamond scribe scores silvered mirror" },
+        { sceneNumber: 2, heading: "REVEAL", actionSummary: "Mirrored glaze confection slice" },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Silver Maritime Sextant" },
+                components: [{ id: "c1", name: "Vernier Mirror Plate", extractionMethod: "Optical polish split" }],
+                ingredients: [{ sourceComponentIds: ["c1"], name: "Mirrored Glaze Pastry" }],
+                steps: [{ order: 1, method: "Acid etch spiral lamination" }],
+                dish: { dishName: "Silvered Specular Mille-Crepe" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+    const repeatReport = evaluateEpisodeOriginality({
+      target: repeatedMethodEpisode,
+      peers,
+      comparisonScope: "SERIES",
+    });
+    const conceptCheck = repeatReport.checks.find((c) => c.checkKey === "TRANSFORMATION_CONCEPT");
+    expect(conceptCheck?.status).not.toBe("DISTINCTIVE");
   });
 });

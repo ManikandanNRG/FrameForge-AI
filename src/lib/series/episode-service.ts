@@ -15,6 +15,7 @@ import {
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import {
   discoverTransformationDesignDeterministic,
+  extractCleanHeroObjectName,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
 import { saveTransformationDraftVersion } from "@/lib/workflows/inedible/transformation-service";
@@ -109,7 +110,13 @@ async function persistEpisodeProduction(params: {
     `${project.title} ${project.sourceIdea}`,
     project.sourceIdea
   );
-  const heroObject = detected.inedibleHeroObject || "Gourmet Subject";
+  const heroObject =
+    transformationDesign?.heroObject?.name?.trim() ||
+    extractCleanHeroObjectName({
+      title: project.title,
+      sourceIdea: project.sourceIdea,
+      detectedHeroObject: detected.inedibleHeroObject,
+    });
 
   const pipeline = generateInediblePipelineScenes({
     heroObject,

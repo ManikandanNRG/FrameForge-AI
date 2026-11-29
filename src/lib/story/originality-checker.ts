@@ -94,38 +94,82 @@ export interface OriginalityEpisodeInput {
   }>;
 }
 
+// Universal English, filming-format, and neutral stage grammar words (no hardcoded brand/prop names)
 const STOP_WORDS = new Set([
   "the", "and", "for", "with", "into", "from", "that", "this", "onto", "over",
   "under", "then", "slowly", "rapid", "close", "macro", "scene", "shot",
   "frame", "camera", "angle", "lighting", "studio", "high", "speed", "sound",
   "audio", "foley", "chef", "hands", "black", "gloved", "gloves", "grip", "brass",
   "table", "workstation", "workbench", "butcher", "block", "counter", "countertop",
-  "clean", "cuts", "cutting", "using", "across", "about", "after", "before",
-  "while", "where", "which", "their", "there", "these", "those", "very", "more",
-  "episode", "story", "film", "video", "youtube", "shorts", "asmr", "inedible",
-  // Recurring channel / series branding & template words that appear across unrelated episodes
-  "shadow", "alchemist", "theshadowalchemist", "masked", "goggles", "apron",
-  "masterpiece", "gourmet", "conceptual", "artwork", "entertainment", "fictional",
-  "transformed", "transformation", "transmutation", "culinary", "surreal",
-  "daylight", "sunlit", "natural", "kitchen", "artisan", "bright", "open",
-  "platter", "plate", "reveal", "hook", "prep", "station", "vessel", "tools",
-  "method", "loud", "acoustic", "impact", "thud", "visual", "analogue", "feast",
-  "pure", "second", "first", "final", "intact", "object", "physical", "component",
-  "components", "ingredient", "ingredients", "hardware", "authentic", "original",
-  "distinct", "surface", "finish", "assortment", "presentation",
-  "vintage", "place", "places", "placing", "create", "creating", "present",
-  "presents", "presenting", "followed", "calm", "focus", "showing", "clear",
-  "zero", "eating", "tasting", "strictly", "sorted", "sort", "bowl", "bowls",
+  "kitchen", "daylight", "sunlit", "platter", "plate", "clean", "cuts", "cutting",
+  "using", "across", "about", "after", "before", "while", "where", "which",
+  "their", "there", "these", "those", "very", "more", "episode", "story", "film",
+  "video", "youtube", "shorts", "asmr", "inedible", "conceptual", "fictional",
+  "culinary", "visual", "analogue", "object", "component", "components",
+  "ingredient", "ingredients", "physical", "transformed", "intact", "places",
+  "presents", "creating",
 ]);
 
-export function tokenizeSignificantWords(text: string | null | undefined): string[] {
+const DEFAULT_STEP_SCAFFOLD_PATTERNS: RegExp[] = [
+  /place intact\b/gi,
+  /\bonto the workstation with a crisp acoustic impact so the audience immediately recognizes the original object\b/gi,
+  /\buse specialized tools to cleanly disassemble\b/gi,
+  /\band sort each physical component into prep bowls\b/gi,
+  /\bshape, slice, or mill the harvested components into recognizable fictional culinary equivalents while preserving material identity\b/gi,
+  /\bvisually toss and glaze the transformed components inside the\b/gi,
+  /\bas conceptual asmr spectacle \(fictional visual art only\)/gi,
+  /\barrange the finished fictional\b/gi,
+  /\bbeside an intact reference piece of\b/gi,
+  /\bpresent the completed conceptual artwork\b/gi,
+  /\bin macro focus, showing clear origin traceability back to\b/gi,
+  /,?\s*followed by a calm visual nod \(strictly zero eating or tasting\)/gi,
+];
+
+function stripDefaultStepScaffold(methodText: string): string {
+  let cleaned = methodText;
+  for (const pat of DEFAULT_STEP_SCAFFOLD_PATTERNS) {
+    cleaned = cleaned.replace(pat, " ");
+  }
+  return cleaned.replace(/\s+/g, " ").trim();
+}
+
+export function tokenizeSignificantWords(
+  text: string | null | undefined,
+  extraIgnoredWords?: Set<string>,
+): string[] {
   if (!text) return [];
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 4 && !STOP_WORDS.has(w));
+    .filter((w) => w.length >= 4 && !STOP_WORDS.has(w) && !extraIgnoredWords?.has(w));
   return [...new Set(words)];
+}
+
+/**
+ * Dynamically detects recurring series/channel signature words (e.g. recurring chef character,
+ * studio setup, or repeated catchphrases) that appear across >= 60% of peer episodes so
+ * narrative checks focus on what is actually different in each episode.
+ */
+function computeSeriesSignatureTokens(peerTexts: string[]): Set<string> {
+  const nonEmpty = peerTexts.filter((t) => t.trim().length > 0);
+  if (nonEmpty.length < 3) return new Set();
+
+  const docFreq = new Map<string, number>();
+  for (const text of nonEmpty) {
+    const uniqueWords = tokenizeSignificantWords(text);
+    for (const w of uniqueWords) {
+      docFreq.set(w, (docFreq.get(w) ?? 0) + 1);
+    }
+  }
+  const minDocs = Math.ceil(nonEmpty.length * 0.6);
+  const signature = new Set<string>();
+  for (const [word, count] of docFreq.entries()) {
+    if (count >= minDocs) {
+      signature.add(word);
+    }
+  }
+  return signature;
 }
 
 function jaccardSimilarity(aWords: string[], bWords: string[]): {
@@ -237,6 +281,16 @@ function extractSignals(ep: OriginalityEpisodeInput): ExtractedEpisodeSignals {
         transformationMethods.push(method);
       }
     }
+    if (Array.isArray(trans.steps)) {
+      for (const step of trans.steps as Array<Record<string, unknown>>) {
+        if (typeof step?.method === "string" && step.method.trim()) {
+          const strippedMethod = stripDefaultStepScaffold(step.method);
+          if (strippedMethod) {
+            transformationMethods.push(strippedMethod);
+          }
+        }
+      }
+    }
     if (typeof dish?.culinaryConcept === "string" && dish.culinaryConcept.trim()) {
       transformationMethods.push(dish.culinaryConcept.trim());
     }
@@ -280,8 +334,12 @@ function checkTextOverlapAgainstPeers(params: {
   distinctSummary: string;
   overlapRecommendation: string;
   sparseDataSummary?: string;
+  filterSeriesCommonTokens?: boolean;
 }): OriginalityCheckItem {
-  const targetWords = tokenizeSignificantWords(params.targetText);
+  const seriesCommonTokens = params.filterSeriesCommonTokens
+    ? computeSeriesSignatureTokens(params.peers.map((p) => p.text))
+    : undefined;
+  const targetWords = tokenizeSignificantWords(params.targetText, seriesCommonTokens);
   if (targetWords.length < params.minTargetWords) {
     return {
       checkKey: params.checkKey,
@@ -294,7 +352,7 @@ function checkTextOverlapAgainstPeers(params: {
   }
 
   const comparablePeers = params.peers
-    .map((p) => ({ ep: p.ep, words: tokenizeSignificantWords(p.text) }))
+    .map((p) => ({ ep: p.ep, words: tokenizeSignificantWords(p.text, seriesCommonTokens) }))
     .filter((p) => p.words.length >= params.minTargetWords);
 
   if (comparablePeers.length === 0) {
@@ -445,6 +503,7 @@ export function evaluateEpisodeOriginality(params: {
           "Introduce object-specific extraction or physics (e.g., thermal melt, mechanical press, extrusion, crystal shave) rather than repeating identical prep methods.",
         sparseDataSummary:
           "No prior episodes have detailed transformation methods for cross-episode comparison.",
+        filterSeriesCommonTokens: true,
       }),
     );
 
@@ -482,6 +541,7 @@ export function evaluateEpisodeOriginality(params: {
           "Sharpen the unique historical angle, creature/character motivation, or conflict so this story stands apart.",
         sparseDataSummary:
           "No prior projects in this workflow exist yet for premise comparison.",
+        filterSeriesCommonTokens: true,
       }),
     );
   }
@@ -501,6 +561,7 @@ export function evaluateEpisodeOriginality(params: {
       overlapRecommendation:
         "Replace repeated staging beats with fresh camera choreography, tool interactions, or tactile transitions.",
       sparseDataSummary: "First scripted episode in scope; no prior scenes to compare visual actions against.",
+      filterSeriesCommonTokens: true,
     }),
   );
 
@@ -518,6 +579,7 @@ export function evaluateEpisodeOriginality(params: {
       overlapRecommendation:
         "Vary the 0–3s opening shock/visual mystery instead of opening with the identical action pattern.",
       sparseDataSummary: "No prior opening hooks recorded in this comparison scope yet.",
+      filterSeriesCommonTokens: true,
     }),
   );
 
@@ -535,6 +597,7 @@ export function evaluateEpisodeOriginality(params: {
       overlapRecommendation:
         "Design an unmistakable final shot/cross-section reveal tailored specifically to this episode.",
       sparseDataSummary: "No prior final reveals recorded in this comparison scope yet.",
+      filterSeriesCommonTokens: true,
     }),
   );
 

@@ -20,9 +20,10 @@ export function resolveDatabaseFileCandidates(
     // Keep raw string if malformed URI escape sequences are present
   }
 
-  // Handle `file:///D:/...` URLs on Windows cleanly
-  if (/^\/[A-Za-z]:[/\\]/.test(withoutScheme)) {
-    withoutScheme = withoutScheme.slice(1);
+  // Handle `file:///D:/...`, `file://D:/...`, `file:/D:/...`, and `file://localhost/...` cleanly
+  withoutScheme = withoutScheme.replace(/^\/\/localhost\//i, "/");
+  if (/^\/+[A-Za-z]:[/\\]/.test(withoutScheme)) {
+    withoutScheme = withoutScheme.replace(/^\/+/, "");
   }
 
   if (!withoutScheme || withoutScheme === ":memory:") return [];

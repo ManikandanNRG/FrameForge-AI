@@ -468,8 +468,9 @@ test.describe.serial("FrameForge Studio Phase 4 Browser E2E Workflows (Mocked)",
 
   test("12. Historical project compatibility & Edit FFmpeg preflight check", async ({ page }) => {
     await page.goto("/projects");
-    const cards = page.locator("a[href^='/projects/']");
-    expect(await cards.count()).toBeGreaterThanOrEqual(10);
+    await expect
+      .poll(async () => page.locator("a[href^='/projects/']").count())
+      .toBeGreaterThanOrEqual(10);
 
     const existingProject = await prisma.project.findFirst({
       where: {

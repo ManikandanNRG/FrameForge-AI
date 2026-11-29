@@ -850,5 +850,15 @@
         - `npm run build`: exited `0` outside Windows sandbox (`23/23` static routes + new Phase 7 API/UI routes).
         - `npm run test:e2e`: `14/14` Playwright Chromium specs passed in `33.8s` (including `tests/e2e/phase7-analytics-originality.spec.ts` `1/1`), `0` paid AI calls.
         - `npx prisma migrate status`: `5/5` migrations up to date; `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
+  41. **Phase 7 — Gap-Fix Commit `e98cfa4` (2026-11-29) — ACCEPTANCE-COMPLETE**:
+      - **Gap 1 — Structured Audience Retention UI (genuine defect, fixed)**: `audienceRetention` was always posted as `null` from the UI form; CSV parser mapped `"audience retention"` column to `retentionNotes` text only. Fixed: interactive row editor added to `AnalyticsAndComparisonHub.tsx` with time/percent inputs, monotonic ordering / duplicate-timestamp / 0–200% range / incomplete-row validation (client and Zod server layers); CSV `parseAudienceRetentionCell()` handles JSON arrays, `"0s:100%; 15s:68%"` / `"0s=100; 15s=68"` delimited formats, and falls back to `retentionNotes` for plain text. `retentionNotes` preserved as supplementary qualitative context. Retention curve visible in episode comparison table.
+      - **Gap 2 — Originality Comparison Coverage (genuine defect, fixed)**: `DISTINCTIVE` could be reported when series had >50 episodes or standalone workflow had >25 projects because excluded older peers were silently dropped. Fixed: new `PARTIAL_COVERAGE` status returned when `isCoverageTruncated`; standalone workflow uses 2-stage scan (250 lightweight headers → filter by `workflowModule` → top 25 full-detail load); coverage metadata fields (`totalEligibleInScope`, `excludedEpisodeCount`, `isCoverageTruncated`, `comparisonLimit`, `coverageStatus`) surfaced in API and UI; amber warning banner shown when truncated; peer count pill shows `"X/Y compared (Z excluded)"`.
+      - **Gap-Fix Verification Results (2026-11-29)**:
+        - `npx tsc --noEmit`: `0` errors.
+        - `npx vitest run`: `35/35` test files passed, `178/178` tests passed (added 3 new gap-fix tests: `analytics-service.test.ts` +1, `originality-checker.test.ts` +1, `phase7-routes.test.ts` +1), `0` paid AI calls.
+        - `npm run build`: exited `0` outside Windows sandbox (TypeScript clean, `23/23` static pages generated).
+        - `npx playwright test tests/e2e/phase7-analytics-originality.spec.ts`: `1/1` passed (9.6s), exercises retention row validation, valid retention save, reload persistence, CSV retention import, and comparison table retention summary.
+        - `prisma/dev.db` SHA-256: `b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4` (unchanged). No schema migrations added. No Phase 1–6 behavior modified.
+        - Commit: `e98cfa4` on `feat/phase7-analytics-originality`.
 
 

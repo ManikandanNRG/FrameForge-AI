@@ -29,6 +29,7 @@ test-results/
 blob-report/
 playwright/.cache/
 tests/e2e/.e2e-*
+tests/.vitest-*
 
 # local media storage (root folder only)
 /media/

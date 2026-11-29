@@ -15,11 +15,27 @@ import { POST as buildFromShots } from "@/app/api/projects/[projectId]/sequences
 
 describe("Phase 4 Stage 2 — AI Director Conversational Orchestration, Clarification Loop, Paid Gate & Audio Timeline", () => {
   const createdProjectIds: string[] = [];
+  const createdUserEmails = [
+    "stage2-clarify@frameforge.local",
+    "stage2-paid@frameforge.local",
+    "stage2-audio@frameforge.local",
+  ];
 
   afterAll(async () => {
-    for (const id of createdProjectIds) {
-      await prisma.project.deleteMany({ where: { id } }).catch(() => {});
+    if (createdProjectIds.length > 0) {
+      await prisma.generationJob.deleteMany({
+        where: { projectId: { in: createdProjectIds } },
+      }).catch(() => {});
+      await prisma.project.deleteMany({
+        where: { id: { in: createdProjectIds } },
+      }).catch(() => {});
     }
+    await prisma.mediaRoot.deleteMany({
+      where: { owner: { email: { in: createdUserEmails } } },
+    }).catch(() => {});
+    await prisma.user.deleteMany({
+      where: { email: { in: createdUserEmails } },
+    }).catch(() => {});
   });
 
   it("resolves an unfamiliar UNKNOWN_NEEDS_INPUT transformation via natural chat reply, runs real CAS approval, and keeps non-informative replies in DRAFT", async () => {

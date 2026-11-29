@@ -56,6 +56,9 @@ describe("Phase 3 Stage 4 — Derived Clip Production Status, Deduplication & Re
       await prisma.generationJob.deleteMany({ where: { projectId } });
       await prisma.project.deleteMany({ where: { id: projectId } });
     }
+    if (ownerId) {
+      await prisma.user.deleteMany({ where: { id: ownerId } });
+    }
   });
 
   it("derives IDLE, queued, RETRY_WAIT, FAILED, IMAGE_READY, and READY states accurately from GenerationJob and ShotMedia", () => {

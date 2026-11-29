@@ -1,7 +1,100 @@
-import { describe, it, expect } from "vitest";
+import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import { prisma } from "@/lib/db/client";
 
 describe("Series & Episodic Architecture Engine", () => {
+  let seededOwnerId: string | null = null;
+  let seededSeriesId: string | null = null;
+  const seededProjectIds: string[] = [];
+
+  beforeAll(async () => {
+    const existing = await prisma.series.findFirst({
+      where: { slug: "inedible-tech-asmr" },
+      include: { episodes: true },
+    });
+    if (existing && existing.episodes.length >= 2) {
+      return;
+    }
+
+    const owner =
+      (await prisma.user.findFirst({ where: { email: "owner@local" } })) ??
+      (await prisma.user.create({
+        data: { email: `series-fixture-${Date.now()}@local`, displayName: "Series Fixture Owner" },
+      }));
+    if (owner.email.startsWith("series-fixture-")) {
+      seededOwnerId = owner.id;
+    }
+
+    const series =
+      existing ??
+      (await prisma.series.create({
+        data: {
+          ownerId: owner.id,
+          slug: "inedible-tech-asmr",
+          title: "The Shadow Alchemist — Inedible ASMR",
+          visualStyle: "CULINARY_MACRO_ASMR",
+          genre: "Culinary & Cooking ASMR",
+          tone: "Hypnotic, Acoustic, Surreal",
+          dialogueMode: "PURE_ASMR_FOLEY",
+          aspectRatio: "PORTRAIT_9_16",
+          targetRuntime: 20,
+          storyLanguage: "English",
+        },
+      }));
+    if (!existing) {
+      seededSeriesId = series.id;
+    }
+
+    const hasEp1 = existing?.episodes.some((e) => e.episodeNumber === 1);
+    if (!hasEp1) {
+      const ep1 = await prisma.project.create({
+        data: {
+          ownerId: owner.id,
+          seriesId: series.id,
+          episodeNumber: 1,
+          title: "Episode 1: The Mechanical Keyboard Stir-Fry",
+          sourceIdea: "Transform a gaming mechanical keyboard into wok stir-fry noodles",
+          visualStyle: "CULINARY_MACRO_ASMR",
+          dialogueMode: "PURE_ASMR_FOLEY",
+          aspectRatio: "PORTRAIT_9_16",
+          targetRuntime: 20,
+          studioEnvironment: "Dark Cyberpunk Scrapyard & Industrial Wok Burner",
+        },
+      });
+      seededProjectIds.push(ep1.id);
+    }
+
+    const hasEp2 = existing?.episodes.some((e) => e.episodeNumber === 2);
+    if (!hasEp2) {
+      const ep2 = await prisma.project.create({
+        data: {
+          ownerId: owner.id,
+          seriesId: series.id,
+          episodeNumber: 2,
+          title: "Episode 2: The Vintage Game Boy Tempura (ASMR)",
+          sourceIdea: "Transform a retro handheld Game Boy into crisp tempura",
+          visualStyle: "CULINARY_MACRO_ASMR",
+          dialogueMode: "PURE_ASMR_FOLEY",
+          aspectRatio: "PORTRAIT_9_16",
+          targetRuntime: 20,
+          studioEnvironment: "Dark Walnut Butcher Block & Tempura Oil Pot",
+        },
+      });
+      seededProjectIds.push(ep2.id);
+    }
+  });
+
+  afterAll(async () => {
+    if (seededProjectIds.length > 0) {
+      await prisma.project.deleteMany({ where: { id: { in: seededProjectIds } } });
+    }
+    if (seededSeriesId) {
+      await prisma.series.deleteMany({ where: { id: seededSeriesId } });
+    }
+    if (seededOwnerId) {
+      await prisma.user.deleteMany({ where: { id: seededOwnerId } });
+    }
+  });
+
   it("verifies Inedible ASMR series exists with linked episodes", async () => {
     const series = await prisma.series.findFirst({
       where: { slug: "inedible-tech-asmr" },
@@ -37,14 +130,11 @@ describe("Series & Episodic Architecture Engine", () => {
     });
     expect(series).toBeDefined();
 
-    const user = await prisma.user.findFirst();
-    expect(user).toBeDefined();
-
     // Simulate creating Episode 3 with Teppanyaki Studio Override
     const customStudio = "Japanese Teppanyaki Flat-Top Griddle & Dual Steel Spatulas";
     const ep3 = await prisma.project.create({
       data: {
-        ownerId: user!.id,
+        ownerId: series!.ownerId,
         seriesId: series!.id,
         episodeNumber: 3,
         title: "Episode 3: The Sony Walkman Teppanyaki (ASMR)",
@@ -83,13 +173,9 @@ describe("Series & Episodic Architecture Engine", () => {
     });
     expect(series).toBeDefined();
 
-    const user = await prisma.user.findFirst();
-    expect(user).toBeDefined();
-
-    // User creates an episode with their own unique vision (e.g. 30s runtime, Tamil language, custom studio)
     const customEpisode = await prisma.project.create({
       data: {
-        ownerId: user!.id,
+        ownerId: series!.ownerId,
         seriesId: series!.id,
         episodeNumber: 3,
         title: "Episode 3: The Vintage Mechanical Watch (ASMR)",

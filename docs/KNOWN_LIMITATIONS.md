@@ -23,3 +23,11 @@
   (`MockTextProvider`, `MockImageProvider`, `E2E_MOCK_PROVIDERS=1`). Manual paid
   provider verification lives in `tests/e2e/live-smoke.manual.ts` and requires explicit
   user approval before execution.
+- **Vitest database-isolation correction pending authorized re-verification.**
+  The permanent Vitest isolation setup (`tests/vitest-global-setup.ts`,
+  `tests/setup.ts`, `src/lib/db/guard.ts`, `src/lib/db/client.ts`, `vitest.config.mts`)
+  and `series.test.ts` / test-cleanup hardening have been implemented, while re-running
+  `npx tsc --noEmit`, `npx vitest run`, `npm run test:e2e`, and `npm run build` awaits
+  explicit authorization. Historical synthetic rows left in `prisma/dev.db` from
+  pre-correction test runs (`7` test `User`s, `1` synthetic `MediaRoot`, and `14`
+  orphaned `projectId: null` `GenerationJob`s) remain intentionally untouched.

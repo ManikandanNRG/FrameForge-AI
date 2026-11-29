@@ -161,5 +161,6 @@ describe("Phase 4 Stage 1 — Complete Workflow Isolation Across All 6 Profiles"
     expect(sp?.versions[0]?.contentText).toBeTruthy();
 
     await prisma.project.delete({ where: { id: project.id } });
+    await prisma.user.delete({ where: { id: user.id } });
   });
 });

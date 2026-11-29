@@ -31,6 +31,9 @@ describe("Phase 3 Stage 2 — Clip Compiler & Workflow-Aware Shot Planning", () 
     if (createdProjectIds.length > 0) {
       await prisma.project.deleteMany({ where: { id: { in: createdProjectIds } } });
     }
+    if (ownerId) {
+      await prisma.user.deleteMany({ where: { id: ownerId } });
+    }
   });
 
   it("compiles approved GenerationClipPlans into grouped shots, respects durationPolicy, and assigns ShotAssetReferences", async () => {

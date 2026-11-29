@@ -42,6 +42,9 @@ describe("Phase 3 Stage 5 — AI Director Creative Decision Ownership & Gate Pre
     if (seriesId) {
       await prisma.series.deleteMany({ where: { id: seriesId } });
     }
+    if (ownerId) {
+      await prisma.user.deleteMany({ where: { id: ownerId } });
+    }
   });
 
   it("auto-validates and CAS-approves complete known-object TransformationDesigns during AI Director episode creation", async () => {

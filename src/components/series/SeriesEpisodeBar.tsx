@@ -11,6 +11,7 @@ import {
   Check,
   Film,
   Layers,
+  BarChart3,
 } from "lucide-react";
 import { CreateEpisodeModal } from "./CreateEpisodeModal";
 
@@ -150,8 +151,16 @@ export function SeriesEpisodeBar({
                 })}
               </div>
 
-              {/* + New Episode Button in Dropdown */}
-              <div className="p-2 border-t border-slate-100">
+              {/* + New Episode & Analytics Links in Dropdown */}
+              <div className="p-2 border-t border-slate-100 space-y-1.5">
+                <Link
+                  href={`/projects/${currentProjectId}/analytics`}
+                  onClick={() => setIsDropdownOpen(false)}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition"
+                >
+                  <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Analytics &amp; Comparisons</span>
+                </Link>
                 <button
                   type="button"
                   onClick={() => {
@@ -167,6 +176,16 @@ export function SeriesEpisodeBar({
             </div>
           )}
         </div>
+
+        {/* Quick Analytics Link */}
+        <Link
+          href={`/projects/${currentProjectId}/analytics`}
+          className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200 transition"
+          title="Series Analytics, CSV Import & Originality Comparisons"
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
+          <span>Analytics</span>
+        </Link>
 
         {/* Quick New Episode Button */}
         <button

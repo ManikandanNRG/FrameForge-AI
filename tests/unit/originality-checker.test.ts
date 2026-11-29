@@ -1,0 +1,304 @@
+import { describe, expect, it } from "vitest";
+import {
+  evaluateEpisodeOriginality,
+  type OriginalityEpisodeInput,
+} from "@/lib/story/originality-checker";
+
+function makeInedibleEpisode(overrides: Partial<OriginalityEpisodeInput>): OriginalityEpisodeInput {
+  return {
+    id: "ep-default",
+    ownerId: "user-1",
+    seriesId: "series-1",
+    episodeNumber: 1,
+    title: "Episode Default",
+    description: null,
+    sourceIdea: "Transform object",
+    genre: "ASMR Culinary",
+    tone: "Surreal",
+    visualStyle: "CULINARY_MACRO_ASMR",
+    dialogueMode: "PURE_ASMR_FOLEY",
+    targetRuntime: 40,
+    aspectRatio: "PORTRAIT_9_16",
+    studioEnvironment: null,
+    chefWardrobeOverride: null,
+    workflowModule: "inedible-kitchen",
+    creativeProfileJson: null,
+    scenes: [],
+    artifacts: [],
+    ...overrides,
+  };
+}
+
+describe("Phase 7 — Workflow-Isolated Cross-Episode Originality Engine", () => {
+  it("reports INSUFFICIENT_DATA transparently when zero prior episodes exist without numeric score or monetization claims", () => {
+    const target = makeInedibleEpisode({
+      id: "ep-1",
+      title: "Copper Kettle Ramen",
+      sourceIdea: "Antique Copper Kettle into Saffron Broth Noodles",
+    });
+
+    const report = evaluateEpisodeOriginality({
+      target,
+      peers: [],
+      comparisonScope: "SERIES",
+    });
+
+    expect(report.overallStatus).toBe("INSUFFICIENT_DATA");
+    expect(report.comparedEpisodeCount).toBe(0);
+    expect((report as unknown as Record<string, unknown>).score).toBeUndefined();
+    expect(report.truthfulnessDisclaimer).toMatch(/cannot prove originality/i);
+    expect(report.truthfulnessDisclaimer).toMatch(/predict YouTube monetization/i);
+  });
+
+  it("detects POTENTIAL_OVERLAP when hero object, transformation, dish, and hook overlap a previous series episode", () => {
+    const prevEp = makeInedibleEpisode({
+      id: "ep-prev",
+      episodeNumber: 1,
+      title: "Mechanical Keyboard Stir-Fry",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "HOOK",
+          actionSummary: "Violent cleaver slam onto mechanical keyboard shattering neon keycaps with spark burst",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL",
+          actionSummary: "Serving sizzling neon keycap noodle stir-fry onto brass plate",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Mechanical Gaming Keyboard" },
+                components: [{ id: "c1", name: "RGB Keycaps" }],
+                fictionalIngredients: [
+                  {
+                    sourceComponentIds: ["c1"],
+                    name: "Crunchy RGB Keycap Cubes",
+                    transformationMethod: "Cleaver shatter and wok blister fry",
+                  },
+                ],
+                finalDish: { name: "Voltage Keycap Stir-Fry Noodles" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const overlappingEp = makeInedibleEpisode({
+      id: "ep-new",
+      episodeNumber: 2,
+      title: "Another Mechanical Keyboard Stir-Fry",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "HOOK",
+          actionSummary: "Violent cleaver slam onto mechanical keyboard shattering keycaps with spark burst",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL",
+          actionSummary: "Serving sizzling keycap noodle stir-fry onto brass plate",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Mechanical Gaming Keyboard" },
+                components: [{ id: "c1", name: "RGB Keycaps" }],
+                fictionalIngredients: [
+                  {
+                    sourceComponentIds: ["c1"],
+                    name: "Crunchy RGB Keycap Cubes",
+                    transformationMethod: "Cleaver shatter and wok blister fry",
+                  },
+                ],
+                finalDish: { name: "Voltage Keycap Stir-Fry Noodles" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const report = evaluateEpisodeOriginality({
+      target: overlappingEp,
+      peers: [prevEp],
+      comparisonScope: "SERIES",
+    });
+
+    expect(report.overallStatus).toBe("POTENTIAL_OVERLAP");
+    const objCheck = report.checks.find((c) => c.checkKey === "OBJECT_SELECTION");
+    expect(objCheck?.status).toBe("POTENTIAL_OVERLAP");
+    expect(objCheck?.overlapsWith[0]?.projectId).toBe("ep-prev");
+    const dishCheck = report.checks.find((c) => c.checkKey === "FICTIONAL_FINAL_DISH");
+    expect(dishCheck?.status).toBe("POTENTIAL_OVERLAP");
+  });
+
+  it("marks genuinely fresh Inedible Kitchen episode as DISTINCTIVE", () => {
+    const prevEp = makeInedibleEpisode({
+      id: "ep-1",
+      title: "Mechanical Keyboard Stir-Fry",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "HOOK",
+          actionSummary: "Heavy anvil crush of backlit switches and copper coils",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL",
+          actionSummary: "Coiled glowing copper ramen bowl reveal",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Mechanical Keyboard" },
+                components: [{ id: "c1", name: "Copper Springs" }],
+                fictionalIngredients: [
+                  {
+                    sourceComponentIds: ["c1"],
+                    name: "Coil Noodles",
+                    transformationMethod: "Heat coil torsion stretch",
+                  },
+                ],
+                finalDish: { name: "Circuit Board Ramen" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const freshEp = makeInedibleEpisode({
+      id: "ep-2",
+      episodeNumber: 2,
+      title: "Brass Compass Honey Baklava",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "HOOK",
+          actionSummary: "Precision jeweler chisel uncrimping maritime brass compass bevel slowly",
+        },
+        {
+          sceneNumber: 2,
+          heading: "FINAL",
+          actionSummary: "Syrup drizzle across layered magnetized amber pastry tower",
+        },
+      ],
+      artifacts: [
+        {
+          artifactType: "TRANSFORMATION_DESIGN",
+          versions: [
+            {
+              contentText: "v1",
+              contentJson: JSON.stringify({
+                heroObject: { name: "Maritime Brass Compass" },
+                components: [{ id: "c1", name: "Sapphire Pivot Jewel" }],
+                fictionalIngredients: [
+                  {
+                    sourceComponentIds: ["c1"],
+                    name: "Amber Compass Flake Layers",
+                    transformationMethod: "Hydraulic rolling sheet press glaze",
+                  },
+                ],
+                finalDish: { name: "Cardinal Gold Baklava" },
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const report = evaluateEpisodeOriginality({
+      target: freshEp,
+      peers: [prevEp],
+      comparisonScope: "SERIES",
+    });
+
+    expect(report.overallStatus).toBe("DISTINCTIVE");
+    expect(report.checks.every((c) => c.status === "DISTINCTIVE")).toBe(true);
+  });
+
+  it("isolates non-Inedible workflows from Inedible Kitchen checks", () => {
+    const ghibliTarget: OriginalityEpisodeInput = {
+      id: "g-1",
+      ownerId: "user-1",
+      seriesId: null,
+      episodeNumber: null,
+      title: "Whispering Lantern Spirit",
+      description: "Young messenger returns lost lantern to mountain shrine",
+      sourceIdea: "Spirited mountain railway journey at dusk",
+      genre: "Fantasy Animation",
+      tone: "Heartfelt",
+      visualStyle: "GHIBLI_ANIME",
+      dialogueMode: "DIALOGUE",
+      targetRuntime: 90,
+      aspectRatio: "LANDSCAPE_16_9",
+      studioEnvironment: null,
+      chefWardrobeOverride: null,
+      workflowModule: "ghibli-storytelling",
+      creativeProfileJson: null,
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "EXT. MOUNTAIN STATION - DUSK",
+          actionSummary: "Mei clutches paper lantern watching mist coil over sunken rails",
+        },
+        {
+          sceneNumber: 2,
+          heading: "EXT. CEDAR SHRINE - NIGHT",
+          actionSummary: "Lantern flame illuminates forgotten shrine steps gently",
+        },
+      ],
+      artifacts: [],
+    };
+
+    const ghibliPeer: OriginalityEpisodeInput = {
+      ...ghibliTarget,
+      id: "g-0",
+      title: "The Tidal Clockmaker",
+      description: "Elderly clockmaker repairs submerged tide-organ",
+      sourceIdea: "Coastal village wind and coral bells",
+      scenes: [
+        {
+          sceneNumber: 1,
+          heading: "EXT. PIER - DAWN",
+          actionSummary: "waves lap brass tidal pipes along deserted jetty",
+        },
+        {
+          sceneNumber: 2,
+          heading: "INT. BELLTOWER",
+          actionSummary: "chimes echo across harbor fog as lighthouse wakes",
+        },
+      ],
+    };
+
+    const report = evaluateEpisodeOriginality({
+      target: ghibliTarget,
+      peers: [ghibliPeer],
+      comparisonScope: "OWNER_WORKFLOW",
+    });
+
+    expect(report.workflowModule).toBe("ghibli-storytelling");
+    expect(report.checks.some((c) => c.checkKey === "FICTIONAL_FINAL_DISH")).toBe(false);
+    expect(report.checks.some((c) => c.checkKey === "OBJECT_SELECTION")).toBe(false);
+    expect(report.checks.some((c) => c.checkKey === "PREMISE_CONCEPT")).toBe(true);
+    expect(report.overallStatus).toBe("DISTINCTIVE");
+  });
+});

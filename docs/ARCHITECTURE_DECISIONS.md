@@ -1092,3 +1092,15 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`32/32` files, `166/166` tests passed), `npm run build` (`0` outside Windows sandbox; `23/23` static routes), and `npm run test:e2e` (`13/13` Playwright Chromium tests passed in `34.9s`) with `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
 
+## ADR-061: Zero-Migration Episode Analytics, YouTube CSV Ingestion & Workflow-Isolated Originality Checks
+- **Date**: 2026-11-29 · **Status**: Implemented & Verified (Mocked)
+- **Context**:
+  - Phase 7 required manual and CSV YouTube analytics tracking across all Section 11 metrics, cross-episode comparison without missing-metric coercion or synthetic predictions, and workflow-isolated cross-episode originality checking without adding risky SQLite migrations.
+- **Decision**:
+  1. **Zero-Migration Persistence (`EPISODE_ANALYTICS`, `ORIGINALITY_REPORT`)**: Stored analytics snapshots (`saveEpisodeAnalyticsTx`, soft-archive `archiveEpisodeAnalyticsTx`) and originality reports (`runAndSaveOriginalityCheckTx`) as versioned `StoryArtifact` + `ArtifactVersion` entries with transaction safety, optimistic concurrency (`expectedVersionNumber` -> `409`), `PHASE7_*` `AuditEvent` logging, explicit overwrite protection, and SHA-256 CSV duplicate detection.
+  2. **Strict Truthfulness & Missing-Metric Handling**: Preserved unrecorded metrics as `null` (never zero-filled), computed pattern averages strictly over episodes that actually recorded each metric (`n`), surfaced `Insufficient sample` warnings below `n = 2`, avoided numeric originality scores, and excluded YouTube monetization or view-prediction claims.
+  3. **Batched Retrieval & Workflow Isolation**: Loaded series/owner comparisons in single batched Prisma queries; enforced Inedible Kitchen checks (object, component mappings, transformation methods, final dish, actions, hook, reveal) strictly for `inedible-kitchen` while keeping non-Inedible workflows isolated to premise/actions/hook/reveal checks.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`35/35` files, `175/175` tests), `npm run build` (`0` outside Windows sandbox), `npm run test:e2e` (`14/14` Playwright Chromium tests in `33.8s`), `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
+
+

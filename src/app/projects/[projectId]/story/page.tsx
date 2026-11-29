@@ -41,6 +41,7 @@ import {
   TransformationDesigner,
   type TransformationStatePayload,
 } from "@/components/story/TransformationDesigner";
+import { OriginalityCheckPanel } from "@/components/originality/OriginalityCheckPanel";
 
 interface ArtifactVersion {
   id: string;
@@ -637,6 +638,8 @@ export default function StoryStudioPage() {
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-6">
           
+          {!loading && <OriginalityCheckPanel projectId={projectId} compact />}
+
           {requiresTransformation && !transformationState?.isLatestVersionApproved && activeTab !== "TRANSFORMATION_DESIGN" && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-xs">
               <div className="flex items-center gap-2.5">

@@ -40,6 +40,7 @@ import {
   type LaunchKitOptions,
   type ThumbnailConceptId,
 } from "@/lib/story/launch-kit";
+import { OriginalityCheckPanel } from "@/components/originality/OriginalityCheckPanel";
 
 interface LaunchKitModalProps {
   projectId: string;
@@ -2400,7 +2401,10 @@ ${projectData?.description || projectData?.sourceIdea || "An original generative
                 </div>
               )}
 
-              {/* 6. Production Pipeline Completion Checklist */}
+              {/* 6. Episode Originality Check (Advisory Pre-Finalize Review) */}
+              <OriginalityCheckPanel projectId={projectId} compact />
+
+              {/* 7. Production Pipeline Completion Checklist */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
                 <span className="text-[11px] font-mono font-bold text-slate-500 uppercase tracking-wider block">
                   AI Production Pipeline Checklist:

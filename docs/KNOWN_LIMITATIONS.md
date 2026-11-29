@@ -37,4 +37,9 @@
   - Opening external AI tool URLs (`Open Google Flow ↗`, etc.) on Shot or Asset pages records a `PROMPT_COPIED` handoff (`externalTool`), while external generation progress relies on creator confirmation (`CONFIRM_EXTERNAL_GENERATION`) rather than external tool polling/webhooks (since third-party web UIs lack public job APIs).
   - Pre-Scene Opening Hook prompt copy controls in Storyboard remain prompt-assistant shortcuts and are not persisted as separate `EXTERNAL_PRODUCTION_TRACKER` shot units.
   - Uploading large external master files (`<= 500MB`) buffers the multipart `File` into Node memory during `POST /production-tracking/master-import` rather than streaming chunks via a local companion daemon.
+- **Phase 7 analytics ingestion & originality comparison boundaries.**
+  - Direct YouTube Analytics API OAuth synchronization is not enabled; YouTube metrics are entered manually or imported via YouTube Studio CSV preview/commit.
+  - Originality checks use deterministic token and structured-artifact similarity across up to `50` series episodes or `25` recent same-workflow standalone projects (`MAX_STANDALONE_COMPARISON_PEERS`) without paid LLM calls; historical episodes missing `TRANSFORMATION_DESIGN` rely on title/idea/scene summaries and report `INSUFFICIENT_DATA` where structured mappings are absent.
+  - `Audience retention` curve points (`audienceRetention[]`) are supported in API schemas/persistence while the UI form captures `retentionNotes` text for creator simplicity.
+
 

@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { AppShell } from "@/components/nav/AppShell";
 import { ProjectWorkflowNav } from "@/components/nav/ProjectWorkflowNav";
 import { ExternalProductionSummaryCard } from "@/components/production/ExternalProductionSummaryCard";
+import { OriginalityCheckPanel } from "@/components/originality/OriginalityCheckPanel";
 import { Button } from "@/components/ui/button";
 import { Badge, jobStatusBadge } from "@/components/ui/badge";
 import {
@@ -425,6 +426,26 @@ export default function ProjectPage() {
 
           {/* 1B. EXTERNAL & HYBRID PRODUCTION TRACKER */}
           <ExternalProductionSummaryCard projectId={projectId} />
+
+          {/* 1C. ORIGINALITY & ANALYTICS SUMMARY */}
+          <div className="space-y-3">
+            <OriginalityCheckPanel projectId={projectId} compact />
+            <div className="rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                  Performance Analytics &amp; Episode Comparisons
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Record YouTube views, swiped-away rates, retention, and import Studio CSVs to compare episode performance.
+                </p>
+              </div>
+              <Link href={`/projects/${projectId}/analytics`}>
+                <Button size="sm" variant="secondary" className="h-8 text-xs font-bold">
+                  Open Analytics &amp; Comparisons →
+                </Button>
+              </Link>
+            </div>
+          </div>
 
           {/* 2. THE 5-STEP FILM PRODUCTION PIPELINE */}
           <section className="space-y-4">

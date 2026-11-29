@@ -36,6 +36,7 @@ import {
   type WorkflowModuleId,
 } from "@/lib/workflows";
 import { assessMediaGenerationCost, type PaidConfirmationSummary } from "@/lib/production/paid-gate";
+import { buildAnalyticsContextForDirector } from "@/lib/analytics/service";
 import {
   createStandaloneProjectFromDirector,
   orchestrateProjectProductionPackage,
@@ -1506,6 +1507,10 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
         .map((m) => `${m.sender}: ${m.message}`)
         .join("\n");
 
+      const analyticsContextBlock = await buildAnalyticsContextForDirector(
+        activeProject?.seriesId ?? catalog.latestSeriesId,
+      );
+
       const memoryBlock = thread.memorySummary
         ? `Long-Term Memory of Earlier Turns in This Conversation:\n${thread.memorySummary}\n`
         : "";
@@ -1531,7 +1536,7 @@ ${projectContextBlock}
 Next Episode Number if planning a new episode: ${defaultNextEpNum}
 
 Series Ground Truth (Do not repeat dishes already made in older episodes):
-${catalog.seriesSummary}
+${catalog.seriesSummary}${analyticsContextBlock}
 
 ${memoryBlock}${
         hasAttachments

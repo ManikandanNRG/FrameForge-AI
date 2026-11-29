@@ -447,7 +447,9 @@ test.describe.serial("FrameForge Studio Phase 4 Browser E2E Workflows (Mocked)",
 
     await page.goto(`/projects/${ghibliProj.id}/edit`);
     await page.locator("button[title='Open AI Director Co-Pilot']").first().click();
-    await expect(page.getByText(/Orchestrate Story, Bible & Storyboard/i)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Orchestrate Story, Bible & Storyboard/i }),
+    ).toBeVisible();
     await expect(page.getByText(/Prepare Video Generation \(Cost Check\)/i)).toBeVisible();
     await expect(page.getByText(/Audit ASMR QC & Hook/i)).not.toBeVisible();
     await expect(page.getByText(/Enforce Inedible Quartz/i)).not.toBeVisible();

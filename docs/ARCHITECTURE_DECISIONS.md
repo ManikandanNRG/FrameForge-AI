@@ -1056,7 +1056,7 @@ Ensures characters have authentic voices and narrative sound without paid API de
   - `npx tsc --noEmit`, `npx vitest run` (mocked/contract tests only, zero live paid AI calls), `npm run build`, 19-project / 1-series DB compatibility check (`PRAGMA integrity_check: ok`), and live HTTP verification against a temporary `prisma/dev.db` copy leaving `prisma/dev.db` untouched.
 
 ## ADR-058: Phase 4 AI-First Workflow Isolation, Conversational Orchestration, Paid Gate & Mocked Playwright E2E
-- **Date**: 2026-11-29 · **Status**: Implemented (Consolidated Verification Pending)
+- **Date**: 2026-11-29 · **Status**: Implemented & Verified (Mocked)
 - **Context**:
   - Completing Phases 1–3 left three studio readiness gaps: residual Inedible Kitchen leakage in legacy story/launch/UI paths, manual form friction for `UNKNOWN_NEEDS_INPUT` transformations and non-Inedible AI Director orchestration, missing pre-flight clarity for paid media credits and host FFmpeg availability, and lack of interactive Playwright browser E2E automation.
 - **Decision**:
@@ -1065,5 +1065,5 @@ Ensures characters have authentic voices and narrative sound without paid API de
   3. **Explicit Paid Generation Gate & Non-Blocking FFmpeg Preflight (`paid-gate.ts`, `preflight.ts`, `sequences/build-from-shots`)**: Added uniform cost estimation (`assessMediaGenerationCost`) and `409 PAID_CONFIRMATION_REQUIRED` + modal confirmation UI before paid provider submission, alongside non-blocking `exportCapabilities` reporting and workflow-aware `VIDEO` + `AUDIO` track assembly.
   4. **Isolated Mocked Browser E2E Suite & Cancellation State-Machine Fix (`playwright.config.ts`, `tests/e2e/**`, `state-machine.ts`)**: Configured Chromium Playwright tests (`npm run test:e2e`) running against an ephemeral `.e2e-test.db` + `.e2e-media` copy of `prisma/dev.db` with `E2E_MOCK_PROVIDERS=1` (`MockTextProvider`, `MockImageProvider`, deterministic transformation discovery fallback), fixed `QUEUED` / `RETRY_WAIT` -> `CANCEL_REQUESTED` transitions so pending jobs can be cancelled cleanly while preserving `canTransition("QUEUED", "CANCELLED") === false`, and kept manual live-provider verification strictly isolated in `tests/e2e/live-smoke.manual.ts`.
 - **Verification**:
-  - Consolidated verification (`npx tsc --noEmit`, `npx vitest run`, `npm run build` — pending resolution of transient `.next\server\app\_not-found.segments\_not-found` `EPERM` `mkdir` error — and `npm run test:e2e`) deferred to the dedicated final verification pass.
+  - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`27` files / `148` tests passed), `npm run build` (`0` outside Windows sandbox with `23/23` static routes generated), `npm run test:e2e` (`8/8` Playwright Chromium specs passed in `19.8s` against isolated `.e2e-test.db`), `npx prisma migrate status` (`5` migrations up to date), `PRAGMA integrity_check: ok`, and 19-project / 1-series compatibility verification.
 

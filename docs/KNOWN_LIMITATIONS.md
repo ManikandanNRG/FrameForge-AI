@@ -11,12 +11,13 @@
   execute sequentially or with bounded concurrency.
 - **Transitive dependency advisories.** `npm audit` reports advisories that have
   not been force-fixed (see `DECISIONS_REQUIRED.md`).
-- **Pending consolidated Phase 4 verification & Next.js Windows `EPERM` build issue.**
-  Consolidated final verification (`npx tsc --noEmit`, `npx vitest run`, `npm run build`,
-  and `npm run test:e2e` across all 8 Playwright specs after the latest edits) is
-  intentionally deferred to the consolidated verification stage. The previous build
-  attempt hit a transient Windows `EPERM: operation not permitted, mkdir` error at
-  `.next\server\app\_not-found.segments\_not-found` during static prerendering.
+- **Windows sandbox build & Playwright port-binding limitation.**
+  Inside the restricted Windows sandbox, parallel webpack `mkdir` calls into `.next`
+  fail with `EPERM: operation not permitted` (observed even on an empty `.next` with
+  zero running Node processes and normal NTFS ACLs), and Playwright sandbox runs stall
+  waiting on local port/browser launch. Running `npm run build` and `npm run test:e2e`
+  in an unsandboxed local shell completes cleanly (`23/23` static pages built; `8/8`
+  Chromium E2E tests passed).
 - **Live paid image/video provider calls not executed in automated tests.**
   Automated unit, contract, and Playwright browser suites run strictly mocked/offline
   (`MockTextProvider`, `MockImageProvider`, `E2E_MOCK_PROVIDERS=1`). Manual paid

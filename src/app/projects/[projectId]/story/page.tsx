@@ -34,6 +34,8 @@ import {
   CheckCircle2,
   Flame,
   ThumbsUp,
+  ImageIcon,
+  Loader2,
 } from "lucide-react";
 import type { ScriptAuditReport, SceneAuditResult } from "@/lib/story/script-doctor";
 import { getDirectorSuggestions, extractDialogueDelivery } from "@/lib/story/director-copilot";
@@ -202,6 +204,49 @@ export default function StoryStudioPage() {
   const [requiresTransformation, setRequiresTransformation] = useState<boolean>(false);
   const [transformationState, setTransformationState] =
     useState<TransformationStatePayload | null>(null);
+
+  // Scene Reference Images State (web-fetched visual reference per scene)
+  const [sceneRefImages, setSceneRefImages] = useState<
+    Record<number, { images: Array<{ url: string; thumbUrl: string; fullUrl: string; sourceUrl: string; sourceDomain: string; photographer?: string; alt: string }>; query: string; provider: string; loading: boolean; error?: string }>
+  >({});
+
+  async function fetchSceneReferenceImages(scene: SceneData) {
+    const num = scene.sceneNumber;
+    setSceneRefImages((prev) => ({
+      ...prev,
+      [num]: { ...(prev[num] ?? { images: [], query: "", provider: "none" }), loading: true, error: undefined },
+    }));
+    try {
+      const res = await fetch(`/api/projects/${projectId}/story/scene-references`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sceneNumber: num,
+          actionText: scene.action,
+          heroObject: transformationState?.design?.heroObject?.name ?? null,
+          dishName: transformationState?.design?.dish?.dishName ?? null,
+          count: 3,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.data) {
+        setSceneRefImages((prev) => ({
+          ...prev,
+          [num]: { images: [], query: "", provider: "none", loading: false, error: data.error?.message || "Failed to load images" },
+        }));
+        return;
+      }
+      setSceneRefImages((prev) => ({
+        ...prev,
+        [num]: { ...data.data, loading: false },
+      }));
+    } catch {
+      setSceneRefImages((prev) => ({
+        ...prev,
+        [num]: { images: [], query: "", provider: "none", loading: false, error: "Network error" },
+      }));
+    }
+  }
 
   async function loadData() {
     setLoading(true);
@@ -1141,6 +1186,104 @@ export default function StoryStudioPage() {
                             {scene.action}
                           </p>
                         </div>
+
+                        {/* SCENE VISUAL REFERENCE IMAGES (web-fetched, reference only) */}
+                        {(() => {
+                          const ref = sceneRefImages[scene.sceneNumber];
+                          const isLoading = ref?.loading;
+                          const hasImages = ref && !ref.loading && ref.images.length > 0;
+                          const noProvider = ref && !ref.loading && ref.images.length === 0 && !ref.error;
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] font-mono font-bold tracking-wider text-blue-700 uppercase flex items-center gap-1.5">
+                                  <ImageIcon className="h-3 w-3 text-blue-500" /> SCENE VISUAL REFERENCE:
+                                </span>
+                                {!ref && (
+                                  <button
+                                    type="button"
+                                    onClick={() => fetchSceneReferenceImages(scene)}
+                                    className="text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-semibold transition flex items-center gap-1"
+                                  >
+                                    <ImageIcon className="h-3 w-3" /> Fetch Reference Images
+                                  </button>
+                                )}
+                                {hasImages && (
+                                  <button
+                                    type="button"
+                                    onClick={() => fetchSceneReferenceImages(scene)}
+                                    className="text-[10px] text-slate-400 hover:text-blue-600 transition flex items-center gap-1"
+                                    title="Refresh reference images"
+                                  >
+                                    <RefreshCw className="h-3 w-3" /> Refresh
+                                  </button>
+                                )}
+                              </div>
+
+                              {isLoading && (
+                                <div className="flex items-center gap-2 p-3 rounded-xl bg-blue-50/50 border border-blue-100 text-xs text-blue-600">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  <span>Searching web for scene visuals…</span>
+                                </div>
+                              )}
+
+                              {ref?.error && (
+                                <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                                  <span>{ref.error}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => fetchSceneReferenceImages(scene)}
+                                    className="text-rose-600 hover:text-rose-800 font-semibold ml-2"
+                                  >
+                                    Retry
+                                  </button>
+                                </div>
+                              )}
+
+                              {noProvider && (
+                                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                                  No image provider configured. Add <code className="font-mono text-blue-700 bg-blue-50 px-1 rounded">PEXELS_API_KEY</code> to <code className="font-mono text-slate-700">.env</code> to enable scene reference images.
+                                </div>
+                              )}
+
+                              {hasImages && (
+                                <div className="space-y-2">
+                                  <div className="flex gap-2 overflow-x-auto pb-1">
+                                    {ref.images.map((img, imgIdx) => (
+                                      <a
+                                        key={imgIdx}
+                                        href={img.sourceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="shrink-0 group relative block rounded-xl overflow-hidden border border-slate-200 hover:border-blue-400 transition shadow-xs"
+                                        title={`${img.alt} — ${img.sourceDomain}${img.photographer ? ` · ${img.photographer}` : ""}`}
+                                      >
+                                        <img
+                                          src={img.url}
+                                          alt={img.alt}
+                                          className="h-24 w-40 object-cover"
+                                          loading="lazy"
+                                        />
+                                        <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/20 transition" />
+                                        <div className="absolute bottom-0 left-0 right-0 px-1.5 py-1 bg-gradient-to-t from-slate-900/70 to-transparent text-[9px] text-white font-mono truncate">
+                                          {img.sourceDomain}
+                                        </div>
+                                        <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition">
+                                          <ExternalLink className="h-3 w-3 text-white drop-shadow" />
+                                        </div>
+                                      </a>
+                                    ))}
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                                    <span>🔍 Search: &ldquo;{ref.query}&rdquo;</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span className="italic text-rose-400 font-semibold">Reference only — not for production use</span>
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* DIRECTOR & AI CAMERA DIFFUSION SPECS */}
                         <details

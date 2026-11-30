@@ -207,7 +207,7 @@ export default function StoryStudioPage() {
 
   // Scene Reference Images State (web-fetched visual reference per scene)
   const [sceneRefImages, setSceneRefImages] = useState<
-    Record<number, { images: Array<{ url: string; thumbUrl: string; fullUrl: string; sourceUrl: string; sourceDomain: string; photographer?: string; alt: string }>; query: string; provider: string; loading: boolean; error?: string }>
+    Record<number, { images: Array<{ url: string; thumbUrl: string; fullUrl: string; sourceUrl: string; sourceDomain: string; photographer?: string; alt: string }>; query: string; provider: string; searchUrl?: string; loading: boolean; error?: string }>
   >({});
 
   async function fetchSceneReferenceImages(scene: SceneData) {

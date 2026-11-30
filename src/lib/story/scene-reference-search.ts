@@ -5,15 +5,18 @@
  * Images are reference-only and must NEVER be used in production.
  *
  * Provider priority:
- *  1. Pexels API  (PEXELS_API_KEY in .env)   — free, 200 req/hour, safe license
- *  2. Unsplash API (UNSPLASH_ACCESS_KEY)      — free, 50 req/hour
- *  3. No-key fallback: returns empty array    — UI shows "Add PEXELS_API_KEY" hint
+ *  1. Pixabay API  (PIXABAY_API_KEY in .env)   — free, 500 req/day, no CC required
+ *  2. Unsplash API (UNSPLASH_ACCESS_KEY)        — free, 50 req/hour, requires signup
+ *  3. No-key fallback: returns search link only — no images, UI shows "Open in browser" button
+ *
+ * Note: Pexels API key issuance is currently paused (Nov 2026). Use Pixabay instead.
+ * Get a free Pixabay key at: https://pixabay.com/api/docs/
  */
 
 export interface SceneReferenceImage {
-  url: string;         // Displayable image URL (medium res, ≤ 400px wide)
+  url: string;         // Displayable image URL (medium res)
   thumbUrl: string;    // Thumbnail (≤ 200px wide)
-  fullUrl: string;     // Full-resolution source for zoom
+  fullUrl: string;     // Full-resolution source
   sourceUrl: string;   // Page URL on the provider's site
   sourceDomain: string;
   photographer?: string;
@@ -23,7 +26,8 @@ export interface SceneReferenceImage {
 export interface SceneReferenceResult {
   images: SceneReferenceImage[];
   query: string;         // The keywords we searched for
-  provider: "pexels" | "unsplash" | "none";
+  provider: "pixabay" | "unsplash" | "none";
+  searchUrl?: string;    // Web search link when provider = "none"
   total: number;
 }
 
@@ -51,21 +55,18 @@ export function extractSceneSearchQuery(
     "reveals","shows","displays","opens","closes","turns","rotates",
   ]);
 
-  // Weight words from hero object name highly
   const heroWords = (heroObject || "")
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length > 3 && !STOP_WORDS.has(w));
 
-  // Extract visual nouns from action text
   const actionWords = actionText
     .toLowerCase()
     .replace(/[^a-z\s]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length > 3 && !STOP_WORDS.has(w));
 
-  // Combine, dedup, prefer hero words first
   const seen = new Set<string>();
   const combined: string[] = [];
   for (const w of [...heroWords.slice(0, 2), ...actionWords]) {
@@ -76,9 +77,11 @@ export function extractSceneSearchQuery(
     if (combined.length >= 5) break;
   }
 
-  // Fallback: if dish name given, include key dish term
   if (combined.length < 2 && dishName) {
-    const dishWords = dishName.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/)
+    const dishWords = dishName
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, " ")
+      .split(/\s+/)
       .filter((w) => w.length > 3 && !STOP_WORDS.has(w) && !seen.has(w));
     combined.push(...dishWords.slice(0, 2));
   }
@@ -86,30 +89,27 @@ export function extractSceneSearchQuery(
   return combined.slice(0, 4).join(" ") || (heroObject || "vintage object") + " photography";
 }
 
-/** Fetch images from Pexels */
-async function searchPexels(
+/** Fetch images from Pixabay (free tier, 500 req/day, no watermark on photos) */
+async function searchPixabay(
   query: string,
   count: number,
 ): Promise<SceneReferenceImage[]> {
-  const apiKey = process.env.PEXELS_API_KEY;
+  const apiKey = process.env.PIXABAY_API_KEY;
   if (!apiKey) return [];
 
-  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=${count}&orientation=landscape`;
-  const res = await fetch(url, {
-    headers: { Authorization: apiKey },
-    signal: AbortSignal.timeout(6000),
-  });
+  const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&image_type=photo&orientation=horizontal&per_page=${count}&safesearch=true`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
   if (!res.ok) return [];
 
   const data = await res.json();
-  return (data.photos || []).slice(0, count).map((p: any) => ({
-    url: p.src?.medium || p.src?.small,
-    thumbUrl: p.src?.small,
-    fullUrl: p.src?.large2x || p.src?.large,
-    sourceUrl: p.url,
-    sourceDomain: "pexels.com",
-    photographer: p.photographer,
-    alt: p.alt || query,
+  return (data.hits || []).slice(0, count).map((p: any) => ({
+    url: p.webformatURL,
+    thumbUrl: p.previewURL,
+    fullUrl: p.largeImageURL || p.webformatURL,
+    sourceUrl: p.pageURL,
+    sourceDomain: "pixabay.com",
+    photographer: p.user,
+    alt: query,
   }));
 }
 
@@ -141,8 +141,15 @@ async function searchUnsplash(
 }
 
 /**
+ * Build a Google Images search URL for the query — works with zero API keys.
+ */
+function buildSearchUrl(query: string): string {
+  return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query + " photography cinematic")}`;
+}
+
+/**
  * Main function: search for scene reference images.
- * Tries Pexels first, then Unsplash, then returns empty.
+ * Tries Pixabay first, then Unsplash, then returns a web search link.
  */
 export async function searchSceneReferenceImages(params: {
   actionText: string;
@@ -153,11 +160,11 @@ export async function searchSceneReferenceImages(params: {
   const count = Math.min(params.count ?? 3, 6);
   const query = extractSceneSearchQuery(params.actionText, params.heroObject, params.dishName);
 
-  // Try Pexels first
-  if (process.env.PEXELS_API_KEY) {
-    const images = await searchPexels(query, count);
+  // Try Pixabay first (recommended free provider)
+  if (process.env.PIXABAY_API_KEY) {
+    const images = await searchPixabay(query, count);
     if (images.length > 0) {
-      return { images, query, provider: "pexels", total: images.length };
+      return { images, query, provider: "pixabay", total: images.length };
     }
   }
 
@@ -169,5 +176,12 @@ export async function searchSceneReferenceImages(params: {
     }
   }
 
-  return { images: [], query, provider: "none", total: 0 };
+  // No API key — return a Google Images search link so user can browse in browser
+  return {
+    images: [],
+    query,
+    provider: "none",
+    searchUrl: buildSearchUrl(query),
+    total: 0,
+  };
 }

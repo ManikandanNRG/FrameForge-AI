@@ -184,9 +184,24 @@ export default function NewProjectPage() {
           router.push(`/projects/${newProjectId}/story?clarify=1`);
           return;
         }
+        // AI provider error (rate-limit / timeout / quota) — project was created fine.
+        // Take user to Story Studio so they can generate manually from there.
+        const rawMsg: string = pipeData?.error?.message || "";
+        const isProviderError =
+          rawMsg.includes("GEMINI_GENERATION_FAILED") ||
+          rawMsg.includes("OPENROUTER_GENERATION_FAILED") ||
+          rawMsg.includes("AI generation error") ||
+          rawMsg.includes("429") ||
+          rawMsg.includes("aborted") ||
+          rawMsg.includes("timed out") ||
+          rawMsg.includes("quota");
+        if (isProviderError) {
+          router.push(`/projects/${newProjectId}/story`);
+          return;
+        }
         throw new Error(
-          pipeData?.error?.message ||
-            "Project created, but 1-Click pipeline failed (check Settings → Providers). Opening your project studio."
+          rawMsg ||
+            "Project created, but 1-Click pipeline failed (check Settings → Providers). Opening your project studio.",
         );
       }
 

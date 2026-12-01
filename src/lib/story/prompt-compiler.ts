@@ -122,12 +122,12 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
 
   // 1. Hero Reaction / Smirk / Reveal (End shot — never hijack active prep/grinding/cutting/cooking shots)
   const hasPrepWorkOrHeat =
-    /\b(mixie|mixer-grinder|grinder|blender|pulveriz(?:e|ing|es)|crunch press|crush press|stone pestle|mortar(?:\s+and\s+pestle)?|granite\s+mortar|milling|toss(?:ing)?|chopping|cleaver|dicing|shaving|grater|rasps?|pan|wok|skillet|knife|marinade|marinat(?:e|ing)|prep bowl|prep tray|thali tray|mixing bowl)\b/i.test(
+    /\b(mixie|mixer-grinder|grinder|blender|pulveriz(?:e|ing|es)|crunch press|crush press|stone pestle|mortar(?:\s+and\s+pestle)?|granite\s+mortar|milling|toss(?:ing)?|chopping|cleaver|dicing|shaving|grater|rasps?|pan|wok|skillet|bain-marie|kettle|blowtorch|knife|marinade|marinat(?:e|ing)|prep bowl|prep tray|thali tray|mixing bowl)\b/i.test(
       lower
     );
 
   if (
-    /\b(smirk|look(?:s)? (?:straight )?into (?:the )?camera|lock(?:s)? eyes|tilt(?:s)? head|whisps? of steam curl|hero reveal|rogue smirk|quiet mastery|noodle lift|chopsticks?.*lift|overlooking his creation|ultimate sensory|thumbs-?up)\b/i.test(
+    /\b(smirk|look(?:s)? (?:straight )?into (?:the )?camera|lock(?:s)? eyes|tilt(?:s)? head|whisps? of steam curl|hero reveal|rogue smirk|quiet mastery|noodle lift|chopsticks?.*lift|overlooking his creation|ultimate sensory|thumbs-?up|cross-section slice)\b/i.test(
       lower
     ) &&
     !hasPrepWorkOrHeat
@@ -160,9 +160,9 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
     return "PLATING_SERVE";
   }
 
-  // 3. Stove / Cookware station (Active heat, fire, wok toss, boiling, searing, tadka, tawa)
-  const hasStoveKeywords = /\b(skillet|sear|searing|sizzle|sizzling|baste|basting|simmer|simmering|boil|boiling|burner|stove|stovetop|hot oil|foaming butter|wok|charring|flamb|cast-iron skillet|gas flame|flames?|ignit(?:e|ion)|smoking oil|high-heat|pan sear|tadka|splutter|tawa|kadai|handi pot)\b/i.test(lower);
-  const hasCookwarePan = /(?:frying pan|saucepan|saut[eé] pan|cast-iron pan|hot pan|into the pan|in the pan|into pan|in pan|pan sear|pan-sear)\b/i.test(lower) ||
+  // 3. Stove / Cookware / Tempering Kettle station (Active heat, fire, wok toss, boiling, searing, tadka, tawa, chocolate temper/torch)
+  const hasStoveKeywords = /\b(skillet|sear|searing|sizzle|sizzling|baste|basting|simmer|simmering|boil|boiling|burner|stove|stovetop|hot oil|foaming butter|wok|charring|flamb|cast-iron skillet|gas flame|flames?|ignit(?:e|ion)|smoking oil|high-heat|pan sear|tadka|splutter|tawa|kadai|handi pot|bain-marie|temper(?:ing)?\s+kettle|ganache|blowtorch|torch-carameliz|molten\s+chocolate|whisk(?:ing)?\s+molten)\b/i.test(lower);
+  const hasCookwarePan = /(?:frying pan|saucepan|saut[eé] pan|cast-iron pan|hot pan|into the pan|in the pan|into pan|in pan|pan sear|pan-sear|tempering kettle|copper kettle)\b/i.test(lower) ||
     (/\bpan\b/i.test(lower) && !/\b(?:camera|slowly|smooth|horizontal|lateral)\s+pans?\b/i.test(lower) && !/\bpanning\b/i.test(lower));
 
   const isStove = (hasStoveKeywords || hasCookwarePan) && !/\b(cutting board|chopping board|deftly chop|slices? seasoned|raw meat|reveal|ingredients like)\b/i.test(lower);
@@ -303,7 +303,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     (isExplicitCookingGenreOrIdea && (
       Boolean(heroObject) ||
       Boolean(heroPropLock) ||
-      /\b(keyboard|keycaps?|cherry mx|switch(?:es)?|pcb|circuit board|motherboard|airbuds?|airpods?|earphones?|smartphones?|mobile phone|nokia|3310|1100|brick phone|battery|batteries|screws?|bolts?|copper wire|stones?|granite|rocks?|metal scrap|e-waste|hardware|tech scrap|non-food|inedible|wristwatches?|mechanical clock|sneakers?|light bulb|marbles?|soaps?|cleaning bars?|detergent bars?)\b/i.test(ideaLower + " " + actionLower + " " + (genre || ""))
+      /\b(keyboard|keycaps?|cherry mx|switch(?:es)?|pcb|circuit board|motherboard|airbuds?|airpods?|earphones?|smartphones?|mobile phone|nokia|3310|1100|brick phone|battery|batteries|screws?|bolts?|copper wire|stones?|granite|rocks?|metal scrap|e-waste|hardware|tech scrap|non-food|inedible|wristwatches?|mechanical clock|sneakers?|light bulb|marbles?|soaps?|cleaning bars?|detergent bars?|typewriters?|chocolate machine|patisserie|gramophones?|pianos?)\b/i.test(ideaLower + " " + actionLower + " " + (genre || ""))
     ));
 
   const heroTargetName = (heroObject || entities.inedibleHeroObject || "Hero Object").replace(/^(the|a|an)\s+/i, "");
@@ -327,6 +327,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const isStoneTarget = /\b(stones?|quartz|granite|rock|rocks?|boulder|boulders?|idiyappam|string hopper)\b/i.test(archetypeScope);
   const isGameBoyTarget = /game\s*boy|gameboy|pokemon|nintendo/i.test(archetypeScope);
   const isNokiaTarget = /nokia|3310|1100|brick phone|feature phone|keypad phone/i.test(archetypeScope);
+  const isLegacyRigidTarget = isSoapTarget || isBulbTarget || isStoneTarget;
+  const isElectronicsRosinTarget = /\b(keyboard|keycap|pcb|circuit|motherboard|gpu|laptop|game\s*boy|gameboy|nokia|3310|1100|feature phone)\b/i.test(archetypeScope);
+  const isDessertOrConfectionery = /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart)\b/i.test(
+    `${archetypeScope} ${actionLower} ${heroPropLock || ""}`
+  );
 
   const isCulinaryGenreOrIdea =
     isInedibleCooking ||
@@ -392,7 +397,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   if (isInedibleCooking) {
     dynamicStyleDirective = `Ultra-high-definition macro craft-culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight f/2.4 depth of field, glistening translucent culinary glaze, authentic physical textures of ${heroTargetName}, bright 5600K high-key daylight studio illumination with even softbox fill, vibrant true-to-life surface colors, zero dark murky shadows, crystal-clear object separation, 60fps high-speed fluid and spark physics, high-speed robotic motion control cinematography (Bolt cinema arm / motorized linear rail slider), strictly linear constant-velocity tracking and probe push-ins, zero handheld camera shake`;
-    dynamicPeriodDirective = `- Inedible Craft-Culinary Continuity: Maintain 100% physical material integrity of ${heroTargetName}. Components must retain their authentic material shape, contours, labels, and textures; strictly PROHIBIT dissolving into generic cubes or dice. Plated dish must be composed 80% of authentic components of ${heroTargetName}, strictly not disguised as wheat noodles or grocery food.${heroPropLock ? ` Locked Prop DNA: ${heroPropLock}.` : ""}`;
+    dynamicPeriodDirective = isLegacyRigidTarget
+      ? `- Inedible Craft-Culinary Continuity: Maintain 100% physical material integrity of ${heroTargetName}. Components must retain their authentic material shape, contours, labels, and textures; strictly PROHIBIT dissolving into generic cubes or dice. Plated dish must be composed 80% of authentic components of ${heroTargetName}, strictly not disguised as wheat noodles or grocery food.${heroPropLock ? ` Locked Prop DNA: ${heroPropLock}.` : ""}`
+      : `- Inedible Craft-Culinary Continuity (Stage-Aware Progressive Transformation): ${heroTargetName} remains physically recognizable during opening and dismantling, then undergoes tangible culinary-inspired preparation (chopped, crushed, shaved, seared, melted, tempered, caramelized, or whisked) into a unified conceptual creation without unrelated fresh grocery salads or generic restaurant plates.${heroPropLock ? ` Active Stage Focus: ${heroPropLock}.` : ""}`;
   } else if (isCulinary) {
     dynamicStyleDirective = "Ultra-high-definition macro culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight depth of field, glistening natural oils, vibrant crisp fresh ingredient textures, bright 5600K high-key natural daylight kitchen illumination with even white bounce fill light, zero dark corners, 60fps high-speed fluid and rising steam physics, high-speed robotic linear slider camera movement, zero handheld camera shake";
     dynamicPeriodDirective = "- Master Workstation Continuity: Maintain exact same brightly lit clean countertop material, natural oak cutting board grain, and cookware style across every shot. Consistent bright airy daylight kitchen background with clean crystal-clear depth clarity.";
@@ -1327,7 +1334,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vintage amber Edison glass, glowing incandescent spiral tungsten filaments, vibrant multi-colored jewel glass serial rice bulbs, bubbling golden kadai oil reflections, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
       : isStoneTarget
       ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on crystalline white quartz facet planes, rough granite textures, silky pure white mineral flour, and continuous translucent silica noodle threads, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
-      : `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on authentic technical hardware components, laser-etched legends and metallic contacts, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}, glistening translucent rosin flux glaze.`
+      : isDessertOrConfectionery
+      ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on dismantling hardware grain transitioning into mirror-gloss tempered dark chocolate, cocoa powder micro-texture, caramel crisp shards, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
+      : `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on authentic physical hardware components, machined contours, and tactile culinary glazes, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}${isElectronicsRosinTarget ? ", glistening translucent rosin flux glaze" : ""}.`
     : isCulinary
     ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on active ingredient and cutting edge, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}, appetizing natural food glistening.`
     : isVintage
@@ -1432,12 +1441,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           return `Strict Aesthetics: Authentic physical materials of quartz mineral dough and extruded silica noodle threads. Machine Lock: strictly identical vintage industrial solid cast-brass VERTICAL extruder press standing upright on the bench, with polished central vertical brass chamber, a large 2-foot brass spoke flywheel mounted on the right side, and a bottom circular bronze die discharging vertically downward onto an emerald banana leaf. Extruding hundreds of ultra-fine, continuous, TRANSLUCENT CRYSTALLINE SILICA-QUARTZ GLASS NOODLE THREADS that sparkle and refract light like optical fiber cables. Tiered perforated brass steamer pot with high-pressure whistling steam activating internal quartz luminescence. Strictly NO horizontal lathe press, NO overhead ceiling screw column, NO opaque white grocery rice noodles, NO edible wheat pasta, NO yellow egg noodles, NO frying oil, NO kadai, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
         }
         if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
-          return `Strict Aesthetics: Authentic physical components of ${heroTargetName} preserving genuine contours, surface grain, and material textures. Plated dish shows 80% authentic transformed pieces of ${heroTargetName} glistening with rich culinary glaze on a high-contrast serving platter; photorealistic editorial craft photography, clean frame with no text or watermarks.`;
+          return isLegacyRigidTarget
+            ? `Strict Aesthetics: Authentic physical components of ${heroTargetName} preserving genuine contours, surface grain, and material textures. Plated dish shows 80% authentic transformed pieces of ${heroTargetName} glistening with rich culinary glaze on a high-contrast serving platter; photorealistic editorial craft photography, clean frame with no text or watermarks.`
+            : `Strict Aesthetics: Unified surreal culinary showcase crafted progressively from ${heroTargetName} — cohesive sculpted edible-style textures${isDessertOrConfectionery ? " (tempered dark chocolate gloss, crisp wafer ribs, caramelized nibs)" : " (glistening seared glaze and rich roasted crunch)"} arranged with a small intact raw proof piece of ${heroTargetName} alongside for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
         }
         if (station === "OBJECT_SOURCING") {
           return `Strict Aesthetics: Intact physical hardware of ${heroTargetName} in original manufactured state with genuine metallic, wood, leather, or matte surface textures; photorealistic craft photography, clean frame with no text or watermarks.`;
         }
-        return `Strict Aesthetics: Authentic physical components of ${heroTargetName} with distinct contours, crisp surface grain, and genuine material realism in clean daylight photography; clean frame with no text or watermarks.`;
+        return `Strict Aesthetics: Tactile ${heroTargetName} craft progression combining authentic hardware grain with active culinary textures under crisp 5600K daylight macro photography; clean frame with no text or watermarks.`;
       })()
     : isCulinary
     ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
@@ -1470,7 +1481,15 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     }
     const sentences = cleaned.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 8);
     if (sentences.length > 1) {
-      return sentences[0].trim().replace(/\.+$/, "");
+      const first = sentences[0].trim().replace(/\.+$/, "");
+      const hasStrongActionVerb =
+        /\b(slam|crack|pry|unscrew|extract|chop|slice|dice|crush|grind|grate|shave|shred|mill|melt|whisk|temper|pour|sear|toss|drizzle|stack|lift|pull|cut|carameliz)\w*/i.test(
+          first
+        );
+      if (!hasStrongActionVerb && first.length < 70 && sentences[1]) {
+        return `${first}. ${sentences[1].trim().replace(/\.+$/, "")}`;
+      }
+      return first;
     }
     return cleaned.replace(/\.+$/, "");
   };
@@ -1483,9 +1502,19 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const startFrameAction = isCulinary ? extractStillStartPose(actionCleaned) : actionCleaned;
 
+  const isHandsOnlyMacroStation =
+    isCulinary &&
+    !isTopDownFraming &&
+    ["TOOL_DISASSEMBLY", "MANUAL_FRACTURE", "KITCHEN_MACHINERY", "CULINARY_CUTTING", "LIQUID_MARINADE", "STOVE_COOK"].includes(
+      station
+    ) &&
+    !/\b(thumbs-?up|portrait|looks? (?:straight )?into camera|tilts? up|smirk)\b/i.test(actionLower);
+
   const fluxCameraPositionLock = isCulinary
     ? isTopDownFraming
       ? "Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the cutting board; show ONLY two gloved hands and forearms entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down)."
+      : isHandsOnlyMacroStation
+      ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
       : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
     : null;
 
@@ -1496,7 +1525,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const fluxStillPrompt = [
     hasRealCharacter && bracketedCharTag && !(isCulinary && isTopDownFraming)
-      ? `Subject: ${bracketedCharTag} (${charName}), ${(resolvedCharacterDescription || "authentic appearance").replace(/\.+$/, "")}${resolvedWardrobeLock ? `, strictly wearing ${resolvedWardrobeLock}` : ""}.`
+      ? isHandsOnlyMacroStation
+        ? `Subject: ${bracketedCharTag} (${charName}) — two matte black-gloved hands only operating the tools in tight 90% macro view${resolvedWardrobeLock ? `, sleeves/gloves matching ${resolvedWardrobeLock}` : ""}.`
+        : `Subject: ${bracketedCharTag} (${charName}), ${(resolvedCharacterDescription || "authentic appearance").replace(/\.+$/, "")}${resolvedWardrobeLock ? `, strictly wearing ${resolvedWardrobeLock}` : ""}.`
       : null,
     fluxStillOpening,
     `Scene Action (Opening Start-Frame Pose Only): ${startFrameAction}.`,
@@ -1679,15 +1710,21 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
               if (/\b(spatula|lift|consistency|drip|viscous|stretching)\b/i.test(actionLower)) {
                 return `Action Dynamics: Searing glaze lift. Spatula lifts cooked hardware cluster, letting thick reduction sauce stretch and drip in slow motion.`;
               }
+              if (isDessertOrConfectionery) {
+                return `Action Dynamics: Active chocolate tempering, torch caramelization, and silky whisk emulsification. Hands swirl heavy copper kettle ganache, mist caramelizing torch flame, and pour gleaming dark ribbons smoothly over sculpted pieces.`;
+              }
               return `Action Dynamics: High-heat culinary tossing. Hands firmly grip the cookware handle, tossing the sizzling hardware components in a smooth, high arc over the intense blue burner flame.`;
             case "PLATING_SERVE":
               if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
                 return `Action Dynamics: Final plated masterpiece showcase. Smooth cinematic rotating macro glide around the steaming dish.`;
               }
-              return `Action Dynamics: Precision plating glide. Titanium tweezers held in gloved hands delicately lower the final component onto the apex of the plated mound with surgical accuracy.`;
+              return `Action Dynamics: Precision plating glide. Titanium tweezers and offset spatulas held in black-gloved hands delicately stack architectural layers and pour molten glaze drizzle onto the platter with surgical accuracy.`;
             case "HERO_REACTION":
               if (/\b(noodle lift|chopsticks?|lift|drizzle)\b/i.test(actionLower)) {
                 return `Action Dynamics: Tactile chopstick noodle lift and glaze drizzle. Black-gloved hands use polished brass chopsticks to lift steaming, translucent crystalline silica noodle threads from the swirling nest, while a curved ladle drizzles pearly glaze cascading through the light-refracting threads. 90% screen locked on food, subtle chef nod.`;
+              }
+              if (/\b(cross-section|slice|thumbs-?up)\b/i.test(actionLower)) {
+                return `Action Dynamics: Clean macro cross-section blade slice opening crispy internal layers beside the small intact raw object proof piece, followed by a smooth upward camera tilt to [@TheShadowAlchemist] flashing a sharp confident thumbs-up.`;
               }
               return `Action Dynamics: Hero stillness and camera pull-back. Chef slowly lowers tools, resting hands beside the steaming dish, and looks directly into the camera lens with a subtle, confident smirk.`;
             case "COUNTER_REVEAL":
@@ -1716,8 +1753,13 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
             case "LIQUID_MARINADE":
               return `Prop Integrity: Components of ${heroTargetName} inside bowl glisten with glossy glaze. Bowl remains stationary on workbench.`;
             case "STOVE_COOK":
-              const vesselDesc = scaleResolution.isLargeObject ? "Oversized commercial catering tawa or giant deep catering kadai" : "Cookware";
-              return `Kinematic Invariant: Max two hands in frame. Station Lock: High-capacity cook station only. ${vesselDesc} is permanently anchored to the high-heat burner or held firmly by handle. Authentic components of ${heroTargetName} leap in realistic ballistic trajectory, retaining rigid shape and physical textures without deforming or melting.`;
+              if (isDessertOrConfectionery) {
+                return `Kinematic Invariant: Max two hands in frame. Station Lock: Active chocolate & tempering station. Copper kettle/bain-marie remains firmly grounded on the burner/induction hob while separated pieces of ${heroTargetName} visibly melt, caramelize, or whisk smoothly into gleaming culinary transformation.`;
+              }
+              {
+                const vesselDesc = scaleResolution.isLargeObject ? "Oversized commercial catering tawa or giant deep catering kadai" : "Cookware";
+                return `Kinematic Invariant: Max two hands in frame. Station Lock: High-capacity cook station only. ${vesselDesc} is permanently anchored to the high-heat burner or held firmly by handle. Authentic components of ${heroTargetName} leap in realistic ballistic trajectory, retaining physical heritage and progressive glaze while blistered or seared.`;
+              }
             case "PLATING_SERVE":
               if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
                 return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. High-contrast 3-star Michelin fine-dining presentation on a pristine, bright white ceramic plate. Plated dish is 80% authentic parts of ${heroTargetName}. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
@@ -1725,12 +1767,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
               if (isStoneTarget) {
                 return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads, accompanied by gemstone kurma with raw faceted crystal cubes. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
               }
-              return `Kinematic Invariant: Max two hands in frame. Station Lock: Plating station only. Plated mound is 80% authentic parts of ${heroTargetName}. Tweezers and garnishing tools move with surgical precision.`;
+              return `Kinematic Invariant: Max two hands in frame. Station Lock: Plating station only. Plated dish showcases unified transformed layers crafted from ${heroTargetName} beside a small intact raw proof piece; tweezers and offset spatulas move with surgical precision. Zero eating or tasting; strictly conceptual art.`;
             case "HERO_REACTION":
               if (isStoneTarget) {
                 return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
               }
-              return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. Chef gently slides the finished masterpiece forward as a Michelin-star artwork presentation, holding a knowing rogue smirk. Camera executes smooth pull-back. Zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
+              return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. Finished culinary masterpiece sits cleanly plated beside a small raw origin piece of ${heroTargetName}; knife/utensils reveal crisp interior texture before thumbs-up showcase. Zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
             case "COUNTER_REVEAL":
               return `Kinematic Invariant: Cold salvage & prep showcase only. ${heroTargetName} remains stationary and intact.`;
             default:

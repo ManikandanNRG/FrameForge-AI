@@ -4,7 +4,10 @@ import type { TextGenerationProvider } from "@/lib/providers/types";
 import { ProductionBibleSchema } from "./schemas";
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
-import { formatTransformationSummaryText } from "@/lib/workflows/inedible/transformation-graph";
+import {
+  filterValidEquipmentText,
+  formatTransformationSummaryText,
+} from "@/lib/workflows/inedible/transformation-graph";
 
 export async function extractBible(
   provider: TextGenerationProvider,
@@ -38,15 +41,22 @@ export async function extractBible(
     const tState = await getTransformationArtifactState(project.id);
     if (tState.design) {
       const eq = tState.design.dish.equipmentKit;
+      const equipLines = [
+        filterValidEquipmentText(eq.prepTools) ? `- Prep Tools: ${eq.prepTools}` : null,
+        filterValidEquipmentText(eq.searingVessel) ? `- Searing Vessel: ${eq.searingVessel}` : null,
+        filterValidEquipmentText(eq.mainCookingVessel)
+          ? `- Main Cooking Vessel: ${eq.mainCookingVessel}`
+          : null,
+        filterValidEquipmentText(eq.utensils) ? `- Utensils: ${eq.utensils}` : null,
+        filterValidEquipmentText(eq.servingPlatter) ? `- Serving Platter: ${eq.servingPlatter}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
       transformationBibleContext = `
 APPROVED OBJECT-TO-DISH TRANSFORMATION DESIGN LOCK (MUST ANCHOR PROPS & LOCATIONS):
 ${formatTransformationSummaryText(tState.design)}
 LOCKED EQUIPMENT & PROPS TO EXTRACT:
-- Prep Tools: ${eq.prepTools}
-- Searing Vessel: ${eq.searingVessel}
-- Main Cooking Vessel: ${eq.mainCookingVessel}
-- Utensils: ${eq.utensils}
-- Serving Platter: ${eq.servingPlatter}
+${equipLines}
 `;
     }
   }

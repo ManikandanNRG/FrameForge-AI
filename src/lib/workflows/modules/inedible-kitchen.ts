@@ -20,7 +20,7 @@ export function isInedibleKitchenIdea(text: string): boolean {
       lower,
     );
   const hasExplicitInedibleObject =
-    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board)\b/i.test(
+    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board|typewriters?|typebars?|platens?|chocolate\s+machine|gramophones?|pocket\s+compass|vintage\s+piano)\b/i.test(
       lower,
     );
 

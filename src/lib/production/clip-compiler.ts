@@ -1,6 +1,9 @@
 import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 import type { DurationPolicy } from "@/lib/workflows/types";
-import type { TransformationDesign } from "@/lib/workflows/inedible/transformation-graph";
+import {
+  filterValidEquipmentText,
+  type TransformationDesign,
+} from "@/lib/workflows/inedible/transformation-graph";
 import {
   resolveContinuityFromInputs,
   type ContinuityAssetSummary,
@@ -192,9 +195,11 @@ export function compileTransformationClipsToProductionPlan(params: {
         groupedSteps.map((s) => s.foleyCue).filter(Boolean).join("; ") ||
         "Close-mic tactile binaural ASMR Foley, zero speech, zero music.";
 
+      const primaryStageType = groupedSteps[0]?.stageType;
       const isFinalReveal = groupedSteps.some((s) => s.stageType === "FINAL_REVEAL");
+      const validPlatter = filterValidEquipmentText(design.dish.servingPlatter);
       const safetyNote = isFinalReveal
-        ? ` Showcase plated ${design.dish.dishName} on ${design.dish.servingPlatter} as conceptual ASMR art (strictly zero eating or tasting; ${safetyStatement}).`
+        ? ` Showcase plated ${design.dish.dishName}${validPlatter ? ` on ${validPlatter}` : ""} as conceptual ASMR art (strictly zero eating or tasting; ${safetyStatement}).`
         : "";
 
       const actionDescription = `${clip.primaryPhysicalAction} at ${unit.station}.${
@@ -224,10 +229,12 @@ export function compileTransformationClipsToProductionPlan(params: {
         },
         scene: {
           sceneNumber: unit.sceneNumber,
+          heading: unit.heading,
           location: project.studioEnvironment || profile.worldEnvironment,
         },
         assets,
         transformationDesign: design,
+        stageType: primaryStageType,
       });
 
       const bundle = compileCinematicPrompt({

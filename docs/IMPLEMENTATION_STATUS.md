@@ -918,3 +918,22 @@ Production `prisma/dev.db` confirmed intact via Prisma client query:
 - HEAD commit: `1535c1f`
 - Working tree: clean
 - Remote: not pushed (per requirements)
+
+## Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)
+**Status:** COMPLETE (verified: TypeScript, Vitest 202/202, Next build, Playwright E2E 14/14) · **Date:** 2026-12-01
+
+### Summary of Targeted Corrections
+- **RC-1 (`src/lib/workflows/inedible/transformation-graph.ts`):** Added optional traceability fields (`preparationMethod`, `progressiveVisualState`, `transformationMethod`, `presentationRole`), sanitized `"None"`/`"N/A"` cookware inputs, blended custom `comparisonTable` dessert/culinary mappings with registry sub-components, and derived per-component dismantling, preparation (chop/dice/crush/mill/shave/whisk), and cooking/tempering steps replacing generic placement/transmutation boilerplate.
+- **RC-2 (`src/lib/story/chat-director.ts`, `src/lib/workflows/inedible/transformation-graph.ts`, `src/lib/story/prompts.ts`):** Updated LLM prompts and deterministic fallback heuristics (`buildHeuristicEpisodeProposal`) to protect dismantling -> tactile prep -> culinary vessel spectacle -> reveal choreography automatically, sanitize weak equipment proposals, and auto-heal incomplete/magical LLM proposals via `validateTransformationDesign`.
+- **RC-3 (`src/lib/story/inedible-pipeline.ts`):** Added chocolatier/patisserie cookware detection in `resolveDishEquipmentKit()`, wove component -> progressive culinary state lineage and non-duplicated vessel actions into `generateScenesFromTransformationDesign()`, and upgraded `thumbnailPrompt` to split-action dismantling vs. finished dessert reveal.
+- **RC-4 (`src/lib/workflows/inedible/transformation-graph.ts`):** Extended `validateTransformationDesign()` to reject missing/`"None"` cookware (`MISSING_COOKING_EQUIPMENT`), passive/magical-only transmutation (`PASSIVE_OR_MAGICAL_CHOREOGRAPHY`), missing dismantling actions (`MISSING_DISMANTLING_ACTIONS`), and missing culinary prep/cook choreography (`MISSING_CULINARY_CHOREOGRAPHY`).
+- **RC-5 (`src/lib/workflows/inedible/structures.ts`):** Updated stage pacing notes across `INEDIBLE_40S_SIX_STAGE_STRUCTURE` to enforce a `0.0s` kinetic slam + first latch crack and diverse thermal/confectionery spectacle while preserving `40s` `[4, 6, 8, 10, 6, 6]` preset timings and labels.
+- **RC-6 & RC-7 (`src/lib/production/continuity-resolver.ts`, `src/lib/production/clip-compiler.ts`, `src/lib/story/prompt-compiler.ts`, `src/lib/story/world-engine.ts`):** Implemented stage-aware `tdPropLock` and continuity rules (raw disassembly -> progressive culinary prep/cook without early serving platters -> final plated reveal with intact proof piece), scoped strict `"100% physical material integrity"` to legacy soap/bulb/stone targets (`isLegacyRigidTarget`), added confectionery `STOVE_COOK` tempering/caramelization handling, gated `rosin flux glaze` strictly to electronics targets, improved `extractStillStartPose()`, and tightened FLUX close-up macro `Subject` framing to gloved hands while keeping `[@TheShadowAlchemist] (The Shadow Alchemist)` intact.
+- **RC-8 (`src/lib/workflows/modules/inedible-kitchen.ts`, `src/lib/story/rapid-asmr-qc.ts`, `src/lib/story/launch-kit.ts`):** Added typewriter/patisserie/confectionery detection across workflow routing, `auditRapidAsmrProject()` progression checks (without false-triggering `isSoapProject`/`isBulbProject`), `extractSubjectAndDish()`, and dynamic thumbnails.
+
+### Verification Results
+- `npx tsc --noEmit`: Passed (0 errors).
+- `npx vitest run`: **39/39 test files, 202/202 tests passed** (includes new `tests/unit/inedible-creative-restoration.test.ts` with 7 targeted assertions, conditional equipment checks, and zero `"None"`/`"N/A"` prompt leaks). Zero paid AI calls; isolated ephemeral Vitest DB used.
+- `npm run build` (unsandboxed local Windows shell): Passed (exit 0, compiled 9.3s, TypeScript finished 766ms, 23/23 static pages). Note: inside the restricted Windows sandbox it fails with `EPERM: operation not permitted, mkdir` inside `.next\` (documented in `docs/KNOWN_LIMITATIONS.md`).
+- `npx playwright test` (unsandboxed local Windows shell, isolated `tests/e2e/.e2e-test.db`): **14/14 passed** (32.8s).
+- `prisma/dev.db` SHA-256 (before & after): `404F39C18A078E306DDD688BB1944B68CB1B91404C0A38EC4CE7039549993DDC` (unchanged).

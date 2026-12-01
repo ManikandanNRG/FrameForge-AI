@@ -69,6 +69,8 @@ export const DiscoveredComponentSchema = z.object({
   isSelected: z.boolean().default(true),
   extractionMethod: z.string().min(1),
   extractionTools: z.array(z.string()).default([]),
+  preparationMethod: z.string().optional(),
+  progressiveVisualState: z.string().optional(),
   confidence: ConfidenceSourceSchema.default("INFERRED"),
 });
 
@@ -83,6 +85,8 @@ export const CulinaryIngredientSchema = z.object({
   creativeJustification: z.string().optional(),
   externalIngredientApproved: z.boolean().default(false),
   visualStateAfterTransform: z.string().min(1),
+  transformationMethod: z.string().optional(),
+  presentationRole: z.string().optional(),
   confidence: ConfidenceSourceSchema.default("INFERRED"),
 });
 
@@ -197,7 +201,11 @@ export interface TransformationValidationIssue {
   | "BROKEN_STEP_LINEAGE"
   | "UNKNOWN_FIELDS_REQUIRE_INPUT"
   | "FICTIONAL_SAFETY_VIOLATION"
-  | "MISSING_SCENE_PLAN";
+  | "MISSING_SCENE_PLAN"
+  | "MISSING_COOKING_EQUIPMENT"
+  | "PASSIVE_OR_MAGICAL_CHOREOGRAPHY"
+  | "MISSING_DISMANTLING_ACTIONS"
+  | "MISSING_CULINARY_CHOREOGRAPHY";
   fieldPath: string;
   message: string;
 }
@@ -403,9 +411,9 @@ export function planScenesAndClipsFromTransformation(
 
   const resolvedStructure = options?.structure
     ? resolveEpisodeStructure(options.structure, {
-        targetRuntimeSeconds: options.targetRuntimeSeconds,
-        durationPolicy: options.durationPolicy,
-      })
+      targetRuntimeSeconds: options.targetRuntimeSeconds,
+      durationPolicy: options.durationPolicy,
+    })
     : undefined;
 
   const targetTotal = Math.max(
@@ -530,6 +538,7 @@ export function planScenesAndClipsFromTransformation(
 
     const clipUnits: GenerationClipPlan[] = clipBuckets.map((bucket, bIdx) => {
       const first = bucket[0];
+      const validEquipAnchor = filterValidEquipmentText(first.equipment);
       const anchors = Array.from(
         new Set([
           design.heroObject.name,
@@ -537,7 +546,7 @@ export function planScenesAndClipsFromTransformation(
             .flatMap((s) => s.inputComponentIds)
             .map((id) => componentMap.get(id)?.name)
             .filter((v): v is string => Boolean(v)),
-          ...(first.equipment ? [first.equipment] : []),
+          ...(validEquipAnchor ? [validEquipAnchor] : []),
         ]),
       );
 
@@ -579,7 +588,13 @@ export function planScenesAndClipsFromTransformation(
       componentIds: compIds,
       ingredientIds: ingIds,
       visualActionSummary: group
-        .map((s) => `${s.method} using ${s.tools.join(", ") || "artisan tools"} (${s.foleyCue}).`)
+        .map((s) => {
+          const validTools = s.tools
+            .map((t) => filterValidEquipmentText(t))
+            .filter((t): t is string => Boolean(t));
+          const toolPhrase = validTools.length > 0 ? ` using ${validTools.join(", ")}` : "";
+          return `${s.method}${toolPhrase} (${s.foleyCue}).`;
+        })
         .join(" "),
       estimatedDurationSeconds: clipUnits.reduce((acc, c) => acc + c.estimatedDurationSeconds, 0),
       clipUnits,
@@ -717,6 +732,112 @@ export function validateTransformationDesign(
     });
   }
 
+  // Conditional Equipment & Active Culinary Choreography checks (RC-4)
+  // Reject missing/"None" tools or vessels ONLY when the selected choreography genuinely requires them.
+  const eq = design.dish.equipmentKit;
+  const PREP_TOOL_ACTION_RE =
+    /\b(?:chop|slice|dice|crush|grind|grate|shred|mill|mix|stir|whisk|pound|press|shave|carve|unscrew|pry|pull|disassembl|dismantl|extract)\w*/i;
+  const THERMAL_VESSEL_REQUIRED_RE =
+    /\b(?:sear|sizzle|fry|deep-fry|boil|steam|roast|bake|saut[eé]|simmer|reduce|melt|temper|carameliz|toast|blister|tadka|scald|kettle|skillet|tawa|kadai|wok|handi|bain-marie|steamer|torch|chocolate|ganache|truffle|biryani|kothu|tempura|samosa|idiyappam)\b/i;
+
+  const needsPrepTools = design.steps.some(
+    (s) =>
+      s.stageType === "EXTRACT" ||
+      s.stageType === "TRANSFORM_PREP" ||
+      PREP_TOOL_ACTION_RE.test(s.method),
+  );
+  const hasAnyStepTools = design.steps.some((s) =>
+    s.tools.some((t) => !isPlaceholderEquipmentValue(t)),
+  );
+  if (needsPrepTools && isPlaceholderEquipmentValue(eq.prepTools) && !hasAnyStepTools) {
+    errors.push({
+      code: "MISSING_COOKING_EQUIPMENT",
+      fieldPath: "dish.equipmentKit.prepTools",
+      message:
+        "Transformation choreography includes dismantling or prep actions and requires valid prep/extraction tools.",
+    });
+  }
+
+  const allStepCookText = design.steps
+    .filter((s) => s.stageType === "COOK_SPECTACLE")
+    .map((s) => `${s.title} ${s.method} ${s.equipment || ""}`)
+    .join(" ");
+  const cookedDishOrVesselRe =
+    /\b(?:chocolate|ganache|truffle|biryani|kothu|tempura|samosa|idiyappam|stir-?fry|roast|deep-?fry|boiled|steamed|skillet|tawa|kadai|wok|handi|kettle|bain-marie|steamer)\b/i;
+  const requiresCookingVessel =
+    THERMAL_VESSEL_REQUIRED_RE.test(allStepCookText) ||
+    cookedDishOrVesselRe.test(`${design.dish.dishName} ${design.steps.map((s) => s.equipment || "").join(" ")}`);
+
+  if (requiresCookingVessel && isPlaceholderEquipmentValue(eq.mainCookingVessel)) {
+    errors.push({
+      code: "MISSING_COOKING_EQUIPMENT",
+      fieldPath: "dish.equipmentKit.mainCookingVessel",
+      message:
+        "Selected thermal or confectionery cooking choreography requires an active cooking/tempering vessel (never 'None' or placeholder).",
+    });
+  }
+
+  const requiresServingPlatter = design.steps.some(
+    (s) => s.stageType === "ASSEMBLE_PLATE" || s.stageType === "FINAL_REVEAL",
+  );
+  if (requiresServingPlatter && isPlaceholderEquipmentValue(eq.servingPlatter)) {
+    errors.push({
+      code: "MISSING_COOKING_EQUIPMENT",
+      fieldPath: "dish.equipmentKit.servingPlatter",
+      message:
+        "Assembly or final reveal stage requires a concrete serving vessel/plinth (never 'None' or placeholder).",
+    });
+  }
+
+  const DISMANTLE_VERB_RE =
+    /\b(?:disassembl|dismantl|unscrew|pry|extract|pull|crack|open|unspool|remove|detach|pop|harvest|break|split|sort|separate|peel|snaps?)\w*/i;
+  const CULINARY_ACTION_VERB_RE =
+    /\b(?:chop|slice|dice|crush|grind|grate|shred|mill|mix|stir|whisk|pound|press|melt|temper|sear|fry|boil|steam|pour|glaze|carameliz|shape|pipe|torch|knead|extrude|toss|fold|saut[eé]|simmer|whip|dust|shave)\w*/i;
+  const MAGICAL_PASSIVE_RE =
+    /\b(?:transmut(?:e|ed|ing|ation)|magically|morphs?\s+into|sparkles?\s+into|instantaneous(?:ly)?\s+turns?)\b/i;
+
+  const combinedStepMethods = design.steps.map((s) => s.method).join(" ");
+  if (design.steps.length > 0 && !DISMANTLE_VERB_RE.test(combinedStepMethods)) {
+    errors.push({
+      code: "MISSING_DISMANTLING_ACTIONS",
+      fieldPath: "steps",
+      message:
+        "Transformation steps must include physical dismantling/extraction actions separating the source object components.",
+    });
+  }
+
+  design.steps.forEach((step, idx) => {
+    if (MAGICAL_PASSIVE_RE.test(step.method) && !CULINARY_ACTION_VERB_RE.test(step.method)) {
+      errors.push({
+        code: "PASSIVE_OR_MAGICAL_CHOREOGRAPHY",
+        fieldPath: `steps[${idx}].method`,
+        message: `Step "${step.title}" uses passive or magical transmutation instead of recognizable physical dismantling or culinary-inspired action.`,
+      });
+    }
+    if (
+      (step.stageType === "TRANSFORM_PREP" || step.stageType === "COOK_SPECTACLE") &&
+      !CULINARY_ACTION_VERB_RE.test(step.method)
+    ) {
+      errors.push({
+        code: "MISSING_CULINARY_CHOREOGRAPHY",
+        fieldPath: `steps[${idx}].method`,
+        message: `Stage ${step.stageType} ("${step.title}") must specify concrete culinary-inspired preparation or cooking actions (chop, crush, grind, melt, temper, sear, steam, glaze, shape).`,
+      });
+    }
+  });
+
+  const hasPrepOrCookStage = design.steps.some(
+    (s) => s.stageType === "TRANSFORM_PREP" || s.stageType === "COOK_SPECTACLE",
+  );
+  if (design.steps.length >= 3 && !hasPrepOrCookStage && !CULINARY_ACTION_VERB_RE.test(combinedStepMethods)) {
+    errors.push({
+      code: "MISSING_CULINARY_CHOREOGRAPHY",
+      fieldPath: "steps",
+      message:
+        "Multi-step transformation must include dedicated physical preparation and culinary cooking/tempering spectacle steps.",
+    });
+  }
+
   // Contextual fictional safety check
   const safetyIssues = validateFictionalSafety(design);
   for (const si of safetyIssues) {
@@ -787,16 +908,242 @@ export function extractCleanHeroObjectName(params: {
   return detected || "Unspecified Physical Object";
 }
 
+function sanitizeToolOrVessel(value: string | undefined | null, fallback: string): string {
+  const trimmed = (value || "").trim();
+  if (!trimmed || /^(?:none|n\/a|nil|nothing|null|tbd|none needed)$/i.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+function normalizePhraseFragment(text: string): string {
+  return text.trim().replace(/\.+$/, "");
+}
+
 function inferDishNameFromText(ideaText: string, heroName: string): string {
   const lower = ideaText.toLowerCase();
-  if (/\bbiryani\b/i.test(lower)) return `${heroName} Fictional Dum Biryani`;
+  if (/\bfuturistic\s+chocolate\s+machine\s+dessert\b/i.test(lower)) {
+    return `${heroName} Futuristic Chocolate Machine Dessert`;
+  }
+  if (/\b(?:chocolate|cocoa|ganache|truffle|patisserie|dessert)\b/i.test(lower)) {
+    const transformedMatch = ideaText.match(
+      /\btransformed\s+into\s+(?:an?\s+)?(?:extraordinary\s+)?([^.;\n,]+?(?:dessert|chocolate|truffle|ganache|cake|pastry|tart))/i,
+    );
+    if (transformedMatch?.[1]) {
+      const cleanedDish = transformedMatch[1].trim().replace(/\s+/g, " ");
+      if (cleanedDish.length >= 6) {
+        return cleanedDish.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      }
+    }
+    return `${heroName} Artisanal Chocolate Dessert`;
+  }
+  if (/\b(biryani|dum\s*biryani)\b/i.test(lower)) return `${heroName} Fictional Dum Biryani`;
   if (/\bsamosas?\b/i.test(lower)) return `${heroName} Fictional Crispy Samosas`;
   if (/\bidiyappam|string\s*hoppers?\b/i.test(lower)) return `${heroName} Fictional Optical Idiyappam`;
   if (/\bkothu|parotta\b/i.test(lower)) return `${heroName} Fictional Street Kothu Parotta`;
   if (/\btempura\b/i.test(lower)) return `${heroName} Fictional Golden Tempura`;
   if (/\bstir[\s-]?fry\b/i.test(lower)) return `${heroName} Fictional Wok Stir-Fry`;
   if (/\bdosa\b/i.test(lower)) return `${heroName} Fictional Crispy Roast Dosa`;
+  if (/\b(sashimi|carpaccio|tartare|ceviche|cold\s+mosaic|chilled\s+salad|no-?cook)\b/i.test(lower)) {
+    return `${heroName} Cold Sculpted Sashimi Mosaic`;
+  }
   return `${heroName} Surreal Gourmet Feast`;
+}
+
+export function isPlaceholderEquipmentValue(val?: string | null): boolean {
+  const trimmed = (val || "").trim();
+  return (
+    trimmed.length === 0 ||
+    /^(?:none|n\/a|na|nil|nothing|null|tbd|unspecified|none\s+needed|no\s+vessel(?:\s+needed)?|placeholder|unknown_needs_input.*)$/i.test(
+      trimmed,
+    )
+  );
+}
+
+export function filterValidEquipmentText(val?: string | null): string | null {
+  if (!val) return null;
+  const trimmed = val.trim();
+  return isPlaceholderEquipmentValue(trimmed) ? null : trimmed;
+}
+
+interface ComponentChoreographySpec {
+  extractionMethod: string;
+  preparationMethod: string;
+  progressiveVisualState: string;
+  ingredientName: string;
+  transformationMethod: string;
+  presentationRole: string;
+  prepFoley: string;
+}
+
+function deriveComponentChoreography(params: {
+  compName: string;
+  role: CulinaryRole;
+  dishName: string;
+  equipmentKit: {
+    prepTools: string;
+    searingVessel: string;
+    mainCookingVessel: string;
+    utensils: string;
+    servingPlatter: string;
+  };
+  customIngredientName?: string;
+  customCookingMethod?: string;
+}): ComponentChoreographySpec {
+  const { compName, role, dishName, equipmentKit, customIngredientName, customCookingMethod } = params;
+  const isDessert =
+    /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart)\b/i.test(
+      dishName,
+    );
+  const isColdNoCook =
+    !isDessert &&
+    /\b(sashimi|carpaccio|tartare|ceviche|cold\s+sculpted|mosaic|chilled|no-?cook)\b/i.test(
+      dishName,
+    );
+  const activeCookingVessel =
+    filterValidEquipmentText(equipmentKit.mainCookingVessel) ||
+    filterValidEquipmentText(equipmentKit.searingVessel) ||
+    filterValidEquipmentText(equipmentKit.prepTools) ||
+    "precision artisan workstation";
+  const activePrepTools =
+    filterValidEquipmentText(equipmentKit.prepTools) || "precision craft blades & tools";
+
+  const sanitizedCustomMethod =
+    customCookingMethod &&
+    !/\b(?:transmut(?:e|ation)|magically|none)\b/i.test(customCookingMethod) &&
+    !isPlaceholderEquipmentValue(customCookingMethod)
+      ? normalizePhraseFragment(customCookingMethod)
+      : undefined;
+
+  if (/\b(key|keycap|button|switch|cap)\b/i.test(compName)) {
+    return {
+      extractionMethod: `Pry and pop ${compName} off mechanical stems row by row with precision jeweler drivers`,
+      preparationMethod: isDessert
+        ? `Dice and score ${compName} with Damascus blade on the cold slab and dust with roasted cocoa-spice blend`
+        : `Dice ${compName} sharply with heavy Damascus cleaver into uniform textured cubes`,
+      progressiveVisualState: isDessert
+        ? `Faceted ${compName} pieces slowly bathed and lacquered in mirror-dark tempered cocoa ganache`
+        : `Crisp chopped ${compName} cubes toasted along the seasoned pan surface`,
+      ingredientName:
+        customIngredientName ||
+        (isDessert ? `Tempered Dark-Chocolate Keycap Truffles` : `Roasted Hardware Masala Cubes`),
+      transformationMethod:
+        sanitizedCustomMethod ||
+        (isDessert
+          ? `Dip, coat, and temper cracked ${compName} pieces inside ${equipmentKit.searingVessel} before chilling in geometric trays`
+          : `Flash-sear and toss diced ${compName} across ${equipmentKit.searingVessel}`),
+      presentationRole: `Signature geometric mosaic crown arranged across ${dishName}`,
+      prepFoley: "Crisp rhythmic keycap snap-pops and clean knife chop taps",
+    };
+  }
+
+  if (/\b(ribbon|spool|tape|ink|thread|wire|filament|fiber|string|cable)\b/i.test(compName)) {
+    return {
+      extractionMethod: `Unbolt tension caps and unwind ${compName} into long parallel bands using brass tweezers`,
+      preparationMethod: isDessert
+        ? `Slice and fold ${compName} into delicate overlapping ribbons over a chilled Carrara marble slab`
+        : `Slice ${compName} into feathery spiral strands ready for high-heat reduction`,
+      progressiveVisualState: isDessert
+        ? `Matte unspooled ${compName} curling into glossy tempered chocolate wafer ribbons`
+        : `Tensioned strands crisping and absorbing spiced aromatic oil`,
+      ingredientName:
+        customIngredientName ||
+        (isDessert ? `Rolled Espresso-Dark Chocolate Wafer Ribbons` : `Spiced Crisped Noodle Strands`),
+      transformationMethod:
+        sanitizedCustomMethod ||
+        (isDessert
+          ? `Paint with melted ganache and curl heated ${compName} bands into crisp concentric pastry flutes inside ${equipmentKit.mainCookingVessel}`
+          : `Stir-toss and glaze curled ${compName} inside ${equipmentKit.mainCookingVessel}`),
+      presentationRole: `Flowing sculpted ribbon arches draped through ${dishName}`,
+      prepFoley: "Whispering metallic spool spin and crisp scissor-slice ticks",
+    };
+  }
+
+  if (/\b(typebar|lever|spring|gear|cog|escapement|linkage|rod|screw|bolt|arm|carriage)\b/i.test(compName)) {
+    return {
+      extractionMethod: `Unfasten pivot pins and extract interlocking ${compName} with mini pry bar and magnetic driver`,
+      preparationMethod: isDessert
+        ? `Crack, crush in granite mortar-and-pestle, and mill ${compName} into jagged metallic cocoa nibs`
+        : `Chop and crush ${compName} in granite mortar-and-pestle into smoky spice-coated hardware crunch`,
+      progressiveVisualState: isDessert
+        ? `Sheared metal linkages foaming inside caramelized sugar and dark chocolate crunch brittle`
+        : `Dismantled linkages blistering in aromatic tadka spice oil`,
+      ingredientName:
+        customIngredientName ||
+        (isDessert ? `Torch-Caramelized Cocoa Mechanism Brittle` : `Spiced Crushed Hardware Crunch`),
+      transformationMethod:
+        sanitizedCustomMethod ||
+        (isDessert
+          ? `Torch-caramelize crushed ${compName} in copper caramel and fold through tempered ganache inside ${equipmentKit.mainCookingVessel}`
+          : `Toss crushed ${compName} through blistering tadka spice tempering inside ${equipmentKit.mainCookingVessel}`),
+      presentationRole: `Textural crunch architecture layered inside ${dishName}`,
+      prepFoley: "Sharp ratchet unscrews, heavy mortar crunches, and crisp brittle snaps",
+    };
+  }
+
+  if (/\b(chassis|frame|shell|body|roller|platen|housing|case|cylinder|cover)\b/i.test(compName)) {
+    return {
+      extractionMethod: `Release exterior latches, unscrew corner bolts, and lift ${compName} panels cleanly open`,
+      preparationMethod: isDessert
+        ? `Saw and shave ${compName} sections with Damascus steel knife and microplane into velvet cocoa curls`
+        : `Plane and shred ${compName} housing into paper-thin overlapping culinary ribbons`,
+      progressiveVisualState: isDessert
+        ? `Solid matte casing shaving into feathery cocoa-dust waves and melting into glossy ganache core`
+        : `Dense housing transforming into steam-softened layered base ribbons`,
+      ingredientName:
+        customIngredientName ||
+        (isDessert ? `Velvet Tempered Chocolate Machine Monolith Base` : `Shaved Culinary Base Analogue`),
+      transformationMethod:
+        sanitizedCustomMethod ||
+        (isDessert
+          ? `Melt and whisk ${compName} reductions slowly in ${equipmentKit.mainCookingVessel}, pouring smoothly across the marble tempering slab`
+          : `Steam-sear and fold ${compName} shavings in ${equipmentKit.mainCookingVessel}`),
+      presentationRole: `Structural centerpiece plinth grounding ${dishName}`,
+      prepFoley: "Solid brass latch clack, sharp blade shavings, and slow velvet pour",
+    };
+  }
+
+  const roleActionVerb = isColdNoCook
+    ? role === "SPICE_DUST"
+      ? "microplane-grate and dust"
+      : role === "GLAZE_SAUCE"
+        ? "whisk, chill, and drizzle"
+        : role === "PROTEIN_ANALOGUE"
+          ? "razor-slice, fillet, and chill"
+          : "carve, julienne, and shape"
+    : role === "SPICE_DUST"
+      ? "grind and sift"
+      : role === "GLAZE_SAUCE"
+        ? "melt, whisk, and chill-glaze"
+        : role === "PROTEIN_ANALOGUE"
+          ? "chop, crush, and sear"
+          : "slice, shred, and shape";
+
+  return {
+    extractionMethod: `Disassemble and separate ${compName} cleanly using ${activePrepTools.split(",")[0]?.trim() || "precision tools"}`,
+    preparationMethod: `Tactilely ${roleActionVerb} ${compName} on the prep block into uniform culinary-ready portions`,
+    progressiveVisualState: isDessert
+      ? `Dismantled ${compName} gleaming under progressive tempered cocoa glaze and brittle caramel crystals`
+      : isColdNoCook
+        ? `Razor-sliced and chilled ${compName} glistening in translucent citrus-oil dressing`
+        : `Prepared ${compName} pieces blistered and glazed in sizzling reduction sauce`,
+    ingredientName:
+      customIngredientName ||
+      (isDessert
+        ? `Glistening Confectionery ${role.toLowerCase().replace(/_/g, " ")} from ${compName}`
+        : isColdNoCook
+          ? `Chilled Sculpted ${role.toLowerCase().replace(/_/g, " ")} from ${compName}`
+          : `Fictional ${role.toLowerCase().replace(/_/g, " ")} analogue from ${compName}`),
+    transformationMethod:
+      sanitizedCustomMethod ||
+      (isDessert
+        ? `Temper, pour, and glaze ${compName} smoothly inside ${activeCookingVessel}`
+        : isColdNoCook
+          ? `Carve, ice-chill, and dress ${compName} delicately on the cold stone block with zero stove heat`
+          : `Sear and toss ${compName} energetically inside ${activeCookingVessel}`),
+    presentationRole: `Sculpted ${role.toLowerCase().replace(/_/g, " ")} layer in ${dishName}`,
+    prepFoley: "Crisp slicing taps, brisk whisk sweeps, and close-mic texture shimmer",
+  };
 }
 
 /**
@@ -850,17 +1197,35 @@ export function discoverTransformationDesignDeterministic(params: {
     heroObject: heroName,
     isLargeObject: specs.isLargeObject,
   });
+  const isColdNoCookDish =
+    !/\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart)\b/i.test(
+      dishName,
+    ) &&
+    /\b(sashimi|carpaccio|tartare|ceviche|cold\s+sculpted|mosaic|chilled|no-?cook)\b/i.test(
+      `${dishName} ${idea}`,
+    );
   const equipmentKit = {
-    prepTools: params.equipmentKit?.prepTools?.trim() || defaultKit.prepTools,
-    searingVessel: params.equipmentKit?.searingVessel?.trim() || defaultKit.searingVessel,
-    mainCookingVessel: params.equipmentKit?.mainCookingVessel?.trim() || defaultKit.mainCookingVessel,
-    utensils: params.equipmentKit?.utensils?.trim() || defaultKit.utensils,
-    servingPlatter: params.equipmentKit?.servingPlatter?.trim() || defaultKit.servingPlatter,
+    prepTools: sanitizeToolOrVessel(params.equipmentKit?.prepTools, defaultKit.prepTools),
+    searingVessel: isColdNoCookDish
+      ? filterValidEquipmentText(params.equipmentKit?.searingVessel) || defaultKit.searingVessel
+      : sanitizeToolOrVessel(params.equipmentKit?.searingVessel, defaultKit.searingVessel),
+    mainCookingVessel: isColdNoCookDish
+      ? filterValidEquipmentText(params.equipmentKit?.mainCookingVessel) || defaultKit.mainCookingVessel
+      : sanitizeToolOrVessel(
+          params.equipmentKit?.mainCookingVessel,
+          defaultKit.mainCookingVessel,
+        ),
+    utensils: sanitizeToolOrVessel(params.equipmentKit?.utensils, defaultKit.utensils),
+    servingPlatter: sanitizeToolOrVessel(
+      params.equipmentKit?.servingPlatter,
+      defaultKit.servingPlatter,
+    ),
   };
 
   const components: DiscoveredComponent[] = [];
   const ingredients: CulinaryIngredient[] = [];
   const steps: TransformationStep[] = [];
+  const prepFoleyList: string[] = [];
 
   if (matchedRegistry && matchedRegistry.subComponents.length > 0) {
     matchedRegistry.subComponents.slice(0, 4).forEach((sub, idx) => {
@@ -875,6 +1240,17 @@ export function discoverTransformationDesignDeterministic(params: {
               ? "SPICE_DUST"
               : "GLAZE_SAUCE";
 
+      const customRow = params.comparisonTable?.[idx];
+      const choreo = deriveComponentChoreography({
+        compName: sub.canonicalName,
+        role,
+        dishName,
+        equipmentKit,
+        customIngredientName: customRow?.realElement,
+        customCookingMethod: customRow?.cookingMethod,
+      });
+      prepFoleyList.push(choreo.prepFoley);
+
       components.push({
         id: compId,
         name: sub.canonicalName,
@@ -884,19 +1260,24 @@ export function discoverTransformationDesignDeterministic(params: {
         color: "Original hardware finish",
         mechanicalProperty: "Rigid / separable sub-assembly",
         isSelected: true,
-        extractionMethod: `Disassemble and separate ${sub.canonicalName} cleanly on the workbench`,
-        extractionTools: sub.extractionTools ?? matchedRegistry.subComponents[0]?.extractionTools ?? ["precision hand tools"],
+        extractionMethod: choreo.extractionMethod,
+        extractionTools:
+          sub.extractionTools ?? matchedRegistry.subComponents[0]?.extractionTools ?? ["precision hand tools"],
+        preparationMethod: choreo.preparationMethod,
+        progressiveVisualState: choreo.progressiveVisualState,
         confidence: "REGISTRY_KNOWN",
       });
 
       ingredients.push({
         id: ingId,
-        name: `Fictional ${role.toLowerCase().replace(/_/g, " ")} analogue from ${sub.canonicalName}`,
+        name: choreo.ingredientName,
         culinaryRole: role,
         sourceComponentIds: [compId],
         isAdditionalExternalIngredient: false,
         externalIngredientApproved: false,
-        visualStateAfterTransform: `Transformed ${sub.canonicalName} retaining recognizable object material`,
+        visualStateAfterTransform: choreo.progressiveVisualState,
+        transformationMethod: choreo.transformationMethod,
+        presentationRole: choreo.presentationRole,
         confidence: "INFERRED",
       });
     });
@@ -913,6 +1294,16 @@ export function discoverTransformationDesignDeterministic(params: {
               ? "SPICE_DUST"
               : "GLAZE_SAUCE";
 
+      const choreo = deriveComponentChoreography({
+        compName: row.inedibleCounterpart,
+        role,
+        dishName,
+        equipmentKit,
+        customIngredientName: row.realElement,
+        customCookingMethod: row.cookingMethod,
+      });
+      prepFoleyList.push(choreo.prepFoley);
+
       components.push({
         id: compId,
         name: row.inedibleCounterpart,
@@ -922,8 +1313,12 @@ export function discoverTransformationDesignDeterministic(params: {
         color: "Original object finish",
         mechanicalProperty: "Separable physical component",
         isSelected: true,
-        extractionMethod: row.cookingMethod,
-        extractionTools: [row.cookingVessel || equipmentKit.prepTools],
+        extractionMethod: choreo.extractionMethod,
+        extractionTools: [
+          sanitizeToolOrVessel(row.cookingVessel, equipmentKit.prepTools.split(",")[0]?.trim() || equipmentKit.prepTools),
+        ],
+        preparationMethod: choreo.preparationMethod,
+        progressiveVisualState: choreo.progressiveVisualState,
         confidence: "INFERRED",
       });
 
@@ -934,12 +1329,28 @@ export function discoverTransformationDesignDeterministic(params: {
         sourceComponentIds: [compId],
         isAdditionalExternalIngredient: false,
         externalIngredientApproved: false,
-        visualStateAfterTransform: `Transformed ${row.inedibleCounterpart} into visual analogue of ${row.realElement}`,
+        visualStateAfterTransform: choreo.progressiveVisualState,
+        transformationMethod: choreo.transformationMethod,
+        presentationRole: choreo.presentationRole,
         confidence: "INFERRED",
       });
     });
   } else {
-    // Unfamiliar object: explicitly surface UNKNOWN_NEEDS_INPUT for creator review
+    // Unfamiliar object: explicitly surface UNKNOWN_NEEDS_INPUT for creator review while planning real dismantling/prep
+    const choreoPrimary = deriveComponentChoreography({
+      compName: `${heroName} Outer Housing`,
+      role: "BASE",
+      dishName,
+      equipmentKit,
+    });
+    const choreoCore = deriveComponentChoreography({
+      compName: `${heroName} Internal Mechanism`,
+      role: "GARNISH",
+      dishName,
+      equipmentKit,
+    });
+    prepFoleyList.push(choreoPrimary.prepFoley, choreoCore.prepFoley);
+
     components.push(
       {
         id: "comp_primary_housing",
@@ -952,6 +1363,8 @@ export function discoverTransformationDesignDeterministic(params: {
         isSelected: true,
         extractionMethod: `Open and separate the outer housing of ${heroName} on workbench`,
         extractionTools: ["precision spudger", "screwdriver / wrench"],
+        preparationMethod: choreoPrimary.preparationMethod,
+        progressiveVisualState: choreoPrimary.progressiveVisualState,
         confidence: "UNKNOWN_NEEDS_INPUT",
       },
       {
@@ -965,6 +1378,8 @@ export function discoverTransformationDesignDeterministic(params: {
         isSelected: true,
         extractionMethod: `Extract and sort internal core parts from ${heroName}`,
         extractionTools: ["titanium tweezers", "wire snips"],
+        preparationMethod: choreoCore.preparationMethod,
+        progressiveVisualState: choreoCore.progressiveVisualState,
         confidence: "UNKNOWN_NEEDS_INPUT",
       },
     );
@@ -977,7 +1392,9 @@ export function discoverTransformationDesignDeterministic(params: {
         sourceComponentIds: ["comp_primary_housing"],
         isAdditionalExternalIngredient: false,
         externalIngredientApproved: false,
-        visualStateAfterTransform: "Uniform, glistening geometric visual pieces with original surface cues",
+        visualStateAfterTransform: choreoPrimary.progressiveVisualState,
+        transformationMethod: choreoPrimary.transformationMethod,
+        presentationRole: choreoPrimary.presentationRole,
         confidence: "UNKNOWN_NEEDS_INPUT",
       },
       {
@@ -987,7 +1404,9 @@ export function discoverTransformationDesignDeterministic(params: {
         sourceComponentIds: ["comp_internal_core"],
         isAdditionalExternalIngredient: false,
         externalIngredientApproved: false,
-        visualStateAfterTransform: "Fine textured mechanical shavings and crisp metallic/polymer highlights",
+        visualStateAfterTransform: choreoCore.progressiveVisualState,
+        transformationMethod: choreoCore.transformationMethod,
+        presentationRole: choreoCore.presentationRole,
         confidence: "UNKNOWN_NEEDS_INPUT",
       },
     );
@@ -995,87 +1414,146 @@ export function discoverTransformationDesignDeterministic(params: {
 
   const allCompIds = components.map((c) => c.id);
   const allIngIds = ingredients.map((i) => i.id);
+  const primaryTool =
+    components[0]?.extractionTools?.[0] || equipmentKit.prepTools.split(",")[0]?.trim() || "precision driver";
+  const allExtractionTools = Array.from(
+    new Set(components.flatMap((c) => c.extractionTools).filter(Boolean)),
+  );
+  const isDessertDish =
+    /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart)\b/i.test(
+      dishName,
+    );
+  const isColdNoCookStep =
+    !isDessertDish &&
+    /\b(sashimi|carpaccio|tartare|ceviche|cold\s+sculpted|mosaic|chilled|no-?cook)\b/i.test(
+      `${dishName} ${idea}`,
+    );
+  const validStepPrepTool = filterValidEquipmentText(equipmentKit.prepTools);
+  const validStepSearVessel = filterValidEquipmentText(equipmentKit.searingVessel);
+  const validStepMainVessel = filterValidEquipmentText(equipmentKit.mainCookingVessel);
+  const validStepUtensils = filterValidEquipmentText(equipmentKit.utensils);
+  const validStepPlatter = filterValidEquipmentText(equipmentKit.servingPlatter);
+
+  const extractionSummary = components
+    .map((c) => `${c.extractionMethod} (${c.name})`)
+    .slice(0, 3)
+    .join("; ");
+  const prepSummary = components
+    .map((c) => c.preparationMethod || `Chop and process ${c.name}`)
+    .slice(0, 3)
+    .join("; ");
+  const transformSummary = ingredients
+    .map((i) => i.transformationMethod || `Cook and glaze ${i.name}`)
+    .slice(0, 3)
+    .join("; ");
+  const presentationSummary = ingredients
+    .map((i) => i.presentationRole || i.name)
+    .slice(0, 3)
+    .join("; ");
 
   steps.push(
     {
       id: "step_1",
       order: 1,
       stageType: "OBJECT_REVEAL",
-      title: "Object Reveal & Acoustic Hook",
+      title: "Kinetic Object Slam & First Latch Crack",
       station: "Butcher Block Workbench",
       inputComponentIds: [allCompIds[0]],
       inputIngredientIds: [],
       outputIngredientIds: [],
-      method: `Place intact ${heroName} onto the workstation with a crisp acoustic impact so the audience immediately recognizes the original object`,
-      tools: ["black grip gloves"],
-      foleyCue: "Loud crisp placement thud on solid wood (*THUD*)",
+      method: `Slam the intact ${heroName} solidly onto the butcher block at 0.0s, immediately cracking its exterior latches and fasteners open with ${primaryTool} to expose inner components`,
+      tools: ["black grip gloves", primaryTool],
+      foleyCue: "Punchy wooden impact thud followed by crisp metallic latch snap (*THUD-CRACK*)",
     },
     {
       id: "step_2",
       order: 2,
       stageType: "EXTRACT",
-      title: "Component Harvesting",
+      title: "Rapid Multi-Tool Disassembly & Sorting",
       station: "Butcher Block Workbench",
       inputComponentIds: allCompIds,
       inputIngredientIds: [],
       outputIngredientIds: [],
-      method: `Use specialized tools to cleanly disassemble ${heroName} and sort each physical component into prep bowls`,
-      tools: components[0]?.extractionTools || ["precision tools"],
-      foleyCue: "Mechanical latch snaps, fastener clicks, and metallic bowl clinks",
+      method: `Rapidly dismantle ${heroName} piece by piece: ${extractionSummary}, sorting liberated parts cleanly into gleaming stainless prep bowls`,
+      tools: allExtractionTools.length > 0 ? allExtractionTools : ["precision tools"],
+      foleyCue: "Rapid unscrew whir, dry metallic spring pings, and crisp bowl sorting clinks",
     },
     {
       id: "step_3",
       order: 3,
       stageType: "TRANSFORM_PREP",
-      title: "Component-to-Ingredient Visual Transformation",
+      title: isDessertDish
+        ? "Confectionery Butchery, Crushing & Cocoa Milling"
+        : isColdNoCookStep
+          ? "Precision Cold Filleting, Shaving & Chill Prep"
+          : "Tactile Culinary Chopping, Crushing & Grinding",
       station: "Prep Station",
       inputComponentIds: allCompIds,
       inputIngredientIds: [],
       outputIngredientIds: allIngIds,
-      method: `Shape, slice, or mill the harvested components into recognizable fictional culinary equivalents while preserving material identity`,
-      tools: [equipmentKit.prepTools],
-      foleyCue: "Rhythmic slicing, crisp mechanical grating, and fine surface fractures",
+      method: `Execute crisp 2X culinary preparation across every extracted part: ${prepSummary}`,
+      tools: validStepPrepTool ? [validStepPrepTool] : ["precision artisan knife"],
+      foleyCue:
+        prepFoleyList.filter(Boolean).slice(0, 2).join("; ") ||
+        "Rapid Damascus knife chop-chop-chop rhythm and heavy granite mortar crunch",
     },
     {
       id: "step_4",
       order: 4,
-      stageType: "COOK_SPECTACLE",
-      title: "Fictional Culinary Spectacle",
-      station: "Cook Station",
+      stageType: isColdNoCookStep ? "ASSEMBLE_PLATE" : "COOK_SPECTACLE",
+      title: isDessertDish
+        ? "Ganache Tempering, Torch Caramelization & Molding"
+        : isColdNoCookStep
+          ? "Chilled Stone Dressing & Translucent Emulsion Glaze"
+          : "High-Heat Sear, Glaze Reduction & Toss Spectacle",
+      station: isColdNoCookStep ? "Plating Showcase" : "Cook Station",
       inputComponentIds: [],
       inputIngredientIds: allIngIds,
       outputIngredientIds: allIngIds,
-      method: `Visually toss and glaze the transformed components inside the ${equipmentKit.mainCookingVessel} as conceptual ASMR spectacle (fictional visual art only)`,
-      tools: [equipmentKit.utensils],
-      equipment: equipmentKit.mainCookingVessel,
-      foleyCue: "High-presence sizzling crackle, utensil clatter, and pressurized steam hiss",
+      method: isDessertDish
+        ? `Transfer prepared pieces into ${validStepMainVessel || "copper tempering kettle"}: whisk molten dark chocolate emulsion, torch-caramelize crunch shards${validStepSearVessel ? ` with ${validStepSearVessel}` : ""}, and fold & temper cleanly (${transformSummary})`
+        : isColdNoCookStep
+          ? `Chill sculpted slices over crystal ice and drizzle gleaming cold-pressed citrus oil glaze across ${validStepPlatter || "chilled stone slab"} (${transformSummary})`
+          : `Transfer prepared components into ${validStepMainVessel || "cooking vessel"}: flash-sear over blistering heat, pour sizzling aromatic glaze reduction, and toss vigorously (${transformSummary})`,
+      tools: [validStepUtensils, isColdNoCookStep ? validStepPrepTool : validStepSearVessel].filter(
+        (v): v is string => Boolean(v),
+      ),
+      ...(isColdNoCookStep ? (validStepPlatter ? { equipment: validStepPlatter } : {}) : validStepMainVessel ? { equipment: validStepMainVessel } : {}),
+      foleyCue: isDessertDish
+        ? "Velvety ganache whisk swirl, crisp sugar-torch hiss, and chilled marble temper tap"
+        : isColdNoCookStep
+          ? "Silky cold oil drizzle, delicate ice-crystal chime, and crisp tweezers click"
+          : "Explosive hot vessel sear crackle, ladle spice pop, and steaming glaze toss",
     },
     {
       id: "step_5",
       order: 5,
       stageType: "ASSEMBLE_PLATE",
-      title: "Final Dish Assembly",
+      title: "Architectural Layering & Finish Drizzle",
       station: "Plating Showcase",
       inputComponentIds: [allCompIds[0]],
       inputIngredientIds: allIngIds,
       outputIngredientIds: allIngIds,
-      method: `Arrange the finished fictional ${dishName} onto ${equipmentKit.servingPlatter} beside an intact reference piece of ${heroName}`,
-      tools: [equipmentKit.utensils, equipmentKit.servingPlatter],
-      equipment: equipmentKit.servingPlatter,
-      foleyCue: "Crisp plating contact and soft steam whisper",
+      method: `Stack and sculpt ${presentationSummary} onto ${validStepPlatter || "artisan plating platter"}, pouring a shimmering mirror-gloss finish over layered geometric textures beside one small intact raw proof piece of ${heroName}`,
+      tools: [validStepUtensils, validStepPlatter].filter((v): v is string => Boolean(v)),
+      ...(validStepPlatter ? { equipment: validStepPlatter } : {}),
+      foleyCue: "Silky pouring stream, delicate metallic plating click, and crisp accent shimmer",
     },
     {
       id: "step_6",
       order: 6,
       stageType: "FINAL_REVEAL",
-      title: "Hero Visual Reveal",
-      station: "Plating Showcase",
+      title: "Macro Cross-Section Slice & Chef Thumbs-Up",
+      station: "Hero Showcase",
       inputComponentIds: [allCompIds[0]],
       inputIngredientIds: allIngIds,
       outputIngredientIds: [],
-      method: `Present the completed conceptual artwork ${dishName} in macro focus, showing clear origin traceability back to ${heroName}, followed by a calm visual nod (strictly zero eating or tasting)`,
-      tools: ["black grip gloves"],
-      foleyCue: "Tactile crisp crust flex and soft ambient fade",
+      method: `Press a ${isColdNoCookStep ? "chilled ceramic blade" : "warmed blade"} cleanly through the centerpiece of ${dishName} to slice open cascading layers and crunch textures in extreme macro focus, then tilt smoothly up to @TheShadowAlchemist flashing a sharp thumbs-up (conceptual visual art, strictly zero eating or tasting)`,
+      tools: ["black grip gloves", ...(validStepUtensils ? [validStepUtensils] : [])],
+      ...(validStepPlatter ? { equipment: validStepPlatter } : {}),
+      foleyCue: isColdNoCookStep
+        ? "Clean crisp cold-slice snap, delicate ice chime, and warm ambient fade"
+        : "Clean crisp crust-slice crackle, slow rich glaze drip, and warm ambient fade",
     },
   );
 
@@ -1155,13 +1633,22 @@ export async function discoverTransformationDesign(params: {
     const res = await params.provider.generateStructured({
       modelId: params.modelId,
       systemPrompt: `You are a surreal visual production designer for "The Inedible Kitchen" — a conceptual AI art & ASMR visual channel.
+CORE CREATIVE IDENTITY:
+Take an unusual inedible object, physically dismantle it, prepare each separated part through tactile culinary-inspired actions, transform them progressively into fictional culinary ingredients inside authentic cookware/confectionery vessels, assemble the imaginary dish, and deliver a spectacular macro reveal.
+
 CRITICAL RULES:
-1. Analyze the original object's real physical components (shape, texture, material, color, mechanical properties).
-2. Map each selected component to an imaginative, fictional culinary equivalent so the final dish clearly traces back to the original object.
-3. Do NOT casually introduce unrelated ordinary grocery food ingredients; if an external binding element is truly needed, set isAdditionalExternalIngredient: true with creativeJustification.
-4. FICTIONAL VISUAL ART ONLY: Never generate real-world instructions for preparing, heating, tasting, biting, chewing, or ingesting non-edible materials.
-5. Support 1-to-many and many-to-1 mappings via sourceComponentIds[].
-6. Tag confidence accurately as "REGISTRY_KNOWN", "INFERRED", or "UNKNOWN_NEEDS_INPUT".
+1. Analyze the original object's real physical components (shape, texture, material, color, mechanical properties) and populate extractionMethod, preparationMethod, and progressiveVisualState for every component.
+2. Map each selected component to an imaginative, fictional culinary equivalent (with transformationMethod and presentationRole) so every ingredient clearly traces back to the original object.
+3. Tactile Culinary Action Choreography (MANDATORY across steps[]):
+   - OBJECT_REVEAL: 0.0s kinetic slam + opening first latch/panel with a real hand tool (NEVER passive showroom display).
+   - EXTRACT: Multi-tool disassembly separating components into prep bowls.
+   - TRANSFORM_PREP: Tangible prep actions tailored to object + dish (chopping, dicing, crushing, grinding, grating, milling, whisking, marbling, torching).
+   - COOK_SPECTACLE: Active culinary vessel spectacle (melting, tempering, searing, boiling, glazing, caramelizing, steaming, extruding) using REAL dish-authentic cookware/tools — NEVER set equipment to "None" and NEVER replace cooking actions with magical transmutation.
+   - ASSEMBLE_PLATE & FINAL_REVEAL: Dynamic layering, molten drizzle or cross-section slice pull beside a small intact raw origin piece for contrast.
+4. Do NOT casually introduce unrelated ordinary grocery food ingredients; if an external binding element is truly needed, set isAdditionalExternalIngredient: true with creativeJustification.
+5. FICTIONAL VISUAL ART SAFETY: Fictional visual cooking spectacle (slicing, crushing, melting, caramelizing props on camera) is REQUIRED creative action. Only prohibit affirmative character eating/tasting/chewing or real-world DIY instructions for consuming non-edible objects.
+6. Support 1-to-many and many-to-1 mappings via sourceComponentIds[].
+7. Tag confidence accurately as "REGISTRY_KNOWN", "INFERRED", or "UNKNOWN_NEEDS_INPUT".
 Return JSON matching the requested schema.`,
       userPrompt: `Design an Object-to-Dish Transformation graph for:
 Title: "${params.title || "Untitled Inedible Episode"}"

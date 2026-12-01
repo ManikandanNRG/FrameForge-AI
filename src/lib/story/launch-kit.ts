@@ -455,7 +455,11 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
 
   let dishName = project.launchOptions?.dishNameOverride?.trim() || "Gourmet Feast";
   if (!project.launchOptions?.dishNameOverride?.trim()) {
-    if (/\b(idiyappam|string\s*hoppers?|sevai|rice\s*noodles?)\b/i.test(combined)) {
+    if (/\bfuturistic\s+chocolate\s+machine\s+dessert\b/i.test(combined)) {
+      dishName = "Futuristic Chocolate Machine Dessert";
+    } else if (/\b(chocolate\s+dessert|chocolate\s+truffles?|ganache|patisserie|chocolate|dessert)\b/i.test(combined)) {
+      dishName = "Artisanal Chocolate Dessert";
+    } else if (/\b(idiyappam|string\s*hoppers?|sevai|rice\s*noodles?)\b/i.test(combined)) {
       dishName = "Idiyappam";
     } else if (/\b(samosas?|singara|pastry\s*cones?)\b/i.test(combined)) {
       dishName = "Samosas";
@@ -534,6 +538,9 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
   } else if (/\b(shoes?|sneakers?|boots?)\b/i.test(combined)) {
     expectedQuantity = detectedQty || "1";
     heroObject = "Vintage Leather Boots";
+  } else if (/\btypewriters?\b/i.test(combined)) {
+    expectedQuantity = detectedQty || "1";
+    heroObject = "Vintage Mechanical Typewriter";
   }
 
   return { heroObject, dishName, cleanTitle, expectedQuantity };
@@ -854,6 +861,9 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   } else if (/nokia/i.test(heroObject)) {
     rawObjectHalf =
       `a rustic wicker crate overflowing with ${expectedQuantity || "15"} authentic vintage navy-blue and grey Nokia 3310 phones, held with black-gloved hands at chest height, exposing unlatched snap-on shells and green circuit boards`;
+  } else if (/typewriter/i.test(heroObject)) {
+    rawObjectHalf =
+      "a partially dismantled vintage matte-black and brass mechanical typewriter held with black-gloved hands, top casing pried open with a brass jewelers driver to expose circular ivory-rimmed letter keys, interlocking steel typebars, and coiled ink-ribbon spools";
   } else if (/keyboard/i.test(heroObject)) {
     rawObjectHalf =
       "a fractured, severed rectangular chunk of the matte-black mechanical keyboard, tilted to expose the raw green PCB circuit board backing, severed copper traces, and dangling loose wires, with black keycaps facing front";
@@ -862,7 +872,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // B. Center Foreground: Active Cooking Vessel & Apparatus
   let centerForegroundDescription = `A large round seasoned black carbon-steel culinary wok sits sizzling furiously at the bottom center over an active gas burner, packed edge-to-edge with searing ${heroObject} components and billowing plumes of culinary steam`;
 
-  if (/idiyappam|steamer\b|bamboo steamer/i.test(combinedText) || /steamer\b|idiyappam press/i.test(sceneMiddleText)) {
+  if (/chocolate|cocoa|ganache|truffle|dessert|patisserie|kettle|bain-marie/i.test(combinedText) || /temper|ganache|chocolate/i.test(sceneMiddleText)) {
+    centerForegroundDescription =
+      "A gleaming heavy copper chocolate melting & ganache tempering kettle sits swirling with glossy dark cocoa waves over warm steam at the bottom center beside a brass culinary blowtorch and cold Carrara marble slab";
+  } else if (/idiyappam|steamer\b|bamboo steamer/i.test(combinedText) || /steamer\b|idiyappam press/i.test(sceneMiddleText)) {
     centerForegroundDescription =
       "A traditional high-pressure tiered polished brass idiyappam steamer pot sits whistling at the bottom center with billowing plumes of white culinary steam, resting over an active gas flame";
   } else if (/nokia|tawa\b|dosa tawa|kothu/i.test(combinedText) || /tawa\b|flat iron/i.test(sceneMiddleText)) {
@@ -887,6 +900,8 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
     rightHandTool = "a colossal 3-foot Indian wedding catering iron perforated skimmer (jhara)";
   } else if (/chopsticks?/i.test(combinedText) || /chopsticks?/i.test(sceneEndText)) {
     rightHandTool = "a pair of polished South Indian brass chopsticks or serving spatula";
+  } else if (/chocolate|cocoa|ganache|truffle|dessert|patisserie/i.test(combinedText)) {
+    rightHandTool = "an angled steel pastry offset spatula and brass tempering ladle";
   } else if (/thali|platter|bulb|samosa/i.test(combinedText) || /thali|platter/i.test(sceneEndText)) {
     rightHandTool = "a traditional Indian embossed brass serving thali platter";
   }
@@ -894,7 +909,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // D. Cooked Food Pile on Tool
   let cookedSpatulaPile = `a tall sticky mound of glossy seared ${heroObject} ${dishName} components dripping with long stretching strands of thick, bubbling golden-amber glaze cascading downward`;
 
-  if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  if (/typewriter/i.test(heroObject) || /chocolate\s+machine\s+dessert|chocolate\s+dessert|ganache|truffle/i.test(dishName)) {
+    cookedSpatulaPile =
+      `an intricate sculpted chocolate-machine centerpiece sculpted from ${heroObject} components: mirror-gloss dark-chocolate keycap truffles, rolled espresso cocoa wafer spools, and torch-caramelized brittle nibs lifted mid-slice, dripping with a rich cascade of velvety dark chocolate ganache glaze`;
+  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
     cookedSpatulaPile =
       "a tall, towering clump of continuous translucent optical-quartz silica glass noodle threads intertwined with sparkling raw geometric quartz crystal shards, lifted high upward with brass chopsticks directly from the steaming tier below, dripping with long stretching strands of glistening pearly silica glaze cascading downward";
   } else if (/samosa/i.test(dishName) || /bulb/i.test(heroObject)) {

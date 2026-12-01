@@ -63,7 +63,7 @@ export function isAsmrInedibleCookingProject(meta: RapidAsmrProjectMeta): boolea
   ].join(" ").toLowerCase();
 
   const isCulinaryStyle = (meta.visualStyle || "").toUpperCase().includes("CULINARY");
-  const hasInedibleTarget = /\b(inedible|non-food|soap|kothu|parotta|keyboard|game boy|gameboy|nokia|bicycle|bike|hardware|tech|scrap|alchemist|bulb|bulbs|serial|fairy|light|lamp|samosa|stone|mineral|drill|motor|lens|camera|sneaker|shoe)\b/i.test(combined);
+  const hasInedibleTarget = /\b(inedible|non-food|soap|kothu|parotta|keyboard|game boy|gameboy|nokia|bicycle|bike|hardware|tech|scrap|alchemist|bulb|bulbs|serial|fairy|light|lamp|samosa|stone|mineral|drill|motor|lens|camera|sneaker|shoe|typewriter|chocolate machine|gramophone|piano|compass)\b/i.test(combined);
   const isSeriesMatch = (meta.seriesSlug || "").includes("inedible");
 
   return (isCulinaryStyle && hasInedibleTarget) || isSeriesMatch;
@@ -211,31 +211,58 @@ export function auditRapidAsmrProject(
   const fullScript = scenes.map(s => s.action).join(" ").toLowerCase();
   const metaText = `${meta.title || ""} ${meta.sourceIdea || ""} ${meta.genre || ""}`.toLowerCase();
   const isSteamedDish = /\b(idiyappam|string hopper|idli|idly|steamer|steamed|steam)\b/i.test(metaText + " " + fullScript);
+  const isDessertDish = /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|patisserie|pastry|caramel|wafer|praline|mousse|cake|tart)\b/i.test(
+    metaText + " " + fullScript,
+  );
 
-  const hasPrep = /\b(slice|dice|planer|shred|chop|kanna|plane|grate|peel|snips?|crush|break|roll|mill|knead|grind)\b/i.test(fullScript);
+  const hasPrep = /\b(slice|dice|planer|shred|chop|kanna|plane|grate|peel|snips?|crush|break|roll|mill|knead|grind|shave|whisk|sift|carve|fold|crack|unscrew|unfasten|disassemble|pry)\b/i.test(fullScript);
   const hasThermalCook = isSteamedDish
     ? /\b(steam|steaming|steamer|steamer pot|high-pressure|whistle|boil|boiling|scald)\b/i.test(fullScript)
-    : /\b(sizzle|hot oil|tawa|skillet|sear|tempering|tadka|kadai|fry|deep-fry|boil|steam)\b/i.test(fullScript);
-  const hasClimax = /\b(tak-tak|kothu|beating|clatter|dual-blade|mince|furious|crush|crimp|fold|shatter|crack|crunch|plunge|extrude|extrusion|flywheel|swirl|noodle lift|drizzle)\b/i.test(fullScript);
-  const hasPlating = /\b(plate|plating|thali|banana leaf|garnish|serve|reveal|cross-section)\b/i.test(fullScript);
+    : isDessertDish
+      ? /\b(temper|tempering|melt|melting|bain-marie|kettle|blowtorch|torch|carameliz|ganache|whisk|simmer|reduce|mold|sear|fry)\b/i.test(fullScript)
+      : /\b(sizzle|hot oil|tawa|skillet|sear|tempering|tadka|kadai|fry|deep-fry|boil|steam)\b/i.test(fullScript);
+  const hasClimax = /\b(tak-tak|kothu|beating|clatter|dual-blade|mince|furious|crush|crimp|fold|shatter|crack|crunch|plunge|extrude|extrusion|flywheel|swirl|noodle lift|drizzle|cross-section|slice|glaze|ribbon|carameliz|temper|thumbs-up|pull)\b/i.test(fullScript);
+  const hasPlating = /\b(plate|plating|thali|banana leaf|garnish|serve|reveal|cross-section|plinth|obsidian|slate|marble slab|showcase|platter)\b/i.test(fullScript);
+  const hasPassiveTransmutation =
+    /\b(transmut(?:e|ed|ing|ation)|magically|morphs?\s+into)\b/i.test(fullScript) &&
+    !/\b(chop|dice|crush|grind|temper|melt|sear|fry|steam|whisk)\b/i.test(fullScript);
 
-  if (!hasPrep || !hasThermalCook || !hasClimax || !hasPlating) {
+  if (!hasPrep || !hasThermalCook || !hasClimax || !hasPlating || hasPassiveTransmutation) {
     const missing: string[] = [];
-    if (!hasPrep) missing.push("Ingredient Preparation / Milling / Shredding");
-    if (!hasThermalCook) missing.push(isSteamedDish ? "High-Pressure Steaming / Scalding" : "Hot Tawa Oil Sizzle / Sauté");
-    if (!hasClimax) missing.push(isSteamedDish ? "Hypnotic Noodle Extrusion / Swirling Nests" : "Iconic Street Climax (Dual-Blade Beat / Kothu Clatter)");
-    if (!hasPlating) missing.push("Banana-Leaf Brass Thali Plating");
+    if (!hasPrep) missing.push("Dismantling & Tactile Ingredient Preparation (chop/crush/mill/shave)");
+    if (!hasThermalCook) {
+      missing.push(
+        isSteamedDish
+          ? "High-Pressure Steaming / Scalding"
+          : isDessertDish
+            ? "Ganache Tempering, Melting or Torch Caramelization"
+            : "Hot Tawa Oil Sizzle / Sauté",
+      );
+    }
+    if (!hasClimax) {
+      missing.push(
+        isSteamedDish
+          ? "Hypnotic Noodle Extrusion / Swirling Nests"
+          : isDessertDish
+            ? "Molten Glaze Drizzle / Cross-Section Slice Pull"
+            : "Iconic Street Climax (Dual-Blade Beat / Kothu Clatter)",
+      );
+    }
+    if (!hasPlating) missing.push(isDessertDish ? "Sculpted Plinth / Platter Reveal" : "Banana-Leaf Brass Thali Plating");
+    if (hasPassiveTransmutation) missing.push("Replace magical transmutation with physical culinary actions");
 
     const violation = `Incomplete Culinary Progression! Missing stages: ${missing.join(", ")}.`;
     violations.push(violation);
     recommendations.push(
       isSteamedDish
         ? "Ensure authentic steamed noodle progression: Quarry Sourcing -> Colossal Mill Grind -> Marble Knead -> Flywheel Extrude -> High-Pressure Steam -> Royal Thali Plating -> Noodle Lift."
-        : "Ensure full street culinary progression: Hook -> Prep -> Sizzle/Sauté -> Binder/Scramble -> Liquid Quench -> Dual-Blade Climax -> Plating."
+        : isDessertDish
+          ? "Ensure full patisserie/confectionery progression: Kinetic Slam & Dismantle -> Tactile Prep (Dice/Crush/Shave) -> Kettle Temper / Torch Caramelize -> Architectural Assembly -> Cross-Section Slice & Thumbs-Up."
+          : "Ensure full street culinary progression: Hook -> Prep -> Sizzle/Sauté -> Binder/Scramble -> Liquid Quench -> Dual-Blade Climax -> Plating."
     );
     checks.push({
       checkId: "CULINARY_PROGRESSION",
-      name: "Street Culinary Progression",
+      name: isDessertDish ? "Culinary Confectionery Progression" : "Street Culinary Progression",
       passed: false,
       score: 60,
       details: `Missing key stages: ${missing.join(", ")}`,
@@ -245,17 +272,19 @@ export function auditRapidAsmrProject(
   } else {
     checks.push({
       checkId: "CULINARY_PROGRESSION",
-      name: "Street Culinary Progression",
+      name: isDessertDish ? "Culinary Confectionery Progression" : "Street Culinary Progression",
       passed: true,
       score: 100,
       details: isSteamedDish
         ? "Follows authentic steamed noodle progression (Harvest -> Milling -> Knead -> Extrude -> High-Pressure Steam -> Thali Plating -> Noodle Lift)."
-        : "Follows strict physical street food progression (Hook -> Prep -> Sizzle -> Scramble -> Deluge -> Dual-Blade Climax -> Plating)."
+        : isDessertDish
+          ? "Follows progressive confectionery transformation (Dismantle -> Chop/Crush/Shave -> Temper/Caramelize -> Glaze Assemble -> Slice & Thumbs-Up)."
+          : "Follows strict physical street food progression (Hook -> Prep -> Sizzle -> Scramble -> Deluge -> Dual-Blade Climax -> Plating)."
     });
   }
 
   // ── CHECK 4: Multi-Ingredient Active Utilization (Min 3-5 distinct parts) ──
-  const isSoapProject = /\b(soap|kothu|laundry|parotta)\b/i.test(fullScript);
+  const isSoapProject = /\b(soap|laundry bar)\b/i.test(metaText) || (/\b(soap|kothu parotta)\b/i.test(fullScript) && !/\btypewriter|chocolate|dessert\b/i.test(metaText));
   if (isSoapProject) {
     const hasRibbons = /\b(ribbon|curls?|shaving|ivory|parotta)\b/i.test(fullScript);
     const hasOnionGems = /\b(ruby|glycerin|onion|cube|dice)\b/i.test(fullScript);
@@ -288,9 +317,12 @@ export function auditRapidAsmrProject(
     }
   }
 
-  const isBulbProject = /\b(bulb|bulbs|serial\s+lights?|fairy\s+lights?|edison\s+bulbs?|incandescent\s+(?:bulb|filament)s?|tungsten\s+filament)\b/i.test(
-    fullScript,
-  );
+  const isBulbProject =
+    /\b(bulb|bulbs|serial\s+lights?|fairy\s+lights?|edison\s+bulbs?|incandescent\s+(?:bulb|filament)s?|tungsten\s+filament)\b/i.test(
+      metaText,
+    ) ||
+    (/\b(edison\s+bulb|serial\s+lights?|tungsten\s+filament)\b/i.test(fullScript) &&
+      !/\btypewriter|chocolate|dessert\b/i.test(metaText));
   if (isBulbProject) {
     const hasBulbs = /\b(bulb|glass|serial|rice bulb|fairy)\b/i.test(fullScript);
     const hasFilament = /\b(filament|tungsten|coil|wire)\b/i.test(fullScript);

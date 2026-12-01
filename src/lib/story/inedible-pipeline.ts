@@ -8,6 +8,7 @@
 
 import { resolveObjectComponentSpecs } from "./world-engine";
 import {
+  filterValidEquipmentText,
   formatTransformationSummaryText,
   planScenesAndClipsFromTransformation,
   type TransformationDesign,
@@ -99,6 +100,37 @@ export function resolveDishEquipmentKit(params: {
       mainCookingVessel: "massive 3-foot deep circular cast-iron Indian halwai kadai",
       utensils: "long perforated brass jhara frying skimmer & elevated steel wire rack",
       servingPlatter: "traditional embossed brass thali lined with fresh banana leaf & brass chutney katoris",
+    };
+  }
+
+  if (
+    /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart)\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      prepTools:
+        "heavy Damascus chef knife, precision jeweler screwdrivers & mini pry bar, granite mortar-and-pestle, stainless spice grinder & cold Carrara marble tempering slab",
+      searingVessel: "double-walled copper chocolate tempering bain-marie & culinary brass blowtorch",
+      mainCookingVessel:
+        "heavy copper chocolate melting & ganache tempering kettle over induction burner with pouring spout & precision silicone/polycarbonate molds",
+      utensils: "angled pastry offset spatula, heavy balloon whisk, fine-mesh cocoa sifter & brass tempering ladle",
+      servingPlatter: "obsidian-matte slate dessert plinth trimmed with brushed brass",
+    };
+  }
+
+  if (
+    /\b(sashimi|carpaccio|tartare|ceviche|cold\s+sculpted|cold\s+mosaic|chilled\s+salad|no-?cook)\b/i.test(
+      combined,
+    )
+  ) {
+    return {
+      prepTools:
+        "razor ceramic sashimi knife, precision jeweler drivers & tweezers, microplane & chilled slate carving board",
+      searingVessel: "None",
+      mainCookingVessel: "None",
+      utensils: "long surgical plating tweezers, citrus zest spoon & oil dropper",
+      servingPlatter: "chilled black slate presentation block over crushed ice crystals",
     };
   }
 
@@ -214,6 +246,8 @@ export function generateScenesFromTransformationDesign(
   );
 
   const stepMap = new Map(design.steps.map((s) => [s.id, s]));
+  const compMap = new Map(design.components.map((c) => [c.id, c]));
+  const ingMap = new Map(design.ingredients.map((i) => [i.id, i]));
   const totalUnits = activeScenePlan.length;
 
   let cursorSec = 0;
@@ -231,19 +265,106 @@ export function generateScenesFromTransformationDesign(
     const stepStageType = unitSteps[0]?.stageType ?? (isLast ? "FINAL_REVEAL" : "TRANSFORM_PREP");
     const cam = stageCameraDefaults(stepStageType);
 
-    const stepMethods = unitSteps.map((s) => s.method).join(" -> ");
+    const stepMethods = Array.from(
+      new Set(unitSteps.map((s) => s.method.trim()).filter(Boolean)),
+    );
     const stepTools = Array.from(
-      new Set(unitSteps.flatMap((s) => s.tools).filter(Boolean)),
-    ).join(", ");
-    const stepFoley = unitSteps.map((s) => s.foleyCue).filter(Boolean).join("; ");
+      new Set(
+        unitSteps
+          .flatMap((s) => s.tools)
+          .map((t) => filterValidEquipmentText(t))
+          .filter((t): t is string => Boolean(t)),
+      ),
+    );
+    const stepFoley = Array.from(
+      new Set(unitSteps.map((s) => s.foleyCue.trim()).filter(Boolean)),
+    ).join("; ");
 
+    const stepComponentNames = Array.from(
+      new Set(
+        unitSteps
+          .flatMap((s) => s.inputComponentIds)
+          .map((id) => compMap.get(id)?.name)
+          .filter((name): name is string => Boolean(name)),
+      ),
+    );
+    const stepIngredientOutputs = Array.from(
+      new Set(
+        unitSteps
+          .flatMap((s) => s.outputIngredientIds)
+          .map((id) => {
+            const ing = ingMap.get(id);
+            if (!ing) return undefined;
+            return ing.visualStateAfterTransform && ing.visualStateAfterTransform !== ing.name
+              ? `${ing.name} (${ing.visualStateAfterTransform})`
+              : ing.name;
+          })
+          .filter((label): label is string => Boolean(label)),
+      ),
+    );
+
+    const normalizeForOverlap = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const summaryNorm = normalizeForOverlap(unit.visualActionSummary);
+    const unseenMethods = stepMethods.filter((m) => {
+      const mNorm = normalizeForOverlap(m);
+      return mNorm.length > 0 && !summaryNorm.includes(mNorm);
+    });
+    const unseenTools = stepTools.filter((t) => {
+      const tNorm = normalizeForOverlap(t);
+      return tNorm.length > 0 && !summaryNorm.includes(tNorm) && !unseenMethods.some((m) => normalizeForOverlap(m).includes(tNorm));
+    });
+
+    const validMainVessel = filterValidEquipmentText(design.dish.equipmentKit.mainCookingVessel);
+    const validPrepTools = filterValidEquipmentText(design.dish.equipmentKit.prepTools);
+    const validServingPlatter = filterValidEquipmentText(design.dish.servingPlatter);
+    const validUtensils = filterValidEquipmentText(design.dish.equipmentKit.utensils);
+
+    const stageEquipmentCue =
+      stepStageType === "COOK_SPECTACLE"
+        ? validMainVessel || validPrepTools || ""
+        : stepStageType === "TRANSFORM_PREP"
+          ? validPrepTools || ""
+          : stepStageType === "ASSEMBLE_PLATE" || stepStageType === "FINAL_REVEAL"
+            ? [validServingPlatter, validUtensils].filter(Boolean).join(" with ")
+            : unseenTools[0] || validPrepTools || "";
+
+    const lineageClause =
+      stepComponentNames.length > 0 && stepIngredientOutputs.length > 0
+        ? `Extracted ${stepComponentNames.join(", ")} progressively transforms into ${stepIngredientOutputs.join(", ")}.`
+        : stepIngredientOutputs.length > 0
+          ? `Sculpted mixture takes shape as ${stepIngredientOutputs.join(", ")}.`
+          : stepComponentNames.length > 0
+            ? `Isolated components (${stepComponentNames.join(", ")}) are exposed and sorted cleanly across the ${unit.station}.`
+            : "";
+
+    const methodClause =
+      unseenMethods.length > 0
+        ? `Hands drive continuous motion: ${unseenMethods.join("; ")}.`
+        : "";
+
+    const toolClause =
+      unseenTools.length > 0
+        ? `Executed with ${unseenTools.join(", ")} alongside ${stageEquipmentCue}.`
+        : stageEquipmentCue
+          ? `Executed cleanly with ${stageEquipmentCue}.`
+          : "";
+
+    const finalPlatterPhrase = filterValidEquipmentText(design.dish.servingPlatter);
     const finalFlourish = isLast
-      ? ` Plated on ${design.dish.servingPlatter}: ${design.dish.finalVisualAppearance}. Camera tilts up to [@TheShadowAlchemist] in brass goggles and matte-black tactical mask flashing a sharp confident thumbs-up. Conceptual artwork & ASMR only (${design.safetyPolicy.safetyStatement}). Zero eating or biting.`
+      ? `Plated dynamically${finalPlatterPhrase ? ` on ${finalPlatterPhrase}` : ""} as ${design.dish.finalVisualAppearance}, paired beside a small intact raw piece of ${design.heroObject.name} for transformation contrast. Camera tilts up to [@TheShadowAlchemist] in brass goggles and matte-black tactical mask flashing a sharp confident thumbs-up. Conceptual artwork & ASMR showcase only — strictly inedible, zero tasting or biting.`
       : "";
 
-    const action = `[${startClock}] Inside the bright open-daylight ${studioEnvironment} at the ${unit.station}, black-gloved hands execute ${unit.visualActionSummary}${
-      stepMethods ? ` Method: ${stepMethods}.` : ""
-    }${stepTools ? ` Tools & vessel: ${stepTools}.` : ""} 90% screen real estate filled in tactile macro clarity.${finalFlourish}`;
+    const baseLead = `[${startClock}] Inside the bright open-daylight ${studioEnvironment} at the ${unit.station}, black-gloved hands execute ${unit.visualActionSummary.replace(/\.+$/, "")}.`;
+    const action = [
+      baseLead,
+      lineageClause,
+      methodClause,
+      toolClause,
+      "90% macro frame focus captures authentic surface texture, motion physics, and crisp transformation progression.",
+      finalFlourish,
+    ]
+      .filter(Boolean)
+      .join(" ");
 
     const upperHeading = unit.heading.toUpperCase();
     const formattedHeading =
@@ -268,11 +389,16 @@ export function generateScenesFromTransformationDesign(
     .join(", ");
   const ingredientNames = design.ingredients.map((i) => i.name).join(", ");
 
-  const logline = `In a ${targetRuntime}-second ASMR showcase, a masked artisan chef transforms an authentic ${design.heroObject.name} (${selectedComponentNames}) into ${design.dish.dishName}.`;
-  const premise = `Episode ${episodeNumber} of ${seriesTitle}: ${targetRuntime}s Transformation Pipeline (${scenes.length} Scenes · ${activeScenePlan.reduce((acc, u) => acc + u.clipUnits.length, 0)} Clip Units). Harvested components are transformed into ${ingredientNames} and plated cleanly as ${design.dish.dishName}.`;
+  const logline = `In a ${targetRuntime}-second ASMR showcase, a masked artisan chef dismantles an authentic ${design.heroObject.name} (${selectedComponentNames}), preps its parts, and transforms them into ${design.dish.dishName}.`;
+  const premise = `Episode ${episodeNumber} of ${seriesTitle}: ${targetRuntime}s Transformation Pipeline (${scenes.length} Scenes · ${activeScenePlan.reduce((acc, u) => acc + u.clipUnits.length, 0)} Clip Units). Dismantled components are prepared and transformed into ${ingredientNames} and plated cleanly as ${design.dish.dishName}.`;
   const synopsis = `${formatTransformationSummaryText(design)}\n\nSafety Notice: ${design.safetyPolicy.safetyStatement}`;
 
-  const thumbnailPrompt = `Viral YouTube Shorts & 16:9 split-screen thumbnail. Left side (50%): Extreme macro close-up of authentic ${design.heroObject.name} on natural light-oak workbench under crisp 5600K daylight. Right side (50%): High-saturation culinary macro showcase of ${design.dish.dishName} (${design.dish.finalVisualAppearance}) plated on ${design.dish.servingPlatter} with rising aromatic steam. [@TheShadowAlchemist] in brass goggles and matte-black mask flashes a confident thumbs-up in open background. Razor-sharp 8K focus, zero on-screen text, zero watermarks.`;
+  const primaryPrepTool =
+    filterValidEquipmentText(design.steps[0]?.tools?.[0]) ||
+    filterValidEquipmentText(design.dish.equipmentKit.prepTools.split(",")[0]) ||
+    "precision disassembly tool";
+  const thumbPlatterPhrase = filterValidEquipmentText(design.dish.servingPlatter);
+  const thumbnailPrompt = `Viral YouTube Shorts & 16:9 split-screen action thumbnail. Left side (50%): Extreme macro close-up of black-gloved hands cracking open and dismantling an authentic ${design.heroObject.name} with ${primaryPrepTool} on a sunlit workbench, exposing internal parts mid-extraction under crisp 5600K daylight. Right side (50%): High-saturation culinary macro showcase of ${design.dish.dishName} (${design.dish.finalVisualAppearance}) mid-drizzle / cross-section pull${thumbPlatterPhrase ? ` on ${thumbPlatterPhrase}` : ""}. [@TheShadowAlchemist] in brass goggles and matte-black mask flashes a confident thumbs-up beside the counter. Razor-sharp 8K focus, zero on-screen text, zero watermarks.`;
 
   return {
     logline,

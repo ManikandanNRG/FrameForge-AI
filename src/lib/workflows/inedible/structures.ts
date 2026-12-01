@@ -94,7 +94,8 @@ export const INEDIBLE_40S_SIX_STAGE_STRUCTURE: EpisodeStructureSpec = {
       station: "Oak Butcher Block",
       targetDurationSeconds: 4,
       maxClipsPerScene: 1,
-      pacingNotes: "0.0s tactile slam/release hook with zero opening silence and 85-90% object macro fill.",
+      pacingNotes:
+        "0.0s kinetic slam hook + immediate first latch/panel crack with zero static resting and 85-90% object macro fill.",
     },
     {
       stageOrder: 2,
@@ -103,43 +104,48 @@ export const INEDIBLE_40S_SIX_STAGE_STRUCTURE: EpisodeStructureSpec = {
       station: "Disassembly Station",
       targetDurationSeconds: 6,
       maxClipsPerScene: 2,
-      pacingNotes: "2X rapid unfastening and component sorting into brass/copper prep vessels.",
+      pacingNotes:
+        "2X rapid multi-tool unfastening, pulling, and clean component sorting into gleaming brass/stainless prep vessels.",
     },
     {
       stageOrder: 3,
       stageType: "TRANSFORM_PREP",
-      label: "Culinary Butchery, Milling & Glaze",
+      label: "Culinary Butchery, Crushing & Prep",
       station: "Prep Board & Mixie Station",
       targetDurationSeconds: 8,
       maxClipsPerScene: 2,
-      pacingNotes: "High-tempo cleaver dicing, shredding, spice milling, or viscous glaze coating.",
+      pacingNotes:
+        "High-tempo Damascus chopping, dicing, mortar crushing, grating, milling, whisking, or marble-slab shaping.",
     },
     {
       stageOrder: 4,
       stageType: "COOK_SPECTACLE",
-      label: "High-Heat Sear, Tadka & Reduction",
+      label: "Culinary Transformation & Vessel Spectacle",
       station: "Cook Station",
       targetDurationSeconds: 10,
       maxClipsPerScene: 2,
-      pacingNotes: "Explosive skillet/tawa sizzle, oil ladle pop, and steaming sauce reduction.",
+      pacingNotes:
+        "Active vessel transformation: blistering skillet/tawa sear, ganache tempering, torch caramelization, boiling reduction, or steaming.",
     },
     {
       stageOrder: 5,
       stageType: "ASSEMBLE_PLATE",
-      label: "Unified Assembly & Platter Service",
+      label: "Unified Assembly & Molten Drizzle",
       station: "Plating Bench",
       targetDurationSeconds: 6,
       maxClipsPerScene: 2,
-      pacingNotes: "Clean transfer and layering onto dish-authentic serving vessel with garnish drizzle.",
+      pacingNotes:
+        "Dynamic transfer, architectural layering, and molten glaze/sauce drizzle beside a small intact raw object proof piece.",
     },
     {
       stageOrder: 6,
       stageType: "FINAL_REVEAL",
-      label: "Hero Macro Pull & Chef Thumbs-Up",
+      label: "Cross-Section Slice & Chef Thumbs-Up",
       station: "Hero Showcase",
       targetDurationSeconds: 6,
       maxClipsPerScene: 1,
-      pacingNotes: "Close-up texture pull with steam, intact raw object proof, and masked chef thumbs-up (zero eating).",
+      pacingNotes:
+        "Macro cross-section slice or texture lift revealing internal layers beside raw object proof, tilting to masked chef thumbs-up (zero eating).",
     },
   ],
 };

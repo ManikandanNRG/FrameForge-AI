@@ -98,35 +98,19 @@ export function systemPrompt(brief: ProjectBrief): string {
   const culinaryRules = isInedibleWorkflow
     ? `
 4. CULINARY ASMR & WORKSTATION CONTINUITY:
-   - The cooking workstation (countertop, wooden cutting board, cast-iron skillet, background kitchen lighting) MUST remain 100% consistent throughout all scenes.
-   - Pacing structure follows the satisfying culinary preparation arc: mise en place & ingredient reveal -> rhythmic knife slicing/chopping -> searing skillet contact & sizzle -> sauce reduction & simmering -> artful plating.
-   - Focus on tactile sensory cues: rising steam, oil glistening on fresh herbs, bubbling sauces, and knife edge precision.
+   - Adapt the prep tools, cooking/tempering vessels, and serving platter cleanly to the object and dish (e.g., copper tempering kettle & marble slab for patisserie/chocolate desserts; cast-iron tawa/kadai/steamer for street-food dishes). Never use "None" or empty vessels.
+   - Pacing structure protects the core Inedible Kitchen identity: 0.0s kinetic slam + first latch crack -> multi-tool disassembly & component sorting -> tactile culinary-inspired prep (chopping, slicing, dicing, crushing, grinding, milling, shaving, whisking) -> progressive culinary vessel spectacle (melting, tempering, searing, boiling, steaming, caramelizing, glazing) -> unified assembly -> dramatic macro reveal (cross-section slice/pull/drizzle) with intact origin proof piece & chef thumbs-up.
+   - Focus on tactile sensory cues: shattering fasteners, blade strikes, crunching mortar blows, bubbling reductions, glossy ganache drips, and rising steam.
    - STRICTLY zero spoken dialogue, zero voice-over, and zero background music; populate 'audioScript' with rich binaural ASMR Foley descriptions.
-5. STRICT SINGLE-ACTION ATOMIC WORKSTATION LOCK (CRITICAL FOR 100% HALLUCINATION-FREE VIDEO):
-   - Every single shot must portray EXACTLY ONE atomic action at ONE physical station.
-   - Cutting board / prep shots (slicing, trimming, seasoning on board) MUST be 100% confined to the cutting board. Strictly DO NOT mention or describe stoves, frying pans, sizzling oil, or dropping herbs into a pan in a cutting board shot.
-   - Stove / skillet shots (searing, frying, basting) MUST be 100% confined to the stove. Strictly DO NOT mention cutting boards or chopping.
-   - Plating / serving shots MUST be 100% confined to the serving dish.
-   - NEVER combine multiple stations in one shot. AI video generators (Veo, Kling, Runway, Wan 2.1) generate only 4-8 seconds: combining two stations guarantees hallucination and bizarre teleportation jumps.
-6. INEDIBLE OBJECT / HARDWARE COOKING RULES (MANDATORY FOR ALL TECH/OBJECT ASMR EPISODES):
-   - MODERN RELATABLE OBJECT SELECTION: Always select modern, familiar objects that today's audiences immediately recognize from their everyday life (e.g., sleek matte-black gaming mechanical keyboard with RGB/color accent keys; modern wireless earbuds in charging case; modern glass-backed smartphone). NEVER default to obscure vintage 1980s office relics unless explicitly requested.
-   - 4-ACT VIRAL HOOK NARRATIVE STRUCTURE:
-     * Scene 1 (0:00 - 0:05): THE 4-BEAT VIRAL RETENTION HOOK. Must be an explosive, high-energy teaser showing: Beat 1 Slam object on board -> Beat 2 Pop/extract key components toward camera -> Beat 3 Heavy cleaver chop through board -> Beat 4 Sizzle & fireburst in pan, ending on the chef's confident rogue smirk. NEVER open with a slow walk or passive observation!
-     * Scene 2 (0:05 - 0:15): COLD SALVAGE / ORIGIN. The journey begins: unplugging cable, harvesting the object, placing it on the bench. STRICTLY NO STOVES, PANS, OR COOKING ACTIVE IN SCENE 2!
-     * Middle Scenes: RHYTHMIC TACTILE DISASSEMBLY & PREP. Macro close-ups of specialized tools (wire pullers, screwdrivers, cleavers), clean mechanical slicing, and golden flux marinades.
-     * Climax Scenes: HIGH-HEAT WOK TOSS, CONSISTENCY LIFT & 3-STAR MICHELIN WHITE PLATE ARTWORK. The dish MUST be 80% composed of recognizable authentic components (keycaps, switches, copper spirals, PCB wafers) glistening under translucent culinary glaze. STRICTLY PROHIBIT wheat noodles, pasta, real grocery food, pork bacon, fresh tomatoes, diced onions, cheese slices, or real fast food! Every culinary element MUST have an explicit inedible hardware counterpart (e.g. copper ribbon cable noodles, Kapton amber polyimide bacon strips, miniature SMD resistor seasonings, golden rosin flux sauce, yellow silicone thermal pads).
-      * Penultimate Scene (The Scene Before Finale, e.g. Scene 11 of 12): END OF COOKING & SAUCE CONSISTENCY (PAN LIFT). Inside the wok/pan, showing the rich, thick, bubbling reduction glaze stretching in slow-mo as the spatula lifts the cooked components. Thick bubbling foley and sticky glaze stretch ASMR sound.
-      * Final Scene (Ending / Grand Climax): 3-STAR MICHELIN WHITE PLATE ARTWORK PRESENTATION. High-contrast fine-dining plating on a pristine bright white ceramic plate under warm spotlight (bold sauce swoosh, geometric centerpiece, coiled copper ribbons, delicate micro-garnishes). Strictly ZERO EATING, ZERO BITING, ZERO TASTING, and ZERO PUTTING IN MOUTH! Inedible object cooking is conceptual art and ASMR entertainment. STRICTLY NO on-screen text, NO title cards, and NO disclaimer watermarks in the action descriptions (legal disclaimers and titles are handled exclusively in post-production export).
-   - MACRO FRAMING MANDATE: All actions involving small components (keycaps, switches, screws, microchips) MUST be framed as MACRO CLOSE-UPS so video diffusion models clearly render sharp rectangular keys and embossed legends without blurring into generic cubes, plastic blocks, or tofu dice.
-   - BAYASHI 2X VIRAL RAPID ASMR FORMULA (CRITICAL FOR SHORT-FORM <= 30S / 60M+ VIEWS STANDARD):
-     * TOTAL DURATION: 18s–20s total, split into exactly 4 to 5 high-density scenes (3.5s–4s each).
-     * 2X TEMPO & MICRO-ACTION DENSITY: Every single scene must pack 3 to 4 rapid sequential micro-actions in continuous 2X fast-forward tempo (e.g. [0-1s] slam object, [1-2s] knife butterfly slice, [2-3s] batter dip & flip, [3-4s] panko coat & firm press).
-     * STRICT CHRONOLOGICAL LINEARITY: Sequence must strictly proceed in chronological physical order: 1. Disassembly/Fracture -> 2. Batter & Resistor Coating -> 3. Deep-Fry & Sizzle -> 4. Seared Assembly Pocket & Slice -> 5. Hero Crunch Pull & Confident Chef Thumbs-Up. NEVER show the finished sliced dish before the preparation or folding steps!
-     * 90% SCREEN INGREDIENT FILL: Camera framing must fill 90% of screen real estate with ingredients, cookware, cutting board, and hands in extreme macro close-up or top-down flat lay. Zero distant establishing walking shots.
-     * ZERO ON-SCREEN TEXT IN PROMPTS: Strictly NO on-screen text, NO subtitles, NO captions, and NO watermark text inside scene action descriptions to prevent AI video models from burning text artifacts into video pixels.
-     * CREDIT SAVER EFFICIENCY: 4 to 5 scenes max, drastically reducing Google Flow / video generation credits by >60%.
-     * PURE BINAURAL ASMR: Dialogue and voiceover must be strictly empty strings (""). Pure Foley acoustics: sharp knife chops, plastic snaps, oil sizzle crackles, crunch pulls.
-     * VIRAL CLIMAX: Final scene must showcase the hero cross-section crunch pull & confident chef nod / thumbs-up to camera. No on-screen text overlays.`
+5. STRICT STAGE-AWARE CONTINUITY & WORKSTATION DISCIPLINE:
+   - Each shot portrays clear continuous craft motion at its active station (Disassembly Bench -> Prep Board/Machinery -> Active Cooking/Tempering Vessel -> Plating Plinth -> Hero Reveal).
+   - Do NOT jump straight from an intact object to a plated dish via magical "transmutation" without showing physical dismantling and progressive culinary transformation steps.
+   - During disassembly/prep/cooking, focus macro framing on the extracted parts and active cookware; save the serving platter and finished centerpiece for assembly & final reveal.
+6. INEDIBLE OBJECT / HARDWARE COOKING RULES:
+   - Honor the exact hero object requested by the creator (whether vintage hardware like a mechanical typewriter, musical instrument, consumer electronics, stone, soap, or gadget) and keep component traceability explicit across every scene.
+   - Derive actions from the actual object physics and intended imaginary dish — never turn non-edible props into unrelated fresh grocery salads or random fruits unless explicitly approved as an external garnish.
+   - Strictly ZERO eating, zero biting, zero tasting, and zero putting in mouth; conceptual artwork and binaural ASMR entertainment only.
+   - Strictly NO on-screen text, NO subtitles, NO captions, and NO watermark text inside scene action descriptions.`
     : isCulinaryVisuals
     ? `
 4. REAL-FOOD CULINARY CONTINUITY:

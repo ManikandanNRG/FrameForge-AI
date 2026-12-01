@@ -6,7 +6,11 @@ import type {
   LegacySeriesInput,
   WorkflowPromptDirectives,
 } from "@/lib/workflows/types";
-import type { TransformationDesign } from "@/lib/workflows/inedible/transformation-graph";
+import {
+  filterValidEquipmentText,
+  type TransformationDesign,
+  type TransformationStageType,
+} from "@/lib/workflows/inedible/transformation-graph";
 import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
 
 export type ResolvedCreativeProfile = ReturnType<typeof resolveProjectCreativeProfile>;
@@ -91,6 +95,38 @@ function resolveCanonicalMedia(asset: ContinuityAssetSummary): ContinuityReferen
   };
 }
 
+function inferTransformationStageFromContext(params: {
+  explicitStageType?: TransformationStageType | null;
+  heading?: string | null;
+  actionText?: string | null;
+}): TransformationStageType | null {
+  if (params.explicitStageType) return params.explicitStageType;
+  const text = `${params.heading || ""} ${params.actionText || ""}`.toLowerCase();
+  if (/\b(thumbs-?up|hero showcase|final reveal|cross-section slice|macro reveal pull)\b/i.test(text)) {
+    return "FINAL_REVEAL";
+  }
+  if (/\b(assemble|plating bench|plating showcase|platter service|unified assembly|molten drizzle)\b/i.test(text)) {
+    return "ASSEMBLE_PLATE";
+  }
+  if (
+    /\b(cook station|cook spectacle|temper(?:ing)?|ganache|bain-marie|blowtorch|torch-caramel|skillet|tawa|kadai|sear|boil|steam)\b/i.test(
+      text,
+    )
+  ) {
+    return "COOK_SPECTACLE";
+  }
+  if (/\b(prep station|prep board|transform_prep|butchery|chop|dice|crush|mortar|mill|grate|shave|shred|mixie)\b/i.test(text)) {
+    return "TRANSFORM_PREP";
+  }
+  if (/\b(disassembly|extract|harvest|unfasten|unbolt|unspool|pry off|pop )\b/i.test(text)) {
+    return "EXTRACT";
+  }
+  if (/\b(object reveal|workbench hook|impact slam|butcher block)\b/i.test(text)) {
+    return "OBJECT_REVEAL";
+  }
+  return null;
+}
+
 /**
  * Pure continuity resolver used by image/video handlers, prompt compiler, and tests.
  * Prioritizes explicit `ShotAssetReference` links when present and falls back cleanly
@@ -113,6 +149,7 @@ export function resolveContinuityFromInputs(params: {
   };
   scene?: {
     sceneNumber?: number;
+    heading?: string | null;
     location?: string | null;
     timeOfDay?: string | null;
     actionSummary?: string | null;
@@ -121,6 +158,7 @@ export function resolveContinuityFromInputs(params: {
   shotAssetRefs?: Array<{ assetId: string; role: string }>;
   previousShot?: { shotNumber: number; actionDescription: string } | null;
   transformationDesign?: TransformationDesign | null;
+  stageType?: TransformationStageType | null;
 }): ResolvedShotContinuityContext {
   const resolvedProfile = resolveProjectCreativeProfile(params.project, params.series);
   const { profile, module } = resolvedProfile;
@@ -218,12 +256,49 @@ export function resolveContinuityFromInputs(params: {
   let heroObject: string | null = null;
   let heroPropLock = propLocks[0] || "";
   let fictionalSafetyStatement: string | null = null;
+  const resolvedStageType = inferTransformationStageFromContext({
+    explicitStageType: params.stageType,
+    heading: params.scene?.heading,
+    actionText: `${params.scene?.actionSummary || ""} ${shotText}`,
+  });
 
   if (isInedible && params.transformationDesign) {
     heroObject = params.transformationDesign.heroObject.name;
     fictionalSafetyStatement = params.transformationDesign.safetyPolicy.safetyStatement;
     const eq = params.transformationDesign.dish.equipmentKit;
-    const tdPropLock = `${heroObject} transformed into ${params.transformationDesign.dish.dishName}; locked equipment: ${eq.prepTools}, ${eq.mainCookingVessel}, plated on ${eq.servingPlatter}`;
+    const validPrepTools = filterValidEquipmentText(eq.prepTools);
+    const validSearVessel = filterValidEquipmentText(eq.searingVessel);
+    const validMainVessel = filterValidEquipmentText(eq.mainCookingVessel);
+    const validPlatter = filterValidEquipmentText(eq.servingPlatter);
+    const activeToolList = [validPrepTools, validSearVessel, validMainVessel].filter(
+      (v): v is string => Boolean(v),
+    );
+    let tdPropLock: string;
+
+    if (resolvedStageType === "OBJECT_REVEAL" || resolvedStageType === "EXTRACT") {
+      tdPropLock = validPrepTools
+        ? `${heroObject} intact disassembly stage; extraction tools: ${validPrepTools}`
+        : `${heroObject} intact disassembly stage`;
+      continuityRules.push(
+        `Stage Focus (${resolvedStageType}): Keep ${heroObject} recognizable in its physical state while hands actively crack and dismantle separated parts; omit finished dish or serving platter.`,
+      );
+    } else if (resolvedStageType === "TRANSFORM_PREP" || resolvedStageType === "COOK_SPECTACLE") {
+      const equipPhrase =
+        activeToolList.length > 0 ? `; active equipment: ${activeToolList.join(", ")}` : "";
+      tdPropLock = `extracted components of ${heroObject} progressively transforming into ${params.transformationDesign.dish.dishName}${equipPhrase}`;
+      continuityRules.push(
+        `Stage Focus (${resolvedStageType}): Depict separated hardware components actively chopped, crushed, milled, melted, tempered, or cooked into culinary textures; omit final platter framing.`,
+      );
+    } else {
+      const finalEquipParts = [validPrepTools, validMainVessel].filter((v): v is string => Boolean(v));
+      const equipClause = finalEquipParts.length > 0 ? `; locked equipment: ${finalEquipParts.join(", ")}` : "";
+      const platterClause = validPlatter ? `${finalEquipParts.length > 0 ? ", " : "; "}plated on ${validPlatter}` : "";
+      tdPropLock = `${heroObject} transformed into ${params.transformationDesign.dish.dishName}${equipClause}${platterClause}`;
+      continuityRules.push(
+        `Stage Focus (${resolvedStageType || "FINAL"}): Showcase transformed ${params.transformationDesign.dish.dishName}${validPlatter ? ` plated cleanly on ${validPlatter}` : ""} with clear origin traceability to ${heroObject}.`,
+      );
+    }
+
     heroPropLock = heroPropLock ? `${heroPropLock}; ${tdPropLock}` : tdPropLock;
     propLocks.push(tdPropLock);
   }

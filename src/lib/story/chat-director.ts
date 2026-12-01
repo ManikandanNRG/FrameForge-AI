@@ -22,6 +22,7 @@ import {
 } from "@/lib/series/episode-service";
 import {
   discoverTransformationDesignDeterministic,
+  validateTransformationDesign,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
 import {
@@ -920,34 +921,71 @@ Would you like to change the dish, swap any components in the table, or adjust t
   if (!subject || subject.length < 3) subject = "Custom Hardware";
 
   const formattedSubject = subject.replace(/\b\w/g, (c) => c.toUpperCase());
-  const dishName = `${formattedSubject} Signature Sizzling Crunch Feast`;
-  const equipmentPlan: EquipmentPlan = {
-    prepTools: "Damascus chef knife, sharp stainless shears & mixing bowls",
-    searingVessel: "wide seasoned cast-iron skillet",
-    mainCookingVessel: "deep heavy hammered brass kadai & reduction copper pan",
-    utensils: "long brass cooking chopsticks, stainless slotted skimmer & turner",
-    servingPlatter: "wide bright ceramic platter & brass tasting fork",
-  };
-  const comparisonTable: ComparisonRow[] = [
-    {
-      realElement: "Crispy fried base / Noodles",
-      inedibleCounterpart: `${formattedSubject} shaved outer shell & wires`,
-      cookingMethod: "2X cleaver dice & scorching pan sear",
-      cookingVessel: equipmentPlan.searingVessel,
-    },
-    {
-      realElement: "Rich textured bite cubes",
-      inedibleCounterpart: `${formattedSubject} dense internal blocks`,
-      cookingMethod: "Geometric 1cm dice & golden rosin glaze",
-      cookingVessel: equipmentPlan.prepTools,
-    },
-    {
-      realElement: "Rich dipping chutney / Gravy",
-      inedibleCounterpart: `Melted translucent ${formattedSubject} glaze reduction`,
-      cookingMethod: "Copper/brass reduction pour",
-      cookingVessel: equipmentPlan.mainCookingVessel,
-    },
-  ];
+  const isDessertSubject =
+    /\b(chocolate|cocoa|cacao|dessert|truffle|ganache|pastry|patisserie|confection(?:ery)?|wafer|praline|mousse|caramel|cake|tart|typewriter)\b/i.test(
+      userMessage,
+    );
+  const dishName = isDessertSubject
+    ? `${formattedSubject} Sculpted Chocolate Machine Dessert`
+    : `${formattedSubject} Signature Sizzling Crunch Feast`;
+  const equipmentPlan: EquipmentPlan = isDessertSubject
+    ? {
+        prepTools:
+          "Damascus chef knife, precision jeweler drivers, granite mortar-and-pestle & cold Carrara marble slab",
+        searingVessel: "double-walled copper chocolate tempering bain-marie & brass blowtorch",
+        mainCookingVessel:
+          "heavy copper ganache melting & tempering kettle with brushed steel pouring spout & custom molds",
+        utensils: "angled pastry offset spatula, heavy balloon whisk & fine-mesh cocoa sifter",
+        servingPlatter: "obsidian-matte slate dessert plinth trimmed with brushed brass",
+      }
+    : {
+        prepTools: "Damascus chef knife, sharp stainless shears & mixing bowls",
+        searingVessel: "wide seasoned cast-iron skillet",
+        mainCookingVessel: "deep heavy hammered brass kadai & reduction copper pan",
+        utensils: "long brass cooking chopsticks, stainless slotted skimmer & turner",
+        servingPlatter: "wide bright ceramic platter & brass tasting fork",
+      };
+  const comparisonTable: ComparisonRow[] = isDessertSubject
+    ? [
+        {
+          realElement: "Tempered dark-chocolate geometric truffles",
+          inedibleCounterpart: `${formattedSubject} circular keys & outer caps`,
+          cookingMethod: "Pry off keys, dice cleanly on oak block, dip & temper in glossy dark ganache",
+          cookingVessel: equipmentPlan.searingVessel,
+        },
+        {
+          realElement: "Caramelized cocoa brittle & mechanism crunch",
+          inedibleCounterpart: `${formattedSubject} internal metallic linkages & frame parts`,
+          cookingMethod: "Unbolt linkages, crush in granite mortar-and-pestle & torch-caramelize",
+          cookingVessel: equipmentPlan.mainCookingVessel,
+        },
+        {
+          realElement: "Spun espresso-chocolate wafer ribbons",
+          inedibleCounterpart: `${formattedSubject} ribbon bands & sculpted shell strips`,
+          cookingMethod: "Unspool bands, shave curls on marble slab & whisk glossy chocolate emulsion",
+          cookingVessel: equipmentPlan.prepTools,
+        },
+      ]
+    : [
+        {
+          realElement: "Crispy fried base / Noodles",
+          inedibleCounterpart: `${formattedSubject} shaved outer shell & wires`,
+          cookingMethod: "2X cleaver dice & scorching pan sear",
+          cookingVessel: equipmentPlan.searingVessel,
+        },
+        {
+          realElement: "Rich textured bite cubes",
+          inedibleCounterpart: `${formattedSubject} dense internal blocks`,
+          cookingMethod: "Geometric 1cm dice & golden culinary glaze",
+          cookingVessel: equipmentPlan.prepTools,
+        },
+        {
+          realElement: "Rich dipping chutney / Gravy",
+          inedibleCounterpart: `Melted translucent ${formattedSubject} glaze reduction`,
+          cookingMethod: "Copper/brass reduction pour",
+          cookingVessel: equipmentPlan.mainCookingVessel,
+        },
+      ];
 
   const tableMd = [
     "| Real Dish Element | Inedible Component | Cooking Method | Vessel / Equipment |",
@@ -1547,13 +1585,16 @@ ${memoryBlock}${
       }CRITICAL CONVERSATIONAL RULES:
 1. NEVER automatically create a project or mutate scenes when the user is pitching an idea, asking a question, complaining, or discussing options!
 2. Maintain seamless continuity with Long-Term Memory and Recent Chat History below. Do NOT anchor on an unrelated old episode unless the user explicitly asks to compare or revisit it.
-3. If the user pitches a new episode/object (e.g. "Episode ${defaultNextEpNum} cricket bat and ball") OR asks to discuss food & comparison tables:
-   - Discuss the creative direction conversationally like a real filmmaker!
+3. If the user pitches a new episode/object (e.g. "Episode ${defaultNextEpNum} cricket bat and ball" or "vintage typewriter chocolate dessert") OR asks to discuss food & comparison tables:
+   - PROTECT THE CORE INEDIBLE KITCHEN IDENTITY AUTOMATICALLY:
+     * Every episode MUST move through physical dismantling/extraction -> tactile culinary-inspired prep (chopping, slicing, dicing, crushing, grinding, milling, shaving, whisking) -> progressive culinary transformation inside real cookware/patisserie vessels (melting, tempering, searing, caramelizing, steaming, frying, glazing) -> sculpted assembly & dramatic macro reveal (cross-section slice / drizzle / crunch pull + thumbs-up).
+     * NEVER abandon dismantling or culinary prep to keep the hero object static/intact, NEVER replace culinary action with "magical transmutation", and NEVER output "None" or "N/A" for any vessel/equipment slot. Adapt tools & vessels to the dish (e.g. patisserie desserts use a copper tempering kettle, Carrara marble slab, pastry blowtorch & Damascus knife; street dishes use tawa/kadai/handi/steamer).
+   - Discuss the creative direction conversationally like a real filmmaker, making smart creative choices directly rather than repeatedly quizzing the user on routine steps (only ask about genuinely open creative trade-offs).
    - Propose 1–2 fresh creative culinary dish concepts mapped to the inedible item (distinct from previous episodes in the Series catalog).
-   - Include a clear **Markdown Comparison Table** mapping: | Real Dish Element | Inedible Component | Cooking Method | Vessel / Equipment |.
-   - Plan & lock ONE consistent **Equipment & Vessel Kit** in "equipmentPlan" matching the cuisine (for example, Biryani locks ONE identical deep wide-mouth bulbous hammered brass dum handi pot across tempering, searing, and dum — searingVessel = mainCookingVessel — plus a long-handled brass karchhi ladle and brass biryani thaal; NEVER switch from a wok/lagan/tawa between cooking scenes).
-   - Recommend optimal Shorts runtime (**20s–30s / 4–5 scenes** for >100% APVD vs 60s / 8 scenes) and a 0.0s Acoustic Hook.
-   - Ask for the creator's feedback or approval BEFORE creating anything!
+   - Include a clear **Markdown Comparison Table** mapping: | Real Dish Element | Inedible Component | Culinary Prep & Cooking Method | Vessel / Equipment |.
+   - Plan & lock ONE consistent **Equipment & Vessel Kit** in "equipmentPlan" matching the cuisine (every field populated with real tools/vessels — zero "None").
+   - Recommend organic story-driven pacing and a 0.0s Kinetic Slam & Latch-Crack Hook.
+   - Ask briefly for approval or tweak requests BEFORE creating anything!
    - Populate "proposedEpisodePlan" in the JSON (and keep "actions" empty — NEVER CREATE_EPISODE here!).
 4. If the user asks about earlier decisions or existing episodes ("what did we decide...", "history", "previous episodes"), answer accurately using Long-Term Memory, Recent Chat History, and Series Ground Truth.
 
@@ -1685,18 +1726,51 @@ Return valid JSON:
               ? 60
               : res.data.proposedEpisodePlan.targetRuntime;
 
+          const cleanNone = (v?: string) =>
+            v && !/^(?:none|n\/a|nil|nothing|null|tbd|none needed)$/i.test(v.trim()) ? v.trim() : undefined;
+
+          const cleanedEquipmentPlan = res.data.proposedEpisodePlan.equipmentPlan
+            ? {
+                prepTools: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.prepTools),
+                searingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.searingVessel),
+                mainCookingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.mainCookingVessel),
+                utensils: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.utensils),
+                servingPlatter: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.servingPlatter),
+              }
+            : undefined;
+
+          const candidateDesign = discoverTransformationDesignDeterministic({
+            title: res.data.proposedEpisodePlan.title,
+            sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+            targetRuntimeSeconds: adjustedRuntime,
+            dishNameOverride: res.data.proposedEpisodePlan.dishName,
+            comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
+            equipmentKit: cleanedEquipmentPlan,
+          });
+          const designAudit = validateTransformationDesign(candidateDesign);
+          const validatedDesign =
+            designAudit.errors.some((e) =>
+              [
+                "MISSING_COOKING_EQUIPMENT",
+                "PASSIVE_OR_MAGICAL_CHOREOGRAPHY",
+                "MISSING_DISMANTLING_ACTIONS",
+                "MISSING_CULINARY_CHOREOGRAPHY",
+              ].includes(e.code),
+            )
+              ? discoverTransformationDesignDeterministic({
+                  title: res.data.proposedEpisodePlan.title,
+                  sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+                  targetRuntimeSeconds: adjustedRuntime,
+                  dishNameOverride: res.data.proposedEpisodePlan.dishName,
+                })
+              : candidateDesign;
+
           proposedEpisodePlan = {
             ...res.data.proposedEpisodePlan,
             targetRuntime: adjustedRuntime,
             ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
-            transformationDesign: discoverTransformationDesignDeterministic({
-              title: res.data.proposedEpisodePlan.title,
-              sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-              targetRuntimeSeconds: adjustedRuntime,
-              dishNameOverride: res.data.proposedEpisodePlan.dishName,
-              comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
-              equipmentKit: res.data.proposedEpisodePlan.equipmentPlan,
-            }),
+            equipmentPlan: validatedDesign.dish.equipmentKit,
+            transformationDesign: validatedDesign,
             mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
             ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
           };

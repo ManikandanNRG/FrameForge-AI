@@ -36,15 +36,18 @@ export class OpenAITextProvider implements TextGenerationProvider {
               })),
             ]
           : input.userPrompt + repairNote;
-      const response = await this.client.chat.completions.create({
-        model: input.modelId,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: input.systemPrompt },
-          { role: "user",   content: userContent },
-        ],
-        temperature: 0.7,
-      });
+      const response = await this.client.chat.completions.create(
+        {
+          model: input.modelId,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: input.systemPrompt },
+            { role: "user",   content: userContent },
+          ],
+          temperature: 0.7,
+        },
+        { timeout: input.timeoutMs ?? 60_000 },
+      );
       const raw = response.choices[0]?.message?.content ?? "";
       let parsed: unknown;
       try { parsed = JSON.parse(raw); } catch (e) { lastError = `JSON: ${e}`; continue; }

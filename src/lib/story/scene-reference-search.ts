@@ -5,12 +5,12 @@
  * Images are reference-only and must NEVER be used in production.
  *
  * Provider priority:
- *  1. Pixabay API  (PIXABAY_API_KEY in .env)   — free, 500 req/day, no CC required
- *  2. Unsplash API (UNSPLASH_ACCESS_KEY)        — free, 50 req/hour, requires signup
- *  3. No-key fallback: returns search link only — no images, UI shows "Open in browser" button
+ *  1. Pixabay API  (PIXABAY_API_KEY in .env, optional)   — free 500 req/day
+ *  2. Unsplash API (UNSPLASH_ACCESS_KEY, optional)        — free 50 req/hour
+ *  3. Wikimedia Commons API (no key required)             — free public domain / CC photos
+ *  4. Openverse Public API  (no key required)             — free Creative Commons photo search
  *
- * Note: Pexels API key issuance is currently paused (Nov 2026). Use Pixabay instead.
- * Get a free Pixabay key at: https://pixabay.com/api/docs/
+ * Always includes a `searchUrl` so the user can open full Google Images results in one click.
  */
 
 export interface SceneReferenceImage {
@@ -25,15 +25,15 @@ export interface SceneReferenceImage {
 
 export interface SceneReferenceResult {
   images: SceneReferenceImage[];
-  query: string;         // The keywords we searched for
-  provider: "pixabay" | "unsplash" | "none";
-  searchUrl?: string;    // Web search link when provider = "none"
+  query: string;
+  provider: "pixabay" | "unsplash" | "wikimedia" | "openverse" | "none";
+  searchUrl: string;
   total: number;
 }
 
 /**
- * Extracts 3-5 visual keywords from a scene action string.
- * Avoids abstract words; keeps concrete visual nouns and adjectives.
+ * Extracts 2-4 visual keywords from a scene action string.
+ * Drops grammatical stop-words and camera/technical filler so web photo searches stay concrete.
  */
 export function extractSceneSearchQuery(
   actionText: string,
@@ -52,7 +52,9 @@ export function extractSceneSearchQuery(
     "each","both","all","any","some","every","only","just","even","here",
     "there","now","still","already","around","across","against","along",
     "pulls","places","lifts","sets","moves","takes","uses","begins","starts",
-    "reveals","shows","displays","opens","closes","turns","rotates",
+    "reveals","shows","displays","opens","closes","turns","rotates","tight",
+    "camera","shot","angle","macro","closeup","close","framing","scene","seconds",
+    "duration","lighting","cinematic","asmr","foley","sound","audio","frame",
   ]);
 
   const heroWords = (heroObject || "")
@@ -74,7 +76,7 @@ export function extractSceneSearchQuery(
       seen.add(w);
       combined.push(w);
     }
-    if (combined.length >= 5) break;
+    if (combined.length >= 4) break;
   }
 
   if (combined.length < 2 && dishName) {
@@ -89,7 +91,11 @@ export function extractSceneSearchQuery(
   return combined.slice(0, 4).join(" ") || (heroObject || "vintage object") + " photography";
 }
 
-/** Fetch images from Pixabay (free tier, 500 req/day, no watermark on photos) */
+function stripHtmlTags(input: string): string {
+  return input.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Fetch images from Pixabay (optional key, free 500 req/day) */
 async function searchPixabay(
   query: string,
   count: number,
@@ -113,7 +119,7 @@ async function searchPixabay(
   }));
 }
 
-/** Fetch images from Unsplash */
+/** Fetch images from Unsplash (optional key) */
 async function searchUnsplash(
   query: string,
   count: number,
@@ -141,15 +147,123 @@ async function searchUnsplash(
 }
 
 /**
+ * Fetch real photographs from Wikimedia Commons (NO API key required).
+ * Restricts results to photographic raster MIME types (jpeg/png/webp).
+ */
+async function searchWikimediaCommons(
+  query: string,
+  count: number,
+): Promise<SceneReferenceImage[]> {
+  try {
+    const fetchLimit = Math.min(count * 3, 12);
+    const params = new URLSearchParams({
+      action: "query",
+      generator: "search",
+      gsrnamespace: "6",
+      gsrsearch: `${query} filetype:bitmap`,
+      gsrlimit: String(fetchLimit),
+      prop: "imageinfo",
+      iiprop: "url|mime|extmetadata",
+      iiurlwidth: "480",
+      format: "json",
+      origin: "*",
+    });
+    const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params.toString()}`, {
+      headers: {
+        "User-Agent": "FrameForgeAIStudio/1.0 (https://localhost; scene-reference)",
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+
+    const data = await res.json();
+    const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+    const results: SceneReferenceImage[] = [];
+
+    for (const page of pages) {
+      const info = page?.imageinfo?.[0];
+      if (!info) continue;
+      const mime = String(info.mime || "").toLowerCase();
+      if (mime !== "image/jpeg" && mime !== "image/png" && mime !== "image/webp") {
+        continue;
+      }
+      const displayUrl = info.thumburl || info.url;
+      if (!displayUrl) continue;
+
+      const rawArtist = info.extmetadata?.Artist?.value;
+      const photographer = typeof rawArtist === "string" ? stripHtmlTags(rawArtist).slice(0, 60) : undefined;
+      const titleClean = String(page.title || query).replace(/^File:/i, "").replace(/\.[^.]+$/, "").replace(/_/g, " ");
+
+      results.push({
+        url: displayUrl,
+        thumbUrl: displayUrl,
+        fullUrl: info.url || displayUrl,
+        sourceUrl: info.descriptionurl || info.url,
+        sourceDomain: "commons.wikimedia.org",
+        photographer: photographer || undefined,
+        alt: titleClean || query,
+      });
+
+      if (results.length >= count) break;
+    }
+
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetch real Creative Commons web images from Openverse (NO API key required).
+ */
+async function searchOpenverse(
+  query: string,
+  count: number,
+): Promise<SceneReferenceImage[]> {
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      page_size: String(Math.min(count * 2, 10)),
+      mature: "false",
+    });
+    const res = await fetch(`https://api.openverse.org/v1/images/?${params.toString()}`, {
+      headers: {
+        "User-Agent": "FrameForgeAIStudio/1.0 (https://localhost; scene-reference)",
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return [];
+
+    const data = await res.json();
+    const items = (data?.results || []) as Array<any>;
+    return items
+      .filter((item) => item?.thumbnail || item?.url)
+      .slice(0, count)
+      .map((item) => ({
+        url: item.thumbnail || item.url,
+        thumbUrl: item.thumbnail || item.url,
+        fullUrl: item.url || item.thumbnail,
+        sourceUrl: item.foreign_landing_url || item.url,
+        sourceDomain: String(item.source || "openverse.org"),
+        photographer: item.creator || undefined,
+        alt: item.title || query,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Build a Google Images search URL for the query — works with zero API keys.
  */
 function buildSearchUrl(query: string): string {
-  return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query + " photography cinematic")}`;
+  return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query + " photography")}`;
 }
 
 /**
  * Main function: search for scene reference images.
- * Tries Pixabay first, then Unsplash, then returns a web search link.
+ * Uses optional Pixabay/Unsplash keys if present, otherwise automatically queries
+ * zero-key Wikimedia Commons and Openverse web photo APIs.
  */
 export async function searchSceneReferenceImages(params: {
   actionText: string;
@@ -159,29 +273,53 @@ export async function searchSceneReferenceImages(params: {
 }): Promise<SceneReferenceResult> {
   const count = Math.min(params.count ?? 3, 6);
   const query = extractSceneSearchQuery(params.actionText, params.heroObject, params.dishName);
+  const searchUrl = buildSearchUrl(query);
 
-  // Try Pixabay first (recommended free provider)
   if (process.env.PIXABAY_API_KEY) {
     const images = await searchPixabay(query, count);
     if (images.length > 0) {
-      return { images, query, provider: "pixabay", total: images.length };
+      return { images, query, provider: "pixabay", searchUrl, total: images.length };
     }
   }
 
-  // Try Unsplash
   if (process.env.UNSPLASH_ACCESS_KEY) {
     const images = await searchUnsplash(query, count);
     if (images.length > 0) {
-      return { images, query, provider: "unsplash", total: images.length };
+      return { images, query, provider: "unsplash", searchUrl, total: images.length };
     }
   }
 
-  // No API key — return a Google Images search link so user can browse in browser
+  // Zero-key web photo search (Wikimedia Commons -> Openverse)
+  const wikiImages = await searchWikimediaCommons(query, count);
+  if (wikiImages.length > 0) {
+    return { images: wikiImages, query, provider: "wikimedia", searchUrl, total: wikiImages.length };
+  }
+
+  const openverseImages = await searchOpenverse(query, count);
+  if (openverseImages.length > 0) {
+    return { images: openverseImages, query, provider: "openverse", searchUrl, total: openverseImages.length };
+  }
+
+  // Fallback query with broader hero object term if specific multi-word search yielded nothing
+  if (params.heroObject && params.heroObject.trim().length > 2) {
+    const fallbackQuery = params.heroObject.trim().split(/\s+/).slice(0, 3).join(" ");
+    if (fallbackQuery.toLowerCase() !== query.toLowerCase()) {
+      const broadWiki = await searchWikimediaCommons(fallbackQuery, count);
+      if (broadWiki.length > 0) {
+        return { images: broadWiki, query: fallbackQuery, provider: "wikimedia", searchUrl: buildSearchUrl(fallbackQuery), total: broadWiki.length };
+      }
+      const broadOv = await searchOpenverse(fallbackQuery, count);
+      if (broadOv.length > 0) {
+        return { images: broadOv, query: fallbackQuery, provider: "openverse", searchUrl: buildSearchUrl(fallbackQuery), total: broadOv.length };
+      }
+    }
+  }
+
   return {
     images: [],
     query,
     provider: "none",
-    searchUrl: buildSearchUrl(query),
+    searchUrl,
     total: 0,
   };
 }

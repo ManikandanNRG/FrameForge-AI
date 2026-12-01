@@ -54,7 +54,8 @@ export async function generateStory(
   const meta = { providerId: provider.id, modelId, jobId };
   logger.info({ projectId, model: modelId }, "story generation starting");
 
-  if (brief.targetRuntimeMinutes <= 3) {
+  const runtimeSeconds = brief.targetRuntimeSeconds ?? brief.targetRuntimeMinutes * 60;
+  if (runtimeSeconds <= 90) {
     await generateStoryCombined(provider, modelId, projectId, brief, sys, meta);
   } else {
     await generateStoryFull(provider, modelId, projectId, brief, sys, meta);

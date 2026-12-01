@@ -196,7 +196,7 @@ export default function NewProjectPage() {
           rawMsg.includes("timed out") ||
           rawMsg.includes("quota");
         if (isProviderError) {
-          router.push(`/projects/${newProjectId}/story`);
+          router.push(`/projects/${newProjectId}/story?pipelineWarning=provider`);
           return;
         }
         throw new Error(

@@ -182,6 +182,7 @@ Return JSON matching:
       systemPrompt: "You are an elite cinema director and creative producer. Return valid JSON only.",
       userPrompt: prompt,
       schema: ResultSchema,
+      timeoutMs: 12_000,
     });
 
     const recommendedWorkflowModule = recommendWorkflowModuleForIdea(idea, {

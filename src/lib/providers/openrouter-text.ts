@@ -19,8 +19,33 @@ export const OPENROUTER_TEXT_MODELS: ModelDescriptor[] = [
 
 export const OPENROUTER_DEFAULT_MODEL = "openrouter/free";
 
-const OPENROUTER_TIMEOUT_MS = 18_000;
-const OPENROUTER_TOTAL_BUDGET_MS = 32_000;
+const OPENROUTER_TIMEOUT_MS = 45_000;
+const OPENROUTER_TOTAL_BUDGET_MS = 100_000;
+
+async function discoverOpenRouterFreeModels(): Promise<string[]> {
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      data?: Array<{ id?: string; pricing?: { prompt?: string; completion?: string } }>;
+    };
+    return (json.data || [])
+      .filter(
+        (m) =>
+          m.id &&
+          m.id.endsWith(":free") &&
+          m.pricing?.prompt === "0" &&
+          m.pricing?.completion === "0" &&
+          !/vision|vl|image|audio/i.test(m.id),
+      )
+      .map((m) => m.id!)
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
 
 function extractJsonText(raw: string): string {
   const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
@@ -65,6 +90,8 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
   async generateStructured<S extends z.ZodType<any, any, any>>(
     input: StructuredTextInput<S>,
   ): Promise<GenerationResult<z.infer<S>>> {
+    const perCallTimeoutMs = input.timeoutMs ?? OPENROUTER_TIMEOUT_MS;
+    const totalBudgetMs = Math.max(OPENROUTER_TOTAL_BUDGET_MS, perCallTimeoutMs * 2);
     const hasImages = Boolean(input.attachments && input.attachments.length > 0);
     // Prioritize fast vision-capable free models when images are attached
     const candidateModels = (
@@ -84,14 +111,16 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
     ).filter((v, i, a): v is string => Boolean(v) && a.indexOf(v) === i);
 
     let lastError: string | null = null;
-    const deadline = Date.now() + OPENROUTER_TOTAL_BUDGET_MS;
+    let discovered = false;
+    const deadline = Date.now() + totalBudgetMs;
 
-    for (const activeModelId of candidateModels) {
+    for (let idx = 0; idx < candidateModels.length && idx < 7; idx++) {
       if (Date.now() >= deadline) {
         lastError = lastError || "OpenRouter timeout budget exceeded";
         break;
       }
 
+      const activeModelId = candidateModels[idx];
       let useJsonMode = true;
       for (let attempt = 0; attempt <= 1; attempt++) {
         const remaining = deadline - Date.now();
@@ -124,7 +153,7 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
               ],
               temperature: 0.7,
             },
-            { timeout: Math.min(OPENROUTER_TIMEOUT_MS, remaining) }
+            { timeout: Math.min(perCallTimeoutMs, remaining) }
           );
 
           const raw = response.choices[0]?.message?.content ?? "";
@@ -160,6 +189,13 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
             // Some free upstream models don't support response_format; retry once without it
             useJsonMode = false;
             continue;
+          }
+          if (!discovered && !hasImages && (lastError.includes("429") || lastError.includes("404"))) {
+            discovered = true;
+            const liveFree = await discoverOpenRouterFreeModels();
+            for (const m of liveFree) {
+              if (!candidateModels.includes(m)) candidateModels.push(m);
+            }
           }
           break; // Switch to next candidate model immediately
         }

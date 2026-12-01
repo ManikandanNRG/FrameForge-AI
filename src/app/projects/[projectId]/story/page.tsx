@@ -209,6 +209,31 @@ export default function StoryStudioPage() {
   const [sceneRefImages, setSceneRefImages] = useState<
     Record<number, { images: Array<{ url: string; thumbUrl: string; fullUrl: string; sourceUrl: string; sourceDomain: string; photographer?: string; alt: string }>; query: string; provider: string; searchUrl?: string; loading: boolean; error?: string }>
   >({});
+  const [pipelineWarningBanner, setPipelineWarningBanner] = useState<boolean>(false);
+  const [retryingOneClick, setRetryingOneClick] = useState<boolean>(false);
+  const [retryOneClickError, setRetryOneClickError] = useState<string | null>(null);
+
+  async function handleRetryOneClickPipeline() {
+    setRetryingOneClick(true);
+    setRetryOneClickError(null);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/pipeline/one-click`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoGenerateVideos: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error?.message || "1-Click generation failed again. Try Settings → Providers or 2 Story Options.");
+      }
+      setPipelineWarningBanner(false);
+      await loadData();
+    } catch (err: any) {
+      setRetryOneClickError(err?.message || "Failed to generate story package.");
+    } finally {
+      setRetryingOneClick(false);
+    }
+  }
 
   async function fetchSceneReferenceImages(scene: SceneData) {
     const num = scene.sceneNumber;
@@ -310,12 +335,19 @@ export default function StoryStudioPage() {
 
   useEffect(() => {
     loadData();
-    if (typeof window !== "undefined" && !actionOptionsHandledRef.current) {
+    if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("action") === "options") {
+      const hasActionOptions = params.get("action") === "options";
+      const hasPipelineWarning = params.get("pipelineWarning") === "provider";
+      if (hasPipelineWarning) {
+        setPipelineWarningBanner(true);
+      }
+      if (hasActionOptions && !actionOptionsHandledRef.current) {
         actionOptionsHandledRef.current = true;
-        window.history.replaceState({}, "", window.location.pathname);
         setShowOptionsModal(true);
+      }
+      if (hasActionOptions || hasPipelineWarning) {
+        window.history.replaceState({}, "", window.location.pathname);
       }
     }
   }, [projectId]);
@@ -709,7 +741,45 @@ export default function StoryStudioPage() {
 
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-6">
-          
+
+          {pipelineWarningBanner && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    Project created! 1-Click AI generation paused because the AI provider timed out or hit a rate limit.
+                  </div>
+                  <p className="text-amber-900/90">
+                    You can retry 1-Click generation now, compare 2 Story Options (A / B), or review your API keys in{" "}
+                    <Link href="/settings" className="underline font-semibold">Settings → Providers</Link>.
+                  </p>
+                  {retryOneClickError && (
+                    <p className="text-rose-700 font-semibold">{retryOneClickError}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={handleRetryOneClickPipeline}
+                  loading={retryingOneClick}
+                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs h-8"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1" /> Retry 1-Click Film
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setPipelineWarningBanner(false)}
+                  className="p-1 text-amber-700 hover:text-amber-950"
+                  title="Dismiss"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {!loading && <OriginalityCheckPanel projectId={projectId} compact />}
 
           {requiresTransformation && !transformationState?.isLatestVersionApproved && activeTab !== "TRANSFORMATION_DESIGN" && (
@@ -1241,8 +1311,30 @@ export default function StoryStudioPage() {
                               )}
 
                               {noProvider && (
-                                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                                  No image provider configured. Add <code className="font-mono text-blue-700 bg-blue-50 px-1 rounded">PEXELS_API_KEY</code> to <code className="font-mono text-slate-700">.env</code> to enable scene reference images.
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                                  <span>
+                                    No direct web photos returned for &ldquo;{ref.query}&rdquo;.
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    {ref.searchUrl && (
+                                      <a
+                                        href={ref.searchUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-semibold inline-flex items-center gap-1"
+                                      >
+                                        <span>Search Google Images</span>
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => fetchSceneReferenceImages(scene)}
+                                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold"
+                                    >
+                                      Retry
+                                    </button>
+                                  </div>
                                 </div>
                               )}
 
@@ -1261,6 +1353,7 @@ export default function StoryStudioPage() {
                                         <img
                                           src={img.url}
                                           alt={img.alt}
+                                          referrerPolicy="no-referrer"
                                           className="h-24 w-40 object-cover"
                                           loading="lazy"
                                         />
@@ -1274,11 +1367,24 @@ export default function StoryStudioPage() {
                                       </a>
                                     ))}
                                   </div>
-                                  <p className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-                                    <span>🔍 Search: &ldquo;{ref.query}&rdquo;</span>
+                                  <div className="text-[10px] text-slate-400 font-mono flex flex-wrap items-center gap-1.5">
+                                    <span>🔍 &ldquo;{ref.query}&rdquo; ({ref.provider})</span>
                                     <span className="text-slate-300">·</span>
                                     <span className="italic text-rose-400 font-semibold">Reference only — not for production use</span>
-                                  </p>
+                                    {ref.searchUrl && (
+                                      <>
+                                        <span className="text-slate-300">·</span>
+                                        <a
+                                          href={ref.searchUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline inline-flex items-center gap-0.5 font-sans font-semibold"
+                                        >
+                                          More on Google Images <ExternalLink className="h-2.5 w-2.5" />
+                                        </a>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                             </div>

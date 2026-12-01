@@ -12,18 +12,16 @@ import type {
  */
 
 export const GEMINI_TEXT_MODELS: ModelDescriptor[] = [
-  { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite ✓ (Latest Active Primary)" },
+  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash ✓ (Fast Reliable Primary)" },
   { id: "gemini-3-flash-preview", displayName: "Gemini 3 Flash Preview ✓ (Fast Multimodal Primary)" },
-  { id: "gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite ✓ (Ultra-Fast Fallback)" },
-  { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash (Latest 3.x Release)" },
-  { id: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash" },
-  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash" },
+  { id: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite ✓ (Ultra-Fast Fallback)" },
+  { id: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash (Stable Fallback)" },
 ];
 
-export const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
 
-const PER_CALL_TIMEOUT_MS = 16_000;
-const TOTAL_BUDGET_MS = 32_000;
+const DEFAULT_PER_CALL_TIMEOUT_MS = 55_000;
+const TOTAL_BUDGET_MS = 115_000;
 const MODEL_COOLDOWN_MS = 10 * 60 * 1000;
 
 const failedModelCooldown = new Map<string, number>();
@@ -136,13 +134,15 @@ export class GeminiTextProvider implements TextGenerationProvider {
   async generateStructured<S extends z.ZodType<any, any, any>>(
     input: StructuredTextInput<S>,
   ): Promise<GenerationResult<z.infer<S>>> {
+    const perCallTimeoutMs = input.timeoutMs ?? DEFAULT_PER_CALL_TIMEOUT_MS;
+    const totalBudgetMs = Math.max(TOTAL_BUDGET_MS, perCallTimeoutMs * 2);
+
     const rawCandidates = [
       input.modelId,
-      "gemini-3.5-flash-lite",
+      "gemini-2.5-flash",
       "gemini-3-flash-preview",
-      "gemini-3.1-flash-lite",
-      "gemini-3.8-flash",
-      "gemini-3.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash",
     ].filter((v, i, a): v is string => Boolean(v) && a.indexOf(v) === i);
 
     const activeCandidates = rawCandidates.filter((id) => !isModelCoolingDown(id));
@@ -150,7 +150,7 @@ export class GeminiTextProvider implements TextGenerationProvider {
 
     let lastError: string | null = null;
     let discovered = false;
-    const deadline = Date.now() + TOTAL_BUDGET_MS;
+    const deadline = Date.now() + totalBudgetMs;
 
     for (let idx = 0; idx < candidateModels.length && idx < 5; idx++) {
       if (Date.now() >= deadline) {
@@ -193,7 +193,7 @@ export class GeminiTextProvider implements TextGenerationProvider {
           const response = await generateWithTimeout(
             model,
             userContent,
-            Math.min(PER_CALL_TIMEOUT_MS, remaining)
+            Math.min(perCallTimeoutMs, remaining)
           );
           const raw = response.response.text();
           const cleaned = extractJsonText(raw);
@@ -220,6 +220,7 @@ export class GeminiTextProvider implements TextGenerationProvider {
           const msg = apiErr instanceof Error ? apiErr.message : String(apiErr);
           lastError = msg;
           if (msg.includes("404") || msg.includes("not found")) {
+            markModelTransientFailure(activeModelId);
             if (!discovered) {
               discovered = true;
               const liveModels = await discoverGeminiModels(this.apiKey);
@@ -233,7 +234,8 @@ export class GeminiTextProvider implements TextGenerationProvider {
             msg.includes("503") ||
             msg.includes("high demand") ||
             msg.includes("429") ||
-            msg.includes("timed out")
+            msg.includes("timed out") ||
+            msg.includes("aborted")
           ) {
             markModelTransientFailure(activeModelId);
             break;
@@ -254,10 +256,10 @@ export async function testGeminiKey(
   apiKey: string,
 ): Promise<{ ok: boolean; model: string; error?: string }> {
   const candidates = [
-    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
     "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
   ];
 
   const client = new GoogleGenerativeAI(apiKey);

@@ -20,6 +20,7 @@ export interface StructuredTextInput<S extends z.ZodType<any, any, any>> {
   userPrompt: string;
   schema: S;
   attachments?: TextAttachmentInput[];
+  timeoutMs?: number;
 }
 
 export interface GenerationResult<T> {

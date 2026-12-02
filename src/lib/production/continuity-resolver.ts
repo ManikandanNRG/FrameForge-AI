@@ -270,8 +270,12 @@ export function resolveContinuityFromInputs(params: {
     const validSearVessel = filterValidEquipmentText(eq.searingVessel);
     const validMainVessel = filterValidEquipmentText(eq.mainCookingVessel);
     const validPlatter = filterValidEquipmentText(eq.servingPlatter);
-    const activeToolList = [validPrepTools, validSearVessel, validMainVessel].filter(
-      (v): v is string => Boolean(v),
+    const activeToolList = Array.from(
+      new Set(
+        [validPrepTools, validSearVessel, validMainVessel].filter(
+          (v): v is string => Boolean(v),
+        ),
+      ),
     );
     let tdPropLock: string;
 
@@ -290,7 +294,9 @@ export function resolveContinuityFromInputs(params: {
         `Stage Focus (${resolvedStageType}): Depict separated hardware components actively chopped, crushed, milled, melted, tempered, or cooked into culinary textures; omit final platter framing.`,
       );
     } else {
-      const finalEquipParts = [validPrepTools, validMainVessel].filter((v): v is string => Boolean(v));
+      const finalEquipParts = Array.from(
+        new Set([validPrepTools, validMainVessel].filter((v): v is string => Boolean(v))),
+      );
       const equipClause = finalEquipParts.length > 0 ? `; locked equipment: ${finalEquipParts.join(", ")}` : "";
       const platterClause = validPlatter ? `${finalEquipParts.length > 0 ? ", " : "; "}plated on ${validPlatter}` : "";
       tdPropLock = `${heroObject} transformed into ${params.transformationDesign.dish.dishName}${equipClause}${platterClause}`;

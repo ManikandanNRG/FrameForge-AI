@@ -63,10 +63,10 @@ export interface CustomEpisodeStructureInput {
 
 export interface StructureValidationIssue {
   code:
-    | "RUNTIME_BELOW_WORKFLOW_MIN"
-    | "STAGE_BELOW_MIN_SHOT"
-    | "STAGE_ABOVE_MAX_SHOT"
-    | "DURATION_SUM_MISMATCH";
+  | "RUNTIME_BELOW_WORKFLOW_MIN"
+  | "STAGE_BELOW_MIN_SHOT"
+  | "STAGE_ABOVE_MAX_SHOT"
+  | "DURATION_SUM_MISMATCH";
   stageOrder?: number;
   message: string;
 }
@@ -204,6 +204,91 @@ export const INEDIBLE_20S_RAPID_STRUCTURE: EpisodeStructureSpec = {
       targetDurationSeconds: 4,
       maxClipsPerScene: 1,
       pacingNotes: "Direct platter macro pull + chef thumbs-up.",
+    },
+  ],
+};
+
+export const INEDIBLE_60S_EIGHT_STAGE_STRUCTURE: EpisodeStructureSpec = {
+  id: "inedible-60s-8stage",
+  presetId: "custom",
+  workflowModuleId: "inedible-kitchen",
+  name: "60s 8-Stage Timelapse Master (8 Scenes × 3 Beats = 24 Micro-Clips)",
+  description:
+    "Bayashi/Zach-Choi-style rapid 4X timelapse rhythm: 8 crisp stations, each driven by 3 sequential action beats inside a single prompt (24 micro-clips total).",
+  targetRuntimeSeconds: 60,
+  pacingMode: "CUSTOM",
+  stages: [
+    {
+      stageOrder: 1,
+      stageType: "OBJECT_REVEAL",
+      label: "Vibrant Hero Slam & Core Split",
+      station: "Oak Butcher Block",
+      targetDurationSeconds: 6,
+      maxClipsPerScene: 3,
+      pacingNotes: "3 crisp Beat 1->2->3 timelapse actions: hero showcase, heavy strike, core reveal.",
+    },
+    {
+      stageOrder: 2,
+      stageType: "EXTRACT",
+      label: "4X Timelapse Grip Strip & Peel",
+      station: "Disassembly Station",
+      targetDurationSeconds: 8,
+      maxClipsPerScene: 3,
+      pacingNotes: "Fast speed-ramped strip, rapid curl shaving, sorted clean prep bowls.",
+    },
+    {
+      stageOrder: 3,
+      stageType: "TRANSFORM_PREP",
+      label: "High-Speed Mixie & Mortar Finish",
+      station: "Machinery Station",
+      targetDurationSeconds: 7,
+      maxClipsPerScene: 3,
+      pacingNotes: "Whip-fast jar lock, 4X pulverization cloud, granite mortar crush.",
+    },
+    {
+      stageOrder: 4,
+      stageType: "TRANSFORM_PREP",
+      label: "Rapid Plane Shave & Fine Grate",
+      station: "Prep Board",
+      targetDurationSeconds: 8,
+      maxClipsPerScene: 3,
+      pacingNotes: "Crisp plane ribbons, rapid grate burst, vibrant prep bowl cascade.",
+    },
+    {
+      stageOrder: 5,
+      stageType: "TRANSFORM_PREP",
+      label: "Staccato Dice & Glossy Glaze Coat",
+      station: "Prep Board",
+      targetDurationSeconds: 8,
+      maxClipsPerScene: 3,
+      pacingNotes: "Staccato cube dice, shimmering saffron glaze stream, high-contrast toss.",
+    },
+    {
+      stageOrder: 6,
+      stageType: "COOK_SPECTACLE",
+      label: "Signature Vessel Sear & Tadka Flare",
+      station: "Cook Station",
+      targetDurationSeconds: 8,
+      maxClipsPerScene: 3,
+      pacingNotes: "Roaring burner vessel heat, explosive tadka sizzle, glossy core sear.",
+    },
+    {
+      stageOrder: 7,
+      stageType: "ASSEMBLE_PLATE",
+      label: "Tri-Color Layering & Vessel Seal",
+      station: "Cook Station",
+      targetDurationSeconds: 8,
+      maxClipsPerScene: 3,
+      pacingNotes: "Rapid multi-color layer assembly, liquid gold glaze pour, rhythmic vessel seal.",
+    },
+    {
+      stageOrder: 8,
+      stageType: "FINAL_REVEAL",
+      label: "Steam Burst, Platter Cascade & Thumbs-Up",
+      station: "Hero Showcase",
+      targetDurationSeconds: 7,
+      maxClipsPerScene: 3,
+      pacingNotes: "Seal crack & rising steam, platter pour, glossy glaze pull + chef thumbs-up.",
     },
   ],
 };
@@ -349,10 +434,10 @@ export function buildCustomEpisodeStructure(
     targetRuntime === sumDurations
       ? input.stages.map((s) => Math.max(1, Math.round(s.targetDurationSeconds)))
       : allocateStageDurations(
-          input.stages.map((s) => s.targetDurationSeconds),
-          targetRuntime,
-          Math.min(minPerStage, Math.max(1, Math.floor(targetRuntime / input.stages.length))),
-        );
+        input.stages.map((s) => s.targetDurationSeconds),
+        targetRuntime,
+        Math.min(minPerStage, Math.max(1, Math.floor(targetRuntime / input.stages.length))),
+      );
 
   const stages: EpisodeStageBlueprint[] = input.stages.map((stage, idx) => ({
     stageOrder: idx + 1,
@@ -386,7 +471,12 @@ export function buildCustomEpisodeStructure(
  * Scales stage timings proportionally if `targetRuntimeSeconds` differs from the base preset.
  */
 export function resolveEpisodeStructure(
-  selector?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput | null,
+  selector?:
+    | EpisodeStructureSpec
+    | EpisodeStructurePresetId
+    | "inedible-60s-8stage"
+    | CustomEpisodeStructureInput
+    | null,
   options?: {
     targetRuntimeSeconds?: number | null;
     workflowModuleId?: string;
@@ -409,6 +499,8 @@ export function resolveEpisodeStructure(
   } else if (typeof selector === "string") {
     if (selector === "inedible-20s-rapid" || selector === "inedible-40s-6stage") {
       base = structuredClone(PRESET_MAP[selector]);
+    } else if (selector === "inedible-60s-8stage") {
+      base = structuredClone(INEDIBLE_60S_EIGHT_STAGE_STRUCTURE);
     } else {
       base = structuredClone(INEDIBLE_40S_SIX_STAGE_STRUCTURE);
     }

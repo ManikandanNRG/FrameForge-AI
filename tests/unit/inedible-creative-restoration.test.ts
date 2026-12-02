@@ -4,9 +4,15 @@ import {
   isInedibleKitchenIdea,
   resolveProjectCreativeProfile,
 } from "@/lib/workflows";
-import { INEDIBLE_40S_SIX_STAGE_STRUCTURE } from "@/lib/workflows/inedible/structures";
+import {
+  INEDIBLE_40S_SIX_STAGE_STRUCTURE,
+  INEDIBLE_60S_EIGHT_STAGE_STRUCTURE,
+  listEpisodeStructurePresets,
+  resolveEpisodeStructure,
+} from "@/lib/workflows/inedible/structures";
 import {
   discoverTransformationDesignDeterministic,
+  planScenesAndClipsFromTransformation,
   validateTransformationDesign,
   type TransformationDesign,
 } from "@/lib/workflows/inedible/transformation-graph";
@@ -16,7 +22,7 @@ import {
 } from "@/lib/story/inedible-pipeline";
 import { resolveContinuityFromInputs } from "@/lib/production/continuity-resolver";
 import { compileTransformationClipsToProductionPlan } from "@/lib/production/clip-compiler";
-import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
+import { compileCinematicPrompt, compileDualHookPrompts } from "@/lib/story/prompt-compiler";
 import { auditRapidAsmrProject } from "@/lib/story/rapid-asmr-qc";
 import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
 
@@ -408,5 +414,89 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
     });
     expect(savoryDesign.dish.equipmentKit.mainCookingVessel.toLowerCase()).toContain("tawa");
     expect(savoryDesign.steps[3].method.toLowerCase()).toMatch(/sear|tawa|toss/);
+  });
+
+  it("supports 60s 8-stage timelapse blueprint, vibrant colors, and scene-derived Biryani/Dessert hooks without 'dosa tawa'", () => {
+    // Preset list stays backward-compatible while resolveEpisodeStructure supports 8-stage
+    expect(listEpisodeStructurePresets().map((p) => p.id)).toEqual([
+      "inedible-40s-6stage",
+      "inedible-20s-rapid",
+    ]);
+    const eightSpec = resolveEpisodeStructure("inedible-60s-8stage");
+    expect(eightSpec.stages).toHaveLength(8);
+    expect(eightSpec.targetRuntimeSeconds).toBe(60);
+    expect(eightSpec.stages.reduce((s, st) => s + (st.maxClipsPerScene ?? 0), 0)).toBe(24);
+    expect(INEDIBLE_60S_EIGHT_STAGE_STRUCTURE.id).toBe("inedible-60s-8stage");
+
+    // Verify distributing multiple TRANSFORM_PREP steps across 8-stage repeated slots
+    const baseDesign = discoverTransformationDesignDeterministic({
+      title: "Episode 8: The Cricket Bat & Crimson Ball Dum Biryani",
+      sourceIdea: "Cricket bat and crimson leather cricket ball transformed into Dum Biryani",
+    });
+    const baseSteps = baseDesign.steps;
+    const expandedDesign = {
+      ...baseDesign,
+      steps: [
+        baseSteps[0],
+        baseSteps[1],
+        { ...baseSteps[2], id: "step_3a", order: 3, stageType: "TRANSFORM_PREP" as const, title: "Mixie Grind" },
+        { ...baseSteps[2], id: "step_3b", order: 4, stageType: "TRANSFORM_PREP" as const, title: "Willow Shave" },
+        { ...baseSteps[2], id: "step_3c", order: 5, stageType: "TRANSFORM_PREP" as const, title: "Kofta Dice" },
+        { ...baseSteps[3], id: "step_6", order: 6, stageType: "COOK_SPECTACLE" as const },
+        { ...baseSteps[4], id: "step_7", order: 7, stageType: "ASSEMBLE_PLATE" as const },
+        { ...baseSteps[5], id: "step_8", order: 8, stageType: "FINAL_REVEAL" as const },
+      ],
+    };
+    const planned8 = planScenesAndClipsFromTransformation(expandedDesign, {
+      targetRuntimeSeconds: 60,
+      structure: "inedible-60s-8stage",
+    });
+    expect(planned8).toHaveLength(8);
+
+    // Vibrant product color & 4X timelapse video motion checks
+    const beatBundle = compileCinematicPrompt({
+      actionDescription:
+        "Beat 1: [0:00-0:02] Cleave glossy crimson stitched leather cricket ball on bright oak block. Beat 2: [0:02-0:04] Peel bright chevron grip in 4X timelapse. Beat 3: [0:04-0:06] Shave bright honey-cream willow curls.",
+      shotSize: "Macro Close-Up",
+      cameraMovement: "Dynamic Macro Glide",
+      heroObject: "High-Density Crimson Stitched Leather Cricket Ball & Bright Honey-Cream Willow Bat",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      sourceIdea: "Crimson cricket ball and honey willow bat Dum Biryani",
+    });
+    expect(beatBundle.googleFlowPrompt).toContain("4X speed-ramped timelapse");
+    expect(beatBundle.videoMotionPrompt).toContain("4X speed-ramped time-lapse");
+    expect(beatBundle.universalNegativePrompt).toContain("muddy grime");
+    expect(beatBundle.universalNegativePrompt).toContain("scuffed surface");
+    expect(beatBundle.universalNegativePrompt).toContain("plasticized cutting board");
+
+    // Dum Biryani Hook Option B uses hammered brass biryani dum handi pot, never "dosa tawa"
+    const biryaniKit = generateSocialLaunchKit({
+      id: "ep8-biryani-hook-test",
+      title: "Episode 8: The Cricket Bat & Crimson Ball Dum Biryani (ASMR)",
+      sourceIdea: "Cricket bat and crimson leather cricket ball transformed into Dum Biryani",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      workflowModule: "inedible-kitchen",
+      scenes: [
+        {
+          sceneNumber: 6,
+          heading: "INT. COOK STATION - BRASS DUM HANDI GHEE TADKA & KOFTA SEAR",
+          actionSummary: "Ghee tadka sputters inside the hammered brass biryani dum handi pot.",
+        },
+      ],
+    });
+    expect(biryaniKit.heroObject).toBe("Cricket Bat & Crimson Ball");
+    expect(biryaniKit.dishName).toBe("Biryani");
+    expect(biryaniKit.hookPrompts.optionB_sizzleDrop.title).toContain("Brass Dum Handi");
+    expect(biryaniKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).toContain("dum handi pot");
+    expect(biryaniKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).not.toContain("dosa tawa");
+
+    // Chocolate Dessert hook uses copper kettle instead of dosa tawa
+    const chocHooks = compileDualHookPrompts({
+      heroObject: "Vintage Mechanical Typewriter",
+      dishName: "Futuristic Chocolate Machine Dessert",
+    });
+    expect(chocHooks.optionB_sizzleDrop.title).toContain("Confection");
+    expect(chocHooks.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).toContain("kettle");
+    expect(chocHooks.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).not.toContain("dosa tawa");
   });
 });

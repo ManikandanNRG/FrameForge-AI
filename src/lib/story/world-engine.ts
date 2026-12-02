@@ -517,26 +517,30 @@ export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
   {
     category: "SPORTS_CRICKET_GEAR",
     detectRegex: /\b(cricket\s*bat|cricket\s*ball|willow\s*bat|leather\s*ball|cricket)\b/i,
-    canonicalHeroName: "Vintage English Willow Cricket Bat & Leather Cricket Ball",
+    canonicalHeroName:
+      "Brand-New High-Density Crimson & Bright Honey-Cream English Willow Cricket Bat & Leather Cricket Ball",
     subComponents: [
       {
         matchRegex: /\b(willow|wood grain|bat|blade|shavings?|rice)\b/i,
-        canonicalName: "thinly shaved English willow wood grain curls and bark ribbons",
-        dimensionalAnchor: "slender translucent golden English willow wood grain curls and delicate bark ribbons",
+        canonicalName: "thinly shaved crisp bright honey-cream English willow wood grain curls and clean bark ribbons",
+        dimensionalAnchor:
+          "slender luminous honey-cream English willow wood grain curls and crisp pale wood ribbons",
         negativeScaleTokens: ["firewood logs", "thick tree branches", "grocery pasta"],
         extractionTools: ["Damascus steel cleaver", "razor wood plane"],
       },
       {
         matchRegex: /\b(leather|cricket ball|core|meat|kofta)\b/i,
-        canonicalName: "compressed crimson red stitched cricket ball leather core chunks",
-        dimensionalAnchor: "dense crimson-red stitched cricket ball leather segments and cork-rubber core",
+        canonicalName:
+          "brand-new high-density glossy crimson-red stitched cricket ball leather segments and bright cork-rubber core",
+        dimensionalAnchor:
+          "vibrant candy-crimson stitched cricket ball leather segments and rich cork-rubber core",
         negativeScaleTokens: ["raw butcher meat", "chicken chunks", "basketball"],
         extractionTools: ["Damascus steel cleaver", "acoustic tenderizer mallet"],
       },
       {
         matchRegex: /\b(grip|rubber|tape|spice|masala)\b/i,
-        canonicalName: "textured chevron rubber cricket bat grip strips",
-        dimensionalAnchor: "shredded green and yellow chevron rubber bat grip strips",
+        canonicalName: "vibrant emerald and lime chevron rubber cricket bat grip strips",
+        dimensionalAnchor: "high-contrast emerald and bright lime chevron rubber bat grip strips",
         negativeScaleTokens: ["garden hose", "thick bicycle tire"],
         extractionTools: ["Indian stainless mixie grinder", "granite mortar and pestle"],
       },
@@ -837,7 +841,7 @@ export const UNIVERSAL_PHYSICAL_LAWS = {
 
     if (isInedible) {
       const targetLabel = heroObjectName ? `authentic ${heroObjectName} textures` : "authentic physical object textures (brushed metal, polished glass, textured leather, rubber, mineral stone, mechanical elements)";
-      return `Aesthetic Realism: Ultra-high-definition macro craft-culinary cinema, 50mm and 85mm probe macro optics, razor-sharp focus on ${targetLabel} and glistening translucent culinary glaze, f/1.8 creamy bokeh background, 60fps high-speed fluid and spark physics. Progressive Culinary Fusion: All harvested components progressively merge during cooking into one unified glistening creation. Strictly NO generic cubes, NO plain plastic blocks, NO dice, NO tofu, NO wheat noodles, NO pasta, NO real grocery food, NO meat, NO pork bacon, NO tomatoes, NO onions, NO cheese slices, NO fast food, NO separate unmerged raw piles, NO on-screen text, NO subtitles, NO watermarks, NO CGI, NO 3D render, NO cartoon.`;
+      return `Aesthetic Realism: Ultra-high-definition macro craft-culinary cinema, 50mm and 85mm probe macro optics, razor-sharp focus on ${targetLabel}, vibrant high-density saturated product colors, and glistening translucent culinary glaze, f/1.8 creamy bokeh background, 60fps high-speed fluid and spark physics, crisp natural table contrast (never plasticized wood or cookware). Progressive Culinary Fusion: All harvested components progressively merge during cooking into one unified glistening creation. Strictly NO generic cubes, NO plain plastic blocks, NO scuffed dirt, NO muddy dull desaturated grime, NO dice, NO tofu, NO wheat noodles, NO pasta, NO real grocery food, NO meat, NO pork bacon, NO tomatoes, NO onions, NO cheese slices, NO fast food, NO separate unmerged raw piles, NO on-screen text, NO subtitles, NO watermarks, NO CGI, NO 3D render, NO cartoon.`;
     }
 
     const isCulinary =

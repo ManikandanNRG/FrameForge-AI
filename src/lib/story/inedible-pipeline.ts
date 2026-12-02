@@ -211,7 +211,11 @@ export function generateScenesFromTransformationDesign(
     targetRuntime: number;
     episodeNumber?: number;
     seriesTitle?: string;
-    structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+    structure?:
+      | EpisodeStructureSpec
+      | EpisodeStructurePresetId
+      | "inedible-60s-8stage"
+      | CustomEpisodeStructureInput;
     durationPolicy?: DurationPolicy;
   },
 ): InediblePipelineResult {
@@ -226,17 +230,17 @@ export function generateScenesFromTransformationDesign(
 
   const resolvedStructure = structure
     ? resolveEpisodeStructure(structure, {
-        targetRuntimeSeconds: targetRuntime,
-        durationPolicy,
-      })
+      targetRuntimeSeconds: targetRuntime,
+      durationPolicy,
+    })
     : undefined;
 
   const activeScenePlan = resolvedStructure
     ? planScenesAndClipsFromTransformation(design, {
-        targetRuntimeSeconds: targetRuntime,
-        structure: resolvedStructure,
-        durationPolicy,
-      })
+      targetRuntimeSeconds: targetRuntime,
+      structure: resolvedStructure,
+      durationPolicy,
+    })
     : design.scenePlan;
 
   const sceneDurations = allocateStageDurations(
@@ -393,8 +397,13 @@ export function generateScenesFromTransformationDesign(
   const premise = `Episode ${episodeNumber} of ${seriesTitle}: ${targetRuntime}s Transformation Pipeline (${scenes.length} Scenes · ${activeScenePlan.reduce((acc, u) => acc + u.clipUnits.length, 0)} Clip Units). Dismantled components are prepared and transformed into ${ingredientNames} and plated cleanly as ${design.dish.dishName}.`;
   const synopsis = `${formatTransformationSummaryText(design)}\n\nSafety Notice: ${design.safetyPolicy.safetyStatement}`;
 
+  const nonGloveStepTool = design.steps
+    .flatMap((s) => s.tools)
+    .map((t) => filterValidEquipmentText(t))
+    .filter((t): t is string => Boolean(t))
+    .find((t) => !/\bgloves?\b/i.test(t));
   const primaryPrepTool =
-    filterValidEquipmentText(design.steps[0]?.tools?.[0]) ||
+    nonGloveStepTool ||
     filterValidEquipmentText(design.dish.equipmentKit.prepTools.split(",")[0]) ||
     "precision disassembly tool";
   const thumbPlatterPhrase = filterValidEquipmentText(design.dish.servingPlatter);
@@ -423,7 +432,11 @@ export function generateInediblePipelineScenes(params: {
   equipmentKit?: Partial<DishEquipmentKit>;
   sceneCount?: number;
   transformationDesign?: TransformationDesign;
-  structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+  structure?:
+    | EpisodeStructureSpec
+    | EpisodeStructurePresetId
+    | "inedible-60s-8stage"
+    | CustomEpisodeStructureInput;
   durationPolicy?: DurationPolicy;
 }): InediblePipelineResult {
   const hasExplicitLegacyExpandedOverride =
@@ -490,20 +503,20 @@ export function generateInediblePipelineScenes(params: {
   const totalScenes = sceneCount
     ? Math.min(8, Math.max(5, Math.round(sceneCount)))
     : hasExplicitStructure
-    ? resolvedStructure.stages.length
-    : targetRuntime >= 55
-    ? 8
-    : targetRuntime >= 40
-    ? 6
-    : 5;
+      ? resolvedStructure.stages.length
+      : targetRuntime >= 55
+        ? 8
+        : targetRuntime >= 40
+          ? 6
+          : 5;
   const sceneDuration = Math.round(targetRuntime / totalScenes);
 
   const stageDurations: number[] =
     hasExplicitStructure && totalScenes === resolvedStructure.stages.length
       ? resolvedStructure.stages.map((st) => st.targetDurationSeconds)
       : totalScenes === resolvedStructure.stages.length
-      ? resolvedStructure.stages.map((st) => st.targetDurationSeconds)
-      : Array.from({ length: totalScenes }, (_, idx) => {
+        ? resolvedStructure.stages.map((st) => st.targetDurationSeconds)
+        : Array.from({ length: totalScenes }, (_, idx) => {
           const start = Math.round(idx * (targetRuntime / totalScenes));
           const end =
             idx === totalScenes - 1
@@ -877,11 +890,10 @@ export function generateInediblePipelineScenes(params: {
         scenes.push({
           num: sceneNum,
           heading: `INT. COOK STATION - ${isBiryani ? "LAYERED DUM POT SEAL & AROMATIC STEAM" : "UNIFIED GLAZE REDUCTION & MERGE"} ${tc.label}`,
-          action: `[${tc.start}] Grand assembly of ${targetDish} inside the ${vesselForDish} using the ${utensilDesc}: Chef rhythmically layers and folds all transformed components together — ${extraRows}. ${
-            isBiryani
-              ? "Seals the brass dum handi rim with braided foil/dough ring and lifts the heavy lid in a towering burst of fragrant steam (*WHOOSH-HISS*), revealing colorful saffron-stained layers."
-              : "Pours thick bubbling translucent glaze reduction over the layered medley, tossing vigorously until every rigid hardware texture gleams (*SSSSSHHHH*)."
-          } Extreme 45° macro depth.`,
+          action: `[${tc.start}] Grand assembly of ${targetDish} inside the ${vesselForDish} using the ${utensilDesc}: Chef rhythmically layers and folds all transformed components together — ${extraRows}. ${isBiryani
+            ? "Seals the brass dum handi rim with braided foil/dough ring and lifts the heavy lid in a towering burst of fragrant steam (*WHOOSH-HISS*), revealing colorful saffron-stained layers."
+            : "Pours thick bubbling translucent glaze reduction over the layered medley, tossing vigorously until every rigid hardware texture gleams (*SSSSSHHHH*)."
+            } Extreme 45° macro depth.`,
           shotSize: "Macro Close-Up 45-Degree",
           cameraMovement: "Rapid Dynamic Macro Pan",
           foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Thick simmering bubble (*GLOOP-GLOOP*), violent steam lid release (*WHOOSH-HISS*), crisp layered textures settling inside heavy vessel.`,
@@ -1028,58 +1040,58 @@ export function generateInediblePipelineScenes(params: {
           estimatedDurationSeconds: tc.duration,
         });
       } else if (hasExplicitStructure && !comparisonTable?.length) {
-    // Stage-driven generalized pipeline guided by explicit EpisodeStructureSpec preset or custom stages
-    const primaryTool = specs.extractionTools[0] || kit.prepTools;
-    const componentA = specs.matchedComponents[0]?.canonicalName || `${heroObject} primary core`;
-    const componentB = specs.matchedComponents[1]?.canonicalName || `${heroObject} sub-component`;
-    const targetDishLabel = dishName || `${heroObject} Surreal Feast`;
+        // Stage-driven generalized pipeline guided by explicit EpisodeStructureSpec preset or custom stages
+        const primaryTool = specs.extractionTools[0] || kit.prepTools;
+        const componentA = specs.matchedComponents[0]?.canonicalName || `${heroObject} primary core`;
+        const componentB = specs.matchedComponents[1]?.canonicalName || `${heroObject} sub-component`;
+        const targetDishLabel = dishName || `${heroObject} Surreal Feast`;
 
-    resolvedStructure.stages.forEach((bp, idx) => {
-      const tc = timecodeFor(idx);
-      const cam = stageCameraDefaults(bp.stageType);
-      const stationUpper = (bp.station || studioEnvironment).toUpperCase();
-      let action = "";
-      let foley = "";
+        resolvedStructure.stages.forEach((bp, idx) => {
+          const tc = timecodeFor(idx);
+          const cam = stageCameraDefaults(bp.stageType);
+          const stationUpper = (bp.station || studioEnvironment).toUpperCase();
+          let action = "";
+          let foley = "";
 
-      switch (bp.stageType) {
-        case "OBJECT_REVEAL":
-          action = `[${tc.start}] Black-gloved hands violently slam an authentic ${heroObject} onto the ${studioEnvironment} (*THUD*). ${bp.pacingNotes} Precision ${primaryTool} engages ${componentA}. 90% screen real estate locked in extreme close-up macro.`;
-          foley = "Binaural ASMR Foley: Heavy thud on wood (*THUD*), crisp latch snap (*SNAP-CLICK*). Pure acoustic Foley.";
-          break;
-        case "EXTRACT":
-          action = `[${tc.start}] Specialized ${kit.prepTools} unfastens and strips ${componentA} and ${componentB} from the ${heroObject} into divided copper prep trays (*CLICK-CLACK*). ${bp.pacingNotes}`;
-          foley = "Binaural ASMR Foley: Mechanical tool ratchet clicks, spring release (*TWANG*), brass tray ping.";
-          break;
-        case "TRANSFORM_PREP":
-          action = `[${tc.start}] On the ${bp.station}, Damascus cleaver and box grater shave ${componentA} and ${componentB} into culinary ribbons and cubes, coated cleanly in glossy rosin emulsion (*thwack-thwack*). ${bp.pacingNotes}`;
-          foley = "Binaural ASMR Foley: Rapid staccato blade chops (*thwack-thwack*), box grater rasp (*shrrr*), wet glaze coat.";
-          break;
-        case "COOK_SPECTACLE":
-          action = `[${tc.start}] Inside the ${kit.mainCookingVessel} (with ${kit.searingVessel} heat), gloved hands sear ${componentA} and glaze ${componentB} in foaming bubbling oil using ${kit.utensils} (*TZZZZZZZZ*). ${bp.pacingNotes}`;
-          foley = "Binaural ASMR Foley: Explosive foaming sear (*TZZZZZZZZ*), bubbling masala glaze (*GLOOP-GLOOP*).";
-          break;
-        case "ASSEMBLE_PLATE":
-          action = `[${tc.start}] Gloved hands slide the steaming ${targetDishLabel} onto ${kit.servingPlatter}, pouring thick golden reduction glaze over the ${heroObject} creation (*SHHH-SLIDE*). ${bp.pacingNotes}`;
-          foley = "Binaural ASMR Foley: Utensil platter transfer (*SHHH-SLIDE*), crisp metallic chime, simmering sauce drizzle.";
-          break;
-        case "FINAL_REVEAL":
-        default:
-          action = `[${tc.start}] Extreme macro pull of plated ${targetDishLabel} on ${kit.servingPlatter} flanked by raw intact ${heroObject} proof. Camera tilts up to [@TheShadowAlchemist] flashing a sharp, confident thumbs-up. Conceptual artwork & ASMR only — zero eating or biting.`;
-          foley = "Binaural ASMR Foley: Tactile macro pull, crisp crust settle, gentle exhaled steam, clean silent end frame.";
-          break;
-      }
+          switch (bp.stageType) {
+            case "OBJECT_REVEAL":
+              action = `[${tc.start}] Black-gloved hands violently slam an authentic ${heroObject} onto the ${studioEnvironment} (*THUD*). ${bp.pacingNotes} Precision ${primaryTool} engages ${componentA}. 90% screen real estate locked in extreme close-up macro.`;
+              foley = "Binaural ASMR Foley: Heavy thud on wood (*THUD*), crisp latch snap (*SNAP-CLICK*). Pure acoustic Foley.";
+              break;
+            case "EXTRACT":
+              action = `[${tc.start}] Specialized ${kit.prepTools} unfastens and strips ${componentA} and ${componentB} from the ${heroObject} into divided copper prep trays (*CLICK-CLACK*). ${bp.pacingNotes}`;
+              foley = "Binaural ASMR Foley: Mechanical tool ratchet clicks, spring release (*TWANG*), brass tray ping.";
+              break;
+            case "TRANSFORM_PREP":
+              action = `[${tc.start}] On the ${bp.station}, Damascus cleaver and box grater shave ${componentA} and ${componentB} into culinary ribbons and cubes, coated cleanly in glossy rosin emulsion (*thwack-thwack*). ${bp.pacingNotes}`;
+              foley = "Binaural ASMR Foley: Rapid staccato blade chops (*thwack-thwack*), box grater rasp (*shrrr*), wet glaze coat.";
+              break;
+            case "COOK_SPECTACLE":
+              action = `[${tc.start}] Inside the ${kit.mainCookingVessel} (with ${kit.searingVessel} heat), gloved hands sear ${componentA} and glaze ${componentB} in foaming bubbling oil using ${kit.utensils} (*TZZZZZZZZ*). ${bp.pacingNotes}`;
+              foley = "Binaural ASMR Foley: Explosive foaming sear (*TZZZZZZZZ*), bubbling masala glaze (*GLOOP-GLOOP*).";
+              break;
+            case "ASSEMBLE_PLATE":
+              action = `[${tc.start}] Gloved hands slide the steaming ${targetDishLabel} onto ${kit.servingPlatter}, pouring thick golden reduction glaze over the ${heroObject} creation (*SHHH-SLIDE*). ${bp.pacingNotes}`;
+              foley = "Binaural ASMR Foley: Utensil platter transfer (*SHHH-SLIDE*), crisp metallic chime, simmering sauce drizzle.";
+              break;
+            case "FINAL_REVEAL":
+            default:
+              action = `[${tc.start}] Extreme macro pull of plated ${targetDishLabel} on ${kit.servingPlatter} flanked by raw intact ${heroObject} proof. Camera tilts up to [@TheShadowAlchemist] flashing a sharp, confident thumbs-up. Conceptual artwork & ASMR only — zero eating or biting.`;
+              foley = "Binaural ASMR Foley: Tactile macro pull, crisp crust settle, gentle exhaled steam, clean silent end frame.";
+              break;
+          }
 
-      scenes.push({
-        num: idx + 1,
-        heading: `INT. ${stationUpper} - ${bp.label.toUpperCase()} ${tc.label}`,
-        action,
-        shotSize: cam.shotSize,
-        cameraMovement: cam.cameraMovement,
-        foley,
-        estimatedDurationSeconds: tc.duration,
-      });
-    });
-  } else {
+          scenes.push({
+            num: idx + 1,
+            heading: `INT. ${stationUpper} - ${bp.label.toUpperCase()} ${tc.label}`,
+            action,
+            shotSize: cam.shotSize,
+            cameraMovement: cam.cameraMovement,
+            foley,
+            estimatedDurationSeconds: tc.duration,
+          });
+        });
+      } else {
         // Stage 4B: Climax Crunch Pull & Thumbs-Up
         scenes.push({
           num: sceneNum,

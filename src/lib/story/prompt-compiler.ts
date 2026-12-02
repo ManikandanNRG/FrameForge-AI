@@ -13,6 +13,7 @@ import {
   resolveObjectComponentSpecs,
   type DetectedEntities,
 } from "./world-engine";
+import { resolveDishEquipmentKit, type DishEquipmentKit } from "./inedible-pipeline";
 
 export interface CompilePromptOptions {
   actionDescription: string;
@@ -98,7 +99,7 @@ export function resolveBrightCulinaryEnvironment(env?: string | null): string {
   return trimmed;
 }
 
-export type CulinaryStation = 
+export type CulinaryStation =
   | "RAPID_HOOK"
   | "OBJECT_SOURCING"
   | "TOOL_DISASSEMBLY"
@@ -172,13 +173,13 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
 
   // 4. Liquid Pour / Marinade (Rosin flux, oil drizzle, sauce dropper, glaze)
   if (/\b(pour(?:s|ing)?|marinade|marinating|flux|dropper|drizzl(?:e|ing)|glaz(?:e|ing)|bottle of)\b/i.test(lower) &&
-      !/\b(chopping|cleaver|dicing|toss(?:ing)?|wok|flame|tadka)\b/i.test(lower)) {
+    !/\b(chopping|cleaver|dicing|toss(?:ing)?|wok|flame|tadka)\b/i.test(lower)) {
     return "LIQUID_MARINADE";
   }
 
   // 5. Object Sourcing / Salvage (Shelf, rack, e-waste, unboxing, cable snap, grabbing raw object, crate dump)
   if (/\b(shelf|shelves|scrapyard|storage|reach(?:es)? up|rip(?:s|ping)? free|salvage|salvaging|unboxing|unplugs?|disconnect|retriev(?:e|ing)|grab(?:s|bing)? from|cable snaps?|crate dump|crate|dumps? \d+)\b/i.test(lower) &&
-      !/\b(chopping|cleaver|dicing|knife|wok|burner|flame|sear)\b/i.test(lower)) {
+    !/\b(chopping|cleaver|dicing|knife|wok|burner|flame|sear)\b/i.test(lower)) {
     return "OBJECT_SOURCING";
   }
 
@@ -191,7 +192,7 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
 
   // 7. Manual Structural Fracture (Snapping board/frame with hands/palm across edge)
   if (/\b(snap(?:s|ping)? (?:the )?(?:board|chassis|frame|body)|fractur(?:e|ing)|crack(?:s|ing)? in two|breaks? in half|palm strike|bends? and snaps?)\b/i.test(lower) &&
-      !/\b(knife|cleaver|blade|chop|dicing)\b/i.test(lower)) {
+    !/\b(knife|cleaver|blade|chop|dicing)\b/i.test(lower)) {
     return "MANUAL_FRACTURE";
   }
 
@@ -396,7 +397,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   let dynamicPeriodDirective = "";
 
   if (isInedibleCooking) {
-    dynamicStyleDirective = `Ultra-high-definition macro craft-culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight f/2.4 depth of field, glistening translucent culinary glaze, authentic physical textures of ${heroTargetName}, bright 5600K high-key daylight studio illumination with even softbox fill, vibrant true-to-life surface colors, zero dark murky shadows, crystal-clear object separation, 60fps high-speed fluid and spark physics, high-speed robotic motion control cinematography (Bolt cinema arm / motorized linear rail slider), strictly linear constant-velocity tracking and probe push-ins, zero handheld camera shake`;
+    dynamicStyleDirective = `Ultra-high-definition macro craft-culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight f/2.4 depth of field, glistening translucent culinary glaze, vibrant high-density saturated product colors on ${heroTargetName} with appetizing glossy contrast (natural matte/grain realism on wooden boards and steel tools, never artificial plasticized cookware), bright 5600K high-key daylight studio illumination with even softbox fill, zero dark murky shadows, crystal-clear object separation, brisk 4X speed-ramped timelapse transitions across sequential action beats, high-speed robotic motion control cinematography (Bolt cinema arm / motorized linear rail slider), strictly linear constant-velocity tracking and probe push-ins, zero handheld camera shake`;
     dynamicPeriodDirective = isLegacyRigidTarget
       ? `- Inedible Craft-Culinary Continuity: Maintain 100% physical material integrity of ${heroTargetName}. Components must retain their authentic material shape, contours, labels, and textures; strictly PROHIBIT dissolving into generic cubes or dice. Plated dish must be composed 80% of authentic components of ${heroTargetName}, strictly not disguised as wheat noodles or grocery food.${heroPropLock ? ` Locked Prop DNA: ${heroPropLock}.` : ""}`
       : `- Inedible Craft-Culinary Continuity (Stage-Aware Progressive Transformation): ${heroTargetName} remains physically recognizable during opening and dismantling, then undergoes tangible culinary-inspired preparation (chopped, crushed, shaved, seared, melted, tempered, caramelized, or whisked) into a unified conceptual creation without unrelated fresh grocery salads or generic restaurant plates.${heroPropLock ? ` Active Stage Focus: ${heroPropLock}.` : ""}`;
@@ -450,8 +451,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const orientationLabel = isPortrait
     ? "9:16 Vertical / Portrait (1080x1920) - Mobile Fullscreen"
     : isSquare
-    ? "1:1 Square (1080x1080)"
-    : "16:9 Landscape (1920x1080) - Cinematic Film";
+      ? "1:1 Square (1080x1080)"
+      : "16:9 Landscape (1920x1080) - Cinematic Film";
   const framingDesc = isPortrait ? "9:16 vertical mobile portrait" : "16:9 widescreen cinematic";
 
   const shotFraming = shotSize
@@ -930,6 +931,20 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       "licking"
     );
 
+    const wantsWeatheredPatina = /\b(rusty|muddy|dirty|distressed|scuffed|tarnished|stained)\b/i.test(
+      `${heroTargetName} ${sourceIdea || ""}`,
+    );
+    if (!wantsWeatheredPatina) {
+      negativeList.push(
+        "scuffed surface",
+        "muddy grime",
+        "dirty stains",
+        "washed-out dull color",
+        "desaturated muddy tones",
+        "plasticized cutting board"
+      );
+    }
+
     // Character identity & anatomy locks
     negativeList.push(
       "different actor",
@@ -1171,8 +1186,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isPureAsmr
       ? `- Constraints & Audio: Pure visual culinary cinema & pristine binaural ASMR sound design. Strictly NO spoken words, NO voiceover, NO lip movement, and NO background music.`
       : isAnimated
-      ? `- Constraints & Audio: High quality animated feature film visual style; expressive lively animation; natural lip synchronization; maintain exact locked character design, wardrobe, and clothing; avoid live-action realism, photorealistic humans, dark gritty tones, jittery camera motion, blur; no generated subtitles or on-screen text overlays.`
-      : `- Constraints & Negative Directives: Only the active speaking character moves their lips; accurate natural ${lang} lip synchronization; maintain exact locked character face, wardrobe, and clothing; avoid 3D render, CGI, cartoon, anime, plastic skin, morphing, multiple limbs, distorted hands, modern western faces, jittery camera motion, blur; no generated subtitles or on-screen text overlays.`,
+        ? `- Constraints & Audio: High quality animated feature film visual style; expressive lively animation; natural lip synchronization; maintain exact locked character design, wardrobe, and clothing; avoid live-action realism, photorealistic humans, dark gritty tones, jittery camera motion, blur; no generated subtitles or on-screen text overlays.`
+        : `- Constraints & Negative Directives: Only the active speaking character moves their lips; accurate natural ${lang} lip synchronization; maintain exact locked character face, wardrobe, and clothing; avoid 3D render, CGI, cartoon, anime, plastic skin, morphing, multiple limbs, distorted hands, modern western faces, jittery camera motion, blur; no generated subtitles or on-screen text overlays.`,
     `- ${UNIVERSAL_PHYSICAL_LAWS.SKELETAL_ALIGNMENT}`,
     `- ${UNIVERSAL_PHYSICAL_LAWS.SPATIAL_DEPTH_SEPARATION}`,
   ];
@@ -1244,34 +1259,34 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const klingSceneType = isInedibleCooking
     ? `An ultra-photorealistic macro technical-culinary ASMR ${framingDesc} scene.`
     : isCulinary
-    ? `An ultra-photorealistic macro culinary ASMR ${framingDesc} cooking scene.`
-    : isVintage
-    ? `An authentic 1900s vintage 35mm archival ${framingDesc} film scene.`
-    : isGhibli
-    ? `An enchanting Studio Ghibli hand-painted anime ${framingDesc} animation scene.`
-    : isCartoon
-    ? `A playful, colorful 2D cartoon ${framingDesc} animation scene.`
-    : is3DAnim
-    ? `A vibrant 3D animated ${framingDesc} feature scene.`
-    : isAnime
-    ? `A cinematic anime ${framingDesc} scene.`
-    : `A cinematic ${qualityDescriptor} ${framingDesc} film scene.`;
+      ? `An ultra-photorealistic macro culinary ASMR ${framingDesc} cooking scene.`
+      : isVintage
+        ? `An authentic 1900s vintage 35mm archival ${framingDesc} film scene.`
+        : isGhibli
+          ? `An enchanting Studio Ghibli hand-painted anime ${framingDesc} animation scene.`
+          : isCartoon
+            ? `A playful, colorful 2D cartoon ${framingDesc} animation scene.`
+            : is3DAnim
+              ? `A vibrant 3D animated ${framingDesc} feature scene.`
+              : isAnime
+                ? `A cinematic anime ${framingDesc} scene.`
+                : `A cinematic ${qualityDescriptor} ${framingDesc} film scene.`;
 
   const klingAesthetics = isCulinary
     ? `Aesthetics: Ultra-high-definition macro food cinema, 85mm probe macro lens, f/2.4 crisp depth of field, bright 5600K high-visibility daylight exposure, vivid natural color separation, glistening natural oils, 60fps fluid dynamics, appetizing sizzling textures, zero dark room shadows.`
     : isVintage
-    ? `Aesthetics: Authentic 1900s archival 35mm film aesthetic, subtle cellulose film grain, warm sepia and muted earth tones, soft optical lens halation, natural textile cloth physics, historical period authenticity.`
-    : isGhibli
-    ? `Aesthetics: Studio Ghibli hand-painted aesthetic, lush watercolor nature backgrounds, Hayao Miyazaki visual magic, expressive hand-drawn 24fps keyframe animation, warm joyful atmosphere.`
-    : isCartoon
-    ? `Aesthetics: Playful 2D cartoon animation, bright child-friendly colors, bouncy cheerful physics.`
-    : is3DAnim
-    ? `Aesthetics: 3D feature animation render, soft global illumination, vibrant playful character animation.`
-    : isAnime
-    ? `Aesthetics: Japanese anime feature animation aesthetic, expressive keyframe motion, cinematic lighting.`
-    : hasRealCharacter
-    ? `Aesthetics: Photorealistic 1080p cinema footage, authentic human skin pores with subtle perspiration, natural textile cloth physics, grounded realism, shallow depth of field.`
-    : `Aesthetics: Photorealistic 1080p cinema footage, natural organic textures, grounded realism, neutral film grain, shallow depth of field.`;
+      ? `Aesthetics: Authentic 1900s archival 35mm film aesthetic, subtle cellulose film grain, warm sepia and muted earth tones, soft optical lens halation, natural textile cloth physics, historical period authenticity.`
+      : isGhibli
+        ? `Aesthetics: Studio Ghibli hand-painted aesthetic, lush watercolor nature backgrounds, Hayao Miyazaki visual magic, expressive hand-drawn 24fps keyframe animation, warm joyful atmosphere.`
+        : isCartoon
+          ? `Aesthetics: Playful 2D cartoon animation, bright child-friendly colors, bouncy cheerful physics.`
+          : is3DAnim
+            ? `Aesthetics: 3D feature animation render, soft global illumination, vibrant playful character animation.`
+            : isAnime
+              ? `Aesthetics: Japanese anime feature animation aesthetic, expressive keyframe motion, cinematic lighting.`
+              : hasRealCharacter
+                ? `Aesthetics: Photorealistic 1080p cinema footage, authentic human skin pores with subtle perspiration, natural textile cloth physics, grounded realism, shallow depth of field.`
+                : `Aesthetics: Photorealistic 1080p cinema footage, natural organic textures, grounded realism, neutral film grain, shallow depth of field.`;
 
   const klingPrompt = [
     klingSceneType,
@@ -1284,8 +1299,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isPureAsmr
       ? `Audio Pace: Pure binaural ASMR culinary Foley — HIGH-VOLUME CLOSE-MIC (peaking at -1dB, loud crisp knife chops, roaring oil sizzle, liquid pour, violent steam hiss). Audio mixed LOUD and punchy with high acoustic presence, zero quiet ambient lull, strictly no dialogue or background music.`
       : hasDialogue
-      ? `Dialogue & Lip Sync: ${charName} actively speaks dialogue with realistic, perfectly synchronized ${lang} lip movements and expressive facial animation.`
-      : `Audio Pace: Pure visual cinema action and environmental Foley, no spoken character dialogue.`,
+        ? `Dialogue & Lip Sync: ${charName} actively speaks dialogue with realistic, perfectly synchronized ${lang} lip movements and expressive facial animation.`
+        : `Audio Pace: Pure visual cinema action and environmental Foley, no spoken character dialogue.`,
     entities.hasVehicleOrMount
       ? `Vehicular Invariant: Draft animals must be hitched strictly and exclusively to the front yoke facing forward; no animals at the rear.`
       : null,
@@ -1304,62 +1319,62 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const fluxStillOpening = isInedibleCooking
     ? `A breathtaking macro technical-culinary photography still, ${shotFraming}.`
     : isCulinary
-    ? `A breathtaking macro culinary food photography still, ${shotFraming}.`
-    : isVintage
-    ? `An authentic 1900s vintage 35mm archival film still, ${shotFraming}.`
-    : isGhibli
-    ? `A breathtaking Studio Ghibli style hand-painted anime still, ${shotFraming}.`
-    : isCartoon
-    ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
-    : is3DAnim
-    ? `A stunning Pixar-quality 3D animated film still, ${shotFraming}.`
-    : isStopMotion
-    ? `A breathtaking handcrafted stop-motion clay animation still, ${shotFraming}.`
-    : isComic
-    ? `A striking graphic novel comic-book illustration still, ${shotFraming}.`
-    : isWatercolor
-    ? `A delicate luminous hand-painted watercolor illustration still, ${shotFraming}.`
-    : isFantasy
-    ? `An epic cinematic fantasy concept art still, ${shotFraming}.`
-    : isCommercial
-    ? `A crisp high-end commercial advertising film still, ${shotFraming}.`
-    : isAnime
-    ? `A stunning cinematic anime film still, ${shotFraming}.`
-    : `A breathtaking 1080p cinematic documentary film still, ${shotFraming}.`;
+      ? `A breathtaking macro culinary food photography still, ${shotFraming}.`
+      : isVintage
+        ? `An authentic 1900s vintage 35mm archival film still, ${shotFraming}.`
+        : isGhibli
+          ? `A breathtaking Studio Ghibli style hand-painted anime still, ${shotFraming}.`
+          : isCartoon
+            ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
+            : is3DAnim
+              ? `A stunning Pixar-quality 3D animated film still, ${shotFraming}.`
+              : isStopMotion
+                ? `A breathtaking handcrafted stop-motion clay animation still, ${shotFraming}.`
+                : isComic
+                  ? `A striking graphic novel comic-book illustration still, ${shotFraming}.`
+                  : isWatercolor
+                    ? `A delicate luminous hand-painted watercolor illustration still, ${shotFraming}.`
+                    : isFantasy
+                      ? `An epic cinematic fantasy concept art still, ${shotFraming}.`
+                      : isCommercial
+                        ? `A crisp high-end commercial advertising film still, ${shotFraming}.`
+                        : isAnime
+                          ? `A stunning cinematic anime film still, ${shotFraming}.`
+                          : `A breathtaking 1080p cinematic documentary film still, ${shotFraming}.`;
 
   const fluxCinematography = isInedibleCooking
     ? isSoapTarget
       ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on dense unbranded soap bar textures, crisp manufactured edges, paper-thin translucent curly ribbon shavings, glistening golden oil reflections, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
       : isBulbTarget
-      ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vintage amber Edison glass, glowing incandescent spiral tungsten filaments, vibrant multi-colored jewel glass serial rice bulbs, bubbling golden kadai oil reflections, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
-      : isStoneTarget
-      ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on crystalline white quartz facet planes, rough granite textures, silky pure white mineral flour, and continuous translucent silica noodle threads, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
-      : isDessertOrConfectionery
-      ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on dismantling hardware grain transitioning into mirror-gloss tempered dark chocolate, cocoa powder micro-texture, caramel crisp shards, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
-      : `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on authentic physical hardware components, machined contours, and tactile culinary glazes, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}${isElectronicsRosinTarget ? ", glistening translucent rosin flux glaze" : ""}.`
+        ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vintage amber Edison glass, glowing incandescent spiral tungsten filaments, vibrant multi-colored jewel glass serial rice bulbs, bubbling golden kadai oil reflections, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
+        : isStoneTarget
+          ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on crystalline white quartz facet planes, rough granite textures, silky pure white mineral flour, and continuous translucent silica noodle threads, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
+          : isDessertOrConfectionery
+            ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vibrant dismantling hardware grain transitioning into mirror-gloss tempered dark chocolate, cocoa powder micro-texture, caramel crisp shards, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
+            : `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vibrant high-density hero material colors, machined contours, and glossy culinary glazes over clean natural workstation surfaces (never plasticized wood or dull muddy finishes), crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}${isElectronicsRosinTarget ? ", glistening translucent rosin flux glaze" : ""}.`
     : isCulinary
-    ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on active ingredient and cutting edge, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}, appetizing natural food glistening.`
-    : isVintage
-    ? `Cinematography: Shot on early 20th-century vintage 35mm prime lens, authentic cellulose film grain, soft warm sepia and muted earth tones, period-accurate natural daylight, gentle optical bloom, authentic hand-spun khadi textile weave.`
-    : isGhibli
-    ? `Art Direction: Hand-painted Studio Ghibli background art, lush watercolor meadows, vibrant painted skies, whimsical soft lighting, Hayao Miyazaki aesthetic, warm nostalgic colors.`
-    : isCartoon
-    ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
-    : is3DAnim
-    ? `Art Direction: 3D feature animation render, soft ambient occlusion, warm golden sunlight, playful stylized character textures.`
-    : isStopMotion
-    ? `Art Direction: Handcrafted clay animation armature, subtle physical thumbprints and tactile clay textures, miniature studio spotlighting, shallow macro depth of field.`
-    : isComic
-    ? `Art Direction: High-contrast ink line art, rich halftone dot printing patterns, dynamic dramatic cross-hatching, vibrant primary comic palette.`
-    : isWatercolor
-    ? `Art Direction: Luminous watercolor on cold-press textured cotton paper, soft bleeding washes, transparent pigment layers, delicate pencil outlines.`
-    : isFantasy
-    ? `Art Direction: Epic fantasy matte painting, sweeping volumetric atmospheric lighting, majestic scale, ethereal god-rays, mythical production design.`
-    : isCommercial
-    ? `Cinematography: Shot on Arri Alexa 65mm sensor, pristine studio lighting, vibrant commercial color grade, razor-sharp focus.`
-    : hasRealCharacter
-    ? `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, authentic human skin pores, Kodak Portra 400 film grain, 24fps motion blur, realistic cloth textile folds.`
-    : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
+      ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on active ingredient and cutting edge, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}, appetizing natural food glistening.`
+      : isVintage
+        ? `Cinematography: Shot on early 20th-century vintage 35mm prime lens, authentic cellulose film grain, soft warm sepia and muted earth tones, period-accurate natural daylight, gentle optical bloom, authentic hand-spun khadi textile weave.`
+        : isGhibli
+          ? `Art Direction: Hand-painted Studio Ghibli background art, lush watercolor meadows, vibrant painted skies, whimsical soft lighting, Hayao Miyazaki aesthetic, warm nostalgic colors.`
+          : isCartoon
+            ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
+            : is3DAnim
+              ? `Art Direction: 3D feature animation render, soft ambient occlusion, warm golden sunlight, playful stylized character textures.`
+              : isStopMotion
+                ? `Art Direction: Handcrafted clay animation armature, subtle physical thumbprints and tactile clay textures, miniature studio spotlighting, shallow macro depth of field.`
+                : isComic
+                  ? `Art Direction: High-contrast ink line art, rich halftone dot printing patterns, dynamic dramatic cross-hatching, vibrant primary comic palette.`
+                  : isWatercolor
+                    ? `Art Direction: Luminous watercolor on cold-press textured cotton paper, soft bleeding washes, transparent pigment layers, delicate pencil outlines.`
+                    : isFantasy
+                      ? `Art Direction: Epic fantasy matte painting, sweeping volumetric atmospheric lighting, majestic scale, ethereal god-rays, mythical production design.`
+                      : isCommercial
+                        ? `Cinematography: Shot on Arri Alexa 65mm sensor, pristine studio lighting, vibrant commercial color grade, razor-sharp focus.`
+                        : hasRealCharacter
+                          ? `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, authentic human skin pores, Kodak Portra 400 film grain, 24fps motion blur, realistic cloth textile folds.`
+                          : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
 
   const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
 
@@ -1404,67 +1419,67 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const fluxAesthetics = isInedibleCooking
     ? (() => {
-        if (isSoapTarget) {
-          if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
-            return `Strict Aesthetics: Authentic transformed physical soap materials (80% visibly identifiable soap components in culinary street format). INEDIBLE ILLUSION & SOAP MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine whole raw unbranded soap bars rest on the bright natural golden-oak table crowned with delicate frothy white soap lather bubbles and scattered marigold flower petals (a rectangular translucent ultramarine-blue laundry bar, a glowing radiant ruby-red glycerine bar, and a round green herbal soap cake) establishing indisputable visual proof of the raw inedible source materials. Plated generously across the giant vibrant green banana leaf, the glistening inedible soap kothu parotta fills the center: paper-thin translucent ivory soap ribbon curls, distinct vibrant seared ultramarine-blue laundry cubes, glowing glassy translucent ruby-red glycerine gems, and bright emerald-green herbal soap rings all tossed together in a shimmering amber glycerin glaze with delicate frothy iridescent soap lather micro-bubbles along the edges. Accompanied by three brass bowls of glossy white whipped shaving-foam raita dotted with ruby gems, bubbling golden glycerin salna, and crispy golden dried loofah shreds. Strictly NO real cooked chicken, NO shredded meat, NO real wheat flour, NO ordinary brown food, NO dull brown meat piles, NO triangle pyramid cones, NO stiff geometric pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
-            return `Strict Aesthetics: Authentic intact physical bars of unbranded commercial laundry washing blocks and bath soaps in wholesale market volume (bright natural timber crates, vibrant unbranded colors: ultramarine blue, carbolic yellow, brick red, white grooved, translucent ruby and emerald). Bright natural-oak prep counter under crisp 5600K high-visibility daylight. Heavy carbon-steel cleaver split with crystalline shards. Strictly NO cooking stoves, NO black iron tawa, NO scrapers on tawa, NO domestic cookware, NO small frying pans, NO kothu pounding on tawa, NO food, NO meat, NO generic cubes, NO triangle pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "BOARD_PREP" || station === "CULINARY_CUTTING") {
-            return `Strict Aesthetics: Traditional Japanese wood hand plane vigorously peeling voluminous mountain of paper-thin translucent curly soap ribbons, and sharp cleaver dicing red soap into ruby onion gems and slicing green loofah into emerald rings on a bright natural light-oak butcher block. Ingredients separated into polished brass katori bowls. Strictly NO cooking stoves, NO black iron tawa, NO scrapers on tawa, NO domestic frying pans, NO generic plastic cubes, NO meat, NO poultry, NO triangle pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          return `Strict Aesthetics: Authentic physical material textures of unbranded commercial laundry washing bars and translucent bath soaps. STREET COOKING REALISM & KOTHU MINCING: Ingredients are actively cooked and spread wide across the flat 3-foot circular black iron tawa. Through furious rhythmic pounding of dual hand steel kothu blades, the ribbons, yellow chunks, and blue/ruby/emerald pieces are crushed, chopped down, minced, and softened into hot, steaming, moist, fluffy, finely shredded street kothu parotta texture while retaining their distinct waxy colors and translucent jewel clarity. Steam billowing, bubbling oil. Strictly NO triangle shapes, NO pyramids, NO geometric cones, NO rigid conical mounds, NO identical triangle piles, NO real cooked chicken, NO brown meat, NO brown food, NO brand logos, NO on-screen text, NO brand names, NO domestic cookware, NO small frying pans, NO tiny portions, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-        }
-        if (isBulbTarget) {
-          if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
-            return `Strict Aesthetics: Authentic transformed physical light bulb and festive serial light materials (80% visibly identifiable bulb components in iconic Indian street food format). INEDIBLE ILLUSION & BULB MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine intact raw vintage Edison bulbs with visible spiral tungsten filaments and a tangled glowing garland of multi-colored festival serial fairy lights rest on the bright natural golden-oak table, establishing indisputable visual proof of the raw inedible source materials. Plated across a vibrant green banana leaf on the brass thali are three piping-hot, blistered golden triangular samosas; one samosa is shattered open down the center, revealing its steaming interior packed with tangled incandescent spiral tungsten coils, glowing jewel-like red, green, and yellow serial rice bulbs, and miniature brass contact pins nestled like aromatic spices. Accompanied by two polished brass katoris of glowing emerald mint chutney and ruby tamarind glaze. Steam gently billowing. Strictly NO real cooked potatoes, NO real grocery peas, NO soap, NO lather, NO bubbles, NO dull brown food, NO brand logos, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
-            return `Strict Aesthetics: Authentic intact physical vintage amber glass Edison light bulbs with brass screw bases and vibrant tangled strings of multi-colored festival serial rice bulbs (ruby red, emerald green, warm amber yellow). Heavy mirror-polished brass engineer's ball-peen hammer striking a brass socket with sparking tungsten filaments and brass screws scattering across the clean brushed steel workbench, alongside raw samosa pastry dough and a heavy rolling pin. PRE-COOKING RAW SOURCING STAGE ONLY: Strictly NO frying ladles, NO skimmer spoons, NO cooking stoves, NO boiling oil, NO frying pans, NO deep-frying kadai, NO meat cleavers, NO kitchen knives, NO domestic cookware, NO overhead suspended excavator buckets directly above chef's head, NO soap, NO plastic toys, NO food, NO meat, NO grocery vegetables, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "BOARD_PREP" || station === "CULINARY_CUTTING") {
-            return `Strict Aesthetics: Authentic physical materials of vintage Edison bulbs and multi-colored festival serial lights. Wire shears snipping colorful serial bulbs into clusters, brass pestle crushing amber glass and tungsten filament springs into textured filling, and folded triangular pastry samosa cones packed with glowing bulbs on a bright natural light-oak wooden butcher block. Ingredients separated into polished brass katori bowls. Strictly NO soap, NO domestic frying pans, NO real grocery food, NO meat, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          return `Strict Aesthetics: Authentic physical materials of vintage Edison bulbs, glowing tungsten coils, and multi-colored festival serial lights. Deep-frying inside a massive 3-foot cast-iron Indian street halwai kadai filled with violent bubbling golden oil, with perforated brass jhara skimmer. Distinct glowing filaments visible through blistered golden triangular samosa pastry pockets. Billowing steam and sizzling bubbles. Strictly NO soap, NO domestic frying pans, NO real grocery potatoes, NO meat, NO brand logos, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-        }
-        if (isStoneTarget) {
-          if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
-            return `Strict Aesthetics: Authentic transformed physical quartz and granite materials (80% visibly identifiable crystalline mineral noodle components in iconic South Indian / Asian steamed noodle format). INEDIBLE ILLUSION & STONE MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine uncut raw white quartz crystals and rough river granite cobbles rest on the bright natural golden-oak counter, establishing indisputable visual proof of the raw mineral source materials. Plated across a fresh vibrant green banana leaf on the brass thali are two steaming, feathery Idiyappam noodle nests made of continuous, glistening, TRANSLUCENT OPTICAL-QUARTZ SILICA GLASS THREADS with visible internal light refraction (strictly NOT opaque grocery white noodles). Accompanied by two polished brass katoris: one filled with pearly liquid silica mineral glaze, one with glowing amber mineral kurma packed with faceted raw gemstone crystal cubes (ruby, emerald, and amethyst gems). Delicate wisps of culinary steam curl upward. Black-gloved hands lift a feathery cloud of translucent light-refracting silica noodles with brass chopsticks. Strictly NO opaque white grocery rice noodles, NO instant ramen cakes, NO wheat pasta, NO real grocery food, NO meat, NO chicken, NO brown vegetable curry, NO diced potatoes, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
-            return `Strict Aesthetics: Authentic intact physical raw white quartz crystal boulders and rough granite quarry stones. Sledghammer striking raw quartz with golden sparks on heavy anvil block, with vintage vertical brass flywheel Idiyappam extruder and whistling steamer pot staged in the scene. PRE-COOKING RAW SOURCING STAGE ONLY: Strictly NO frying ladles, NO oil pouring, NO cooking stoves, NO boiling oil, NO frying pans, NO deep-frying kadai, NO kitchen knives, NO small domestic tools, NO yellow egg noodles, NO food, NO meat, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          if (station === "BOARD_PREP" || station === "CULINARY_CUTTING" || station === "KITCHEN_MACHINERY") {
-            return `Strict Aesthetics: Authentic physical materials of white quartz and granite. Colossal industrial edge-runner mill with twin 4-foot solid granite roller wheels pulverizing quartz chunks into sparkling crystalline silica mineral flour with glittering facet dust, and warm dough kneading on a massive Carrara marble slab into a semi-translucent crystalline mineral dough paste embedded with micro-quartz crystal shards and glassy flecks. Strictly NO domestic blenders, NO frying pans, NO oil pouring, NO meat, NO grocery flour, NO opaque white bakery dough, NO bread dough, NO pizza dough, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-          }
-          return `Strict Aesthetics: Authentic physical materials of quartz mineral dough and extruded silica noodle threads. Machine Lock: strictly identical vintage industrial solid cast-brass VERTICAL extruder press standing upright on the bench, with polished central vertical brass chamber, a large 2-foot brass spoke flywheel mounted on the right side, and a bottom circular bronze die discharging vertically downward onto an emerald banana leaf. Extruding hundreds of ultra-fine, continuous, TRANSLUCENT CRYSTALLINE SILICA-QUARTZ GLASS NOODLE THREADS that sparkle and refract light like optical fiber cables. Tiered perforated brass steamer pot with high-pressure whistling steam activating internal quartz luminescence. Strictly NO horizontal lathe press, NO overhead ceiling screw column, NO opaque white grocery rice noodles, NO edible wheat pasta, NO yellow egg noodles, NO frying oil, NO kadai, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
-        }
+      if (isSoapTarget) {
         if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
-          return isLegacyRigidTarget
-            ? `Strict Aesthetics: Authentic physical components of ${heroTargetName} preserving genuine contours, surface grain, and material textures. Plated dish shows 80% authentic transformed pieces of ${heroTargetName} glistening with rich culinary glaze on a high-contrast serving platter; photorealistic editorial craft photography, clean frame with no text or watermarks.`
-            : `Strict Aesthetics: Unified surreal culinary showcase crafted progressively from ${heroTargetName} — cohesive sculpted edible-style textures${isDessertOrConfectionery ? " (tempered dark chocolate gloss, crisp wafer ribs, caramelized nibs)" : " (glistening seared glaze and rich roasted crunch)"} arranged with a small intact raw proof piece of ${heroTargetName} alongside for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
+          return `Strict Aesthetics: Authentic transformed physical soap materials (80% visibly identifiable soap components in culinary street format). INEDIBLE ILLUSION & SOAP MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine whole raw unbranded soap bars rest on the bright natural golden-oak table crowned with delicate frothy white soap lather bubbles and scattered marigold flower petals (a rectangular translucent ultramarine-blue laundry bar, a glowing radiant ruby-red glycerine bar, and a round green herbal soap cake) establishing indisputable visual proof of the raw inedible source materials. Plated generously across the giant vibrant green banana leaf, the glistening inedible soap kothu parotta fills the center: paper-thin translucent ivory soap ribbon curls, distinct vibrant seared ultramarine-blue laundry cubes, glowing glassy translucent ruby-red glycerine gems, and bright emerald-green herbal soap rings all tossed together in a shimmering amber glycerin glaze with delicate frothy iridescent soap lather micro-bubbles along the edges. Accompanied by three brass bowls of glossy white whipped shaving-foam raita dotted with ruby gems, bubbling golden glycerin salna, and crispy golden dried loofah shreds. Strictly NO real cooked chicken, NO shredded meat, NO real wheat flour, NO ordinary brown food, NO dull brown meat piles, NO triangle pyramid cones, NO stiff geometric pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
         }
-        if (station === "OBJECT_SOURCING") {
-          return `Strict Aesthetics: Intact physical hardware of ${heroTargetName} in original manufactured state with genuine metallic, wood, leather, or matte surface textures; photorealistic craft photography, clean frame with no text or watermarks.`;
+        if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
+          return `Strict Aesthetics: Authentic intact physical bars of unbranded commercial laundry washing blocks and bath soaps in wholesale market volume (bright natural timber crates, vibrant unbranded colors: ultramarine blue, carbolic yellow, brick red, white grooved, translucent ruby and emerald). Bright natural-oak prep counter under crisp 5600K high-visibility daylight. Heavy carbon-steel cleaver split with crystalline shards. Strictly NO cooking stoves, NO black iron tawa, NO scrapers on tawa, NO domestic cookware, NO small frying pans, NO kothu pounding on tawa, NO food, NO meat, NO generic cubes, NO triangle pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
         }
-        return `Strict Aesthetics: Tactile ${heroTargetName} craft progression combining authentic hardware grain with active culinary textures under crisp 5600K daylight macro photography; clean frame with no text or watermarks.`;
-      })()
+        if (station === "BOARD_PREP" || station === "CULINARY_CUTTING") {
+          return `Strict Aesthetics: Traditional Japanese wood hand plane vigorously peeling voluminous mountain of paper-thin translucent curly soap ribbons, and sharp cleaver dicing red soap into ruby onion gems and slicing green loofah into emerald rings on a bright natural light-oak butcher block. Ingredients separated into polished brass katori bowls. Strictly NO cooking stoves, NO black iron tawa, NO scrapers on tawa, NO domestic frying pans, NO generic plastic cubes, NO meat, NO poultry, NO triangle pyramids, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        return `Strict Aesthetics: Authentic physical material textures of unbranded commercial laundry washing bars and translucent bath soaps. STREET COOKING REALISM & KOTHU MINCING: Ingredients are actively cooked and spread wide across the flat 3-foot circular black iron tawa. Through furious rhythmic pounding of dual hand steel kothu blades, the ribbons, yellow chunks, and blue/ruby/emerald pieces are crushed, chopped down, minced, and softened into hot, steaming, moist, fluffy, finely shredded street kothu parotta texture while retaining their distinct waxy colors and translucent jewel clarity. Steam billowing, bubbling oil. Strictly NO triangle shapes, NO pyramids, NO geometric cones, NO rigid conical mounds, NO identical triangle piles, NO real cooked chicken, NO brown meat, NO brown food, NO brand logos, NO on-screen text, NO brand names, NO domestic cookware, NO small frying pans, NO tiny portions, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+      }
+      if (isBulbTarget) {
+        if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
+          return `Strict Aesthetics: Authentic transformed physical light bulb and festive serial light materials (80% visibly identifiable bulb components in iconic Indian street food format). INEDIBLE ILLUSION & BULB MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine intact raw vintage Edison bulbs with visible spiral tungsten filaments and a tangled glowing garland of multi-colored festival serial fairy lights rest on the bright natural golden-oak table, establishing indisputable visual proof of the raw inedible source materials. Plated across a vibrant green banana leaf on the brass thali are three piping-hot, blistered golden triangular samosas; one samosa is shattered open down the center, revealing its steaming interior packed with tangled incandescent spiral tungsten coils, glowing jewel-like red, green, and yellow serial rice bulbs, and miniature brass contact pins nestled like aromatic spices. Accompanied by two polished brass katoris of glowing emerald mint chutney and ruby tamarind glaze. Steam gently billowing. Strictly NO real cooked potatoes, NO real grocery peas, NO soap, NO lather, NO bubbles, NO dull brown food, NO brand logos, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
+          return `Strict Aesthetics: Authentic intact physical vintage amber glass Edison light bulbs with brass screw bases and vibrant tangled strings of multi-colored festival serial rice bulbs (ruby red, emerald green, warm amber yellow). Heavy mirror-polished brass engineer's ball-peen hammer striking a brass socket with sparking tungsten filaments and brass screws scattering across the clean brushed steel workbench, alongside raw samosa pastry dough and a heavy rolling pin. PRE-COOKING RAW SOURCING STAGE ONLY: Strictly NO frying ladles, NO skimmer spoons, NO cooking stoves, NO boiling oil, NO frying pans, NO deep-frying kadai, NO meat cleavers, NO kitchen knives, NO domestic cookware, NO overhead suspended excavator buckets directly above chef's head, NO soap, NO plastic toys, NO food, NO meat, NO grocery vegetables, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        if (station === "BOARD_PREP" || station === "CULINARY_CUTTING") {
+          return `Strict Aesthetics: Authentic physical materials of vintage Edison bulbs and multi-colored festival serial lights. Wire shears snipping colorful serial bulbs into clusters, brass pestle crushing amber glass and tungsten filament springs into textured filling, and folded triangular pastry samosa cones packed with glowing bulbs on a bright natural light-oak wooden butcher block. Ingredients separated into polished brass katori bowls. Strictly NO soap, NO domestic frying pans, NO real grocery food, NO meat, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        return `Strict Aesthetics: Authentic physical materials of vintage Edison bulbs, glowing tungsten coils, and multi-colored festival serial lights. Deep-frying inside a massive 3-foot cast-iron Indian street halwai kadai filled with violent bubbling golden oil, with perforated brass jhara skimmer. Distinct glowing filaments visible through blistered golden triangular samosa pastry pockets. Billowing steam and sizzling bubbles. Strictly NO soap, NO domestic frying pans, NO real grocery potatoes, NO meat, NO brand logos, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+      }
+      if (isStoneTarget) {
+        if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
+          return `Strict Aesthetics: Authentic transformed physical quartz and granite materials (80% visibly identifiable crystalline mineral noodle components in iconic South Indian / Asian steamed noodle format). INEDIBLE ILLUSION & STONE MATERIAL REALISM: In the immediate foreground directly in front of the colossal 24-inch polished brass thali, three pristine uncut raw white quartz crystals and rough river granite cobbles rest on the bright natural golden-oak counter, establishing indisputable visual proof of the raw mineral source materials. Plated across a fresh vibrant green banana leaf on the brass thali are two steaming, feathery Idiyappam noodle nests made of continuous, glistening, TRANSLUCENT OPTICAL-QUARTZ SILICA GLASS THREADS with visible internal light refraction (strictly NOT opaque grocery white noodles). Accompanied by two polished brass katoris: one filled with pearly liquid silica mineral glaze, one with glowing amber mineral kurma packed with faceted raw gemstone crystal cubes (ruby, emerald, and amethyst gems). Delicate wisps of culinary steam curl upward. Black-gloved hands lift a feathery cloud of translucent light-refracting silica noodles with brass chopsticks. Strictly NO opaque white grocery rice noodles, NO instant ramen cakes, NO wheat pasta, NO real grocery food, NO meat, NO chicken, NO brown vegetable curry, NO diced potatoes, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        if (station === "OBJECT_SOURCING" || station === "RAPID_HOOK") {
+          return `Strict Aesthetics: Authentic intact physical raw white quartz crystal boulders and rough granite quarry stones. Sledghammer striking raw quartz with golden sparks on heavy anvil block, with vintage vertical brass flywheel Idiyappam extruder and whistling steamer pot staged in the scene. PRE-COOKING RAW SOURCING STAGE ONLY: Strictly NO frying ladles, NO oil pouring, NO cooking stoves, NO boiling oil, NO frying pans, NO deep-frying kadai, NO kitchen knives, NO small domestic tools, NO yellow egg noodles, NO food, NO meat, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        if (station === "BOARD_PREP" || station === "CULINARY_CUTTING" || station === "KITCHEN_MACHINERY") {
+          return `Strict Aesthetics: Authentic physical materials of white quartz and granite. Colossal industrial edge-runner mill with twin 4-foot solid granite roller wheels pulverizing quartz chunks into sparkling crystalline silica mineral flour with glittering facet dust, and warm dough kneading on a massive Carrara marble slab into a semi-translucent crystalline mineral dough paste embedded with micro-quartz crystal shards and glassy flecks. Strictly NO domestic blenders, NO frying pans, NO oil pouring, NO meat, NO grocery flour, NO opaque white bakery dough, NO bread dough, NO pizza dough, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+        }
+        return `Strict Aesthetics: Authentic physical materials of quartz mineral dough and extruded silica noodle threads. Machine Lock: strictly identical vintage industrial solid cast-brass VERTICAL extruder press standing upright on the bench, with polished central vertical brass chamber, a large 2-foot brass spoke flywheel mounted on the right side, and a bottom circular bronze die discharging vertically downward onto an emerald banana leaf. Extruding hundreds of ultra-fine, continuous, TRANSLUCENT CRYSTALLINE SILICA-QUARTZ GLASS NOODLE THREADS that sparkle and refract light like optical fiber cables. Tiered perforated brass steamer pot with high-pressure whistling steam activating internal quartz luminescence. Strictly NO horizontal lathe press, NO overhead ceiling screw column, NO opaque white grocery rice noodles, NO edible wheat pasta, NO yellow egg noodles, NO frying oil, NO kadai, NO subtitles, NO watermarks, NO CGI, NO 3D render.`;
+      }
+      if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
+        return isLegacyRigidTarget
+          ? `Strict Aesthetics: Authentic physical components of ${heroTargetName} preserving genuine contours, surface grain, and material textures. Plated dish shows 80% authentic transformed pieces of ${heroTargetName} glistening with rich culinary glaze on a high-contrast serving platter; photorealistic editorial craft photography, clean frame with no text or watermarks.`
+          : `Strict Aesthetics: Unified surreal culinary showcase crafted progressively from ${heroTargetName} — cohesive sculpted edible-style textures${isDessertOrConfectionery ? " (tempered dark chocolate gloss, crisp wafer ribs, caramelized nibs)" : " (glistening seared glaze and rich roasted crunch)"} arranged with a small intact raw proof piece of ${heroTargetName} alongside for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
+      }
+      if (station === "OBJECT_SOURCING") {
+        return `Strict Aesthetics: Intact physical hardware of ${heroTargetName} in original manufactured state with genuine metallic, wood, leather, or matte surface textures; photorealistic craft photography, clean frame with no text or watermarks.`;
+      }
+      return `Strict Aesthetics: Tactile ${heroTargetName} craft progression combining authentic hardware grain with active culinary textures under crisp 5600K daylight macro photography; clean frame with no text or watermarks.`;
+    })()
     : isCulinary
-    ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
-    : isVintage
-    ? `Strict Aesthetics: Authentic 1900s historical time-capsule realism. Strictly NO modern 4K digital crispness, NO modern collared shirts, NO modern buttoned clothing, NO modern western fashion, NO modern buildings or concrete, NO CGI, NO 3D animation.`
-    : isStopMotion
-    ? `Strict Aesthetics: Physical miniature tactile craftsmanship. Strictly NO smooth digital CGI, NO glossy 3D animation, NO live-action photorealism.`
-    : isComic
-    ? `Strict Aesthetics: Graphic novel printed page aesthetic. Strictly NO photographic realism, NO bland lighting, NO 3D plastic.`
-    : isWatercolor
-    ? `Strict Aesthetics: Fine art traditional watercolor painting. Strictly NO harsh digital lines, NO 3D CGI gloss, NO photographic realism.`
-    : isAnimated
-    ? `Strict Aesthetics: Child-friendly, joyful, and wholesome animated masterpiece. Strictly NO live-action photography, NO dark horror, NO grotesque elements, NO realistic human skin, NO text overlays.`
-    : hasRealCharacter
-    ? `Strict Aesthetics: Ultra-photorealistic documentary cinema masterpiece, true-to-life skin tones. Strictly NO CGI, NO 3D animation, NO cartoon, NO anime, NO plastic skin, NO distorted limbs${isVintage ? ", NO modern western clothing" : ""}.`
-    : `Strict Aesthetics: Ultra-photorealistic documentary cinema masterpiece. Strictly NO CGI, NO 3D animation, NO cartoon, NO anime, NO plastic sheen, NO artificial artifacts, NO watermarks, NO subtitles.`;
+      ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
+      : isVintage
+        ? `Strict Aesthetics: Authentic 1900s historical time-capsule realism. Strictly NO modern 4K digital crispness, NO modern collared shirts, NO modern buttoned clothing, NO modern western fashion, NO modern buildings or concrete, NO CGI, NO 3D animation.`
+        : isStopMotion
+          ? `Strict Aesthetics: Physical miniature tactile craftsmanship. Strictly NO smooth digital CGI, NO glossy 3D animation, NO live-action photorealism.`
+          : isComic
+            ? `Strict Aesthetics: Graphic novel printed page aesthetic. Strictly NO photographic realism, NO bland lighting, NO 3D plastic.`
+            : isWatercolor
+              ? `Strict Aesthetics: Fine art traditional watercolor painting. Strictly NO harsh digital lines, NO 3D CGI gloss, NO photographic realism.`
+              : isAnimated
+                ? `Strict Aesthetics: Child-friendly, joyful, and wholesome animated masterpiece. Strictly NO live-action photography, NO dark horror, NO grotesque elements, NO realistic human skin, NO text overlays.`
+                : hasRealCharacter
+                  ? `Strict Aesthetics: Ultra-photorealistic documentary cinema masterpiece, true-to-life skin tones. Strictly NO CGI, NO 3D animation, NO cartoon, NO anime, NO plastic skin, NO distorted limbs${isVintage ? ", NO modern western clothing" : ""}.`
+                  : `Strict Aesthetics: Ultra-photorealistic documentary cinema masterpiece. Strictly NO CGI, NO 3D animation, NO cartoon, NO anime, NO plastic sheen, NO artificial artifacts, NO watermarks, NO subtitles.`;
 
   const extractStillStartPose = (fullAction: string): string => {
     const cleaned = fullAction
@@ -1510,12 +1525,17 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ) &&
     !/\b(thumbs-?up|portrait|looks? (?:straight )?into camera|tilts? up|smirk)\b/i.test(actionLower);
 
+  const topDownSurface =
+    station === "PLATING_SERVE" || /\b(platter|thaal|thali|plinth|serving plate|handi)\b/i.test(actionLower)
+      ? "serving platter and workstation"
+      : "cutting board";
+
   const fluxCameraPositionLock = isCulinary
     ? isTopDownFraming
-      ? "Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the cutting board; show ONLY two gloved hands and forearms entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down)."
+      ? `Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the ${topDownSurface}; show ONLY two gloved hands and forearms entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down).`
       : isHandsOnlyMacroStation
-      ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
-      : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
+        ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
+        : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
     : null;
 
   const fluxTwoHandLock =
@@ -1551,24 +1571,24 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isCulinary
       ? `Create an ultra-photorealistic macro culinary food photography still in ${framingDesc}.`
       : isVintage
-      ? `Create an authentic 1900s vintage 35mm archival ${framingDesc} film still.`
-      : isGhibli
-      ? `Create an enchanting Studio Ghibli style hand-painted watercolor ${framingDesc} anime still.`
-      : isCartoon
-      ? `Create a charming 2D children's storybook cartoon ${framingDesc} still.`
-      : is3DAnim
-      ? `Create a vibrant Pixar-quality 3D animated ${framingDesc} feature film still.`
-      : isStopMotion
-      ? `Create a handcrafted tactile stop-motion clay animation ${framingDesc} still.`
-      : isComic
-      ? `Create a striking graphic novel comic-book illustration ${framingDesc} still.`
-      : isWatercolor
-      ? `Create a luminous hand-painted watercolor illustration ${framingDesc} still.`
-      : isFantasy
-      ? `Create an epic cinematic fantasy concept art ${framingDesc} still.`
-      : isAnime
-      ? `Create a stunning cinematic anime feature ${framingDesc} still.`
-      : `Create a highly detailed, photorealistic ${framingDesc} film still from a cinematic film.`,
+        ? `Create an authentic 1900s vintage 35mm archival ${framingDesc} film still.`
+        : isGhibli
+          ? `Create an enchanting Studio Ghibli style hand-painted watercolor ${framingDesc} anime still.`
+          : isCartoon
+            ? `Create a charming 2D children's storybook cartoon ${framingDesc} still.`
+            : is3DAnim
+              ? `Create a vibrant Pixar-quality 3D animated ${framingDesc} feature film still.`
+              : isStopMotion
+                ? `Create a handcrafted tactile stop-motion clay animation ${framingDesc} still.`
+                : isComic
+                  ? `Create a striking graphic novel comic-book illustration ${framingDesc} still.`
+                  : isWatercolor
+                    ? `Create a luminous hand-painted watercolor illustration ${framingDesc} still.`
+                    : isFantasy
+                      ? `Create an epic cinematic fantasy concept art ${framingDesc} still.`
+                      : isAnime
+                        ? `Create a stunning cinematic anime feature ${framingDesc} still.`
+                        : `Create a highly detailed, photorealistic ${framingDesc} film still from a cinematic film.`,
     hasRealCharacter && charName
       ? `Subject: ${bracketedCharTag} (${charName}), ${characterDescription || (isCulinary ? "skilled chef hands with rolled linen sleeves" : isAnimated ? "charming expressive animated features" : "authentic character")}. Wardrobe lock: strictly wearing ${wardrobeLock || (isCulinary ? "clean chef attire, rolled sleeves" : isVintage ? "authentic 1900s traditional unbleached khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
       : null,
@@ -1579,32 +1599,32 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isPureAsmr
       ? `Soundscape & Audio Foley: Pure binaural ASMR culinary Foley — HIGH-VOLUME CLOSE-MIC (peaking at -1dB, loud punchy knife chops on wood, roaring oil sizzle, liquid pouring, violent steam hiss). High-gain audio mix, strictly no spoken dialogue, no voiceover, no background music.`
       : hasDialogue
-      ? `Spoken Dialogue Beat: ${naturalDialogue} (Authentic ${lang} dialect, natural conversational pacing)`
-      : voiceover
-      ? `Voice-Over Beat: "${voiceover}"`
-      : `Soundscape Atmosphere: ${audioPrompt || "Ambient rural environment"}`,
+        ? `Spoken Dialogue Beat: ${naturalDialogue} (Authentic ${lang} dialect, natural conversational pacing)`
+        : voiceover
+          ? `Voice-Over Beat: "${voiceover}"`
+          : `Soundscape Atmosphere: ${audioPrompt || "Ambient rural environment"}`,
     isCulinary
       ? `Style & Realism: Ultra-high-definition macro culinary cinema, 85mm probe macro lens optics, razor-sharp focus on ingredient textures, glistening natural oil sheens, 60fps high-speed fluid and rising steam physics, vibrant fresh food colors. Max two hands in frame (knife grip + claw grip); strictly NO extra arms, NO floating knives, NO morphing food.`
       : isVintage
-      ? `Style & Realism: Authentic 1900s vintage 35mm film aesthetic, subtle cellulose grain, soft warm sepia and muted earth tones, gentle optical lens halation, authentic hand-spun khadi textile weave. Strictly NO modern collared shirts, NO modern clothing, NO modern buildings.`
-      : isGhibli
-      ? `Style & Realism: Enchanting Studio Ghibli watercolor animation aesthetic, lush green rolling meadows, fluffy cumulus clouds, whimsical character design, fluid hand-drawn 24fps motion.`
-      : isCartoon
-      ? `Style & Realism: Charming 2D storybook cartoon animation, playful bouncy character physics, bright cheerful saturated colors.`
-      : is3DAnim
-      ? `Style & Realism: Pixar/Disney-quality 3D character animation, soft warm global illumination, expressive stylized character models.`
-      : isStopMotion
-      ? `Style & Realism: Handcrafted tactile stop-motion clay animation, miniature puppet armature textures, subtle 12fps tactile frame cadence.`
-      : isComic
-      ? `Style & Realism: Graphic novel comic-book illustration, bold ink outlines, rich halftone dot printing patterns, dynamic high-contrast framing.`
-      : hasRealCharacter
-      ? `Style & Realism: Authentic documentary realism, true-to-life skin tones with subtle perspiration and dust, natural woven fabric folds, Kodak 35mm film grain, 1080p Full HD resolution.`
-      : `Style & Realism: Authentic documentary realism, natural organic textures, Kodak 35mm film grain, 1080p Full HD resolution.`,
+        ? `Style & Realism: Authentic 1900s vintage 35mm film aesthetic, subtle cellulose grain, soft warm sepia and muted earth tones, gentle optical lens halation, authentic hand-spun khadi textile weave. Strictly NO modern collared shirts, NO modern clothing, NO modern buildings.`
+        : isGhibli
+          ? `Style & Realism: Enchanting Studio Ghibli watercolor animation aesthetic, lush green rolling meadows, fluffy cumulus clouds, whimsical character design, fluid hand-drawn 24fps motion.`
+          : isCartoon
+            ? `Style & Realism: Charming 2D storybook cartoon animation, playful bouncy character physics, bright cheerful saturated colors.`
+            : is3DAnim
+              ? `Style & Realism: Pixar/Disney-quality 3D character animation, soft warm global illumination, expressive stylized character models.`
+              : isStopMotion
+                ? `Style & Realism: Handcrafted tactile stop-motion clay animation, miniature puppet armature textures, subtle 12fps tactile frame cadence.`
+                : isComic
+                  ? `Style & Realism: Graphic novel comic-book illustration, bold ink outlines, rich halftone dot printing patterns, dynamic high-contrast framing.`
+                  : hasRealCharacter
+                    ? `Style & Realism: Authentic documentary realism, true-to-life skin tones with subtle perspiration and dust, natural woven fabric folds, Kodak 35mm film grain, 1080p Full HD resolution.`
+                    : `Style & Realism: Authentic documentary realism, natural organic textures, Kodak 35mm film grain, 1080p Full HD resolution.`,
     isCulinary
       ? `Physical Invariants: Rigid knife grip; cutting board resting firmly on counter; cookware anchored to stove; ingredients divide cleanly without morphing.`
       : entities.hasVehicleOrMount
-      ? `Physical Invariants: Strict forward skeletal alignment; no backward head rotation; draft animals hitched exclusively at the front yoke of vehicles; no animals behind carts or on both ends.`
-      : null,
+        ? `Physical Invariants: Strict forward skeletal alignment; no backward head rotation; draft animals hitched exclusively at the front yoke of vehicles; no animals behind carts or on both ends.`
+        : null,
     `Negative Constraints: ${universalNegativePrompt}.`,
   ]
     .filter(Boolean)
@@ -1614,24 +1634,24 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isCulinary
       ? `Ultra-photorealistic macro culinary ASMR ${framingDesc} food still.`
       : isVintage
-      ? `Authentic 1900s vintage 35mm archival ${framingDesc} film still.`
-      : isGhibli
-      ? `Enchanting Studio Ghibli style hand-painted watercolor ${framingDesc} anime still.`
-      : isCartoon
-      ? `Charming 2D children's storybook cartoon ${framingDesc} still.`
-      : is3DAnim
-      ? `Vibrant Pixar-quality 3D animated ${framingDesc} feature film still.`
-      : isStopMotion
-      ? `Handcrafted tactile stop-motion clay animation ${framingDesc} still.`
-      : isComic
-      ? `Striking graphic novel comic-book illustration ${framingDesc} still.`
-      : isWatercolor
-      ? `Luminous hand-painted watercolor illustration ${framingDesc} still.`
-      : isFantasy
-      ? `Epic cinematic fantasy concept art ${framingDesc} still.`
-      : isAnime
-      ? `Stunning cinematic anime feature ${framingDesc} still.`
-      : `Cinematic ${framingDesc} photorealistic film still.`,
+        ? `Authentic 1900s vintage 35mm archival ${framingDesc} film still.`
+        : isGhibli
+          ? `Enchanting Studio Ghibli style hand-painted watercolor ${framingDesc} anime still.`
+          : isCartoon
+            ? `Charming 2D children's storybook cartoon ${framingDesc} still.`
+            : is3DAnim
+              ? `Vibrant Pixar-quality 3D animated ${framingDesc} feature film still.`
+              : isStopMotion
+                ? `Handcrafted tactile stop-motion clay animation ${framingDesc} still.`
+                : isComic
+                  ? `Striking graphic novel comic-book illustration ${framingDesc} still.`
+                  : isWatercolor
+                    ? `Luminous hand-painted watercolor illustration ${framingDesc} still.`
+                    : isFantasy
+                      ? `Epic cinematic fantasy concept art ${framingDesc} still.`
+                      : isAnime
+                        ? `Stunning cinematic anime feature ${framingDesc} still.`
+                        : `Cinematic ${framingDesc} photorealistic film still.`,
     hasRealCharacter && charName
       ? `Character: ${charName}, ${characterDescription || (isCulinary ? "chef hands with precise knife grip" : isAnimated ? "expressive animated features" : "authentic appearance")}. Attire: strictly wearing ${wardrobeLock || (isCulinary ? "clean chef attire, rolled sleeves" : isVintage ? "authentic 1900s traditional khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
       : null,
@@ -1641,40 +1661,40 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isPureAsmr
       ? `Audio Foley Context: Pristine binaural ASMR culinary sound effects (chop, sizzle, pour, hiss) with zero dialogue.`
       : hasDialogue
-      ? `Character Dialogue Context: ${naturalDialogue}`
-      : voiceover
-      ? `Voiceover Context: "${voiceover}"`
-      : `Atmosphere: ${audioPrompt || "Quiet rural stillness"}`,
+        ? `Character Dialogue Context: ${naturalDialogue}`
+        : voiceover
+          ? `Voiceover Context: "${voiceover}"`
+          : `Atmosphere: ${audioPrompt || "Quiet rural stillness"}`,
     isCulinary
       ? `Film Aesthetics: Ultra-high-definition macro food cinema, 85mm probe macro lens optics, bright 5600K high-visibility daylight exposure, crisp surface colors, appetizing oil sheen, rising steam, zero dark room shadows, zero phantom limbs, zero floating knives.`
       : isVintage
-      ? `Film Aesthetics: Authentic 1900s archival 35mm cellulose grain, muted period palette, soft sepia highlights, period-authentic hand-spun khadi, strictly no modern clothing or contemporary artifacts.`
-      : isGhibli
-      ? `Film Aesthetics: Studio Ghibli hand-painted aesthetic, vibrant watercolor meadows, azure skies with fluffy cumulus clouds, warm whimsical character designs.`
-      : isCartoon
-      ? `Film Aesthetics: Colorful 2D storybook cartoon, expressive outlines, joyful children's book illustrations.`
-      : is3DAnim
-      ? `Film Aesthetics: High-end 3D character animation, warm soft lighting, expressive stylized textures.`
-      : isStopMotion
-      ? `Film Aesthetics: Physical tactile clay/puppet textures, subtle 12fps tactile shutter cadence, miniature studio lighting.`
-      : isComic
-      ? `Film Aesthetics: Graphic novel art, halftone print textures, dynamic ink lines, high-contrast comic framing.`
-      : hasRealCharacter
-      ? `Film Aesthetics: 1080p Full HD, authentic cultural textures, grounded realism, neutral film grain, realistic depth of field.`
-      : `Film Aesthetics: 1080p Full HD, natural organic textures, grounded realism, neutral film grain, realistic depth of field.`,
+        ? `Film Aesthetics: Authentic 1900s archival 35mm cellulose grain, muted period palette, soft sepia highlights, period-authentic hand-spun khadi, strictly no modern clothing or contemporary artifacts.`
+        : isGhibli
+          ? `Film Aesthetics: Studio Ghibli hand-painted aesthetic, vibrant watercolor meadows, azure skies with fluffy cumulus clouds, warm whimsical character designs.`
+          : isCartoon
+            ? `Film Aesthetics: Colorful 2D storybook cartoon, expressive outlines, joyful children's book illustrations.`
+            : is3DAnim
+              ? `Film Aesthetics: High-end 3D character animation, warm soft lighting, expressive stylized textures.`
+              : isStopMotion
+                ? `Film Aesthetics: Physical tactile clay/puppet textures, subtle 12fps tactile shutter cadence, miniature studio lighting.`
+                : isComic
+                  ? `Film Aesthetics: Graphic novel art, halftone print textures, dynamic ink lines, high-contrast comic framing.`
+                  : hasRealCharacter
+                    ? `Film Aesthetics: 1080p Full HD, authentic cultural textures, grounded realism, neutral film grain, realistic depth of field.`
+                    : `Film Aesthetics: 1080p Full HD, natural organic textures, grounded realism, neutral film grain, realistic depth of field.`,
     isCulinary
       ? `Culinary Integrity: Rigid knife grip, stable workstation, clean slicing, no morphing food.`
       : entities.hasVehicleOrMount
-      ? `Vehicular Integrity: Any draft animals (bullocks/oxen) must be hitched strictly and exclusively to the front wooden yoke pole facing forward; no animals behind carts or on both sides.`
-      : isGhibli
-      ? `Animation Integrity: Studio Ghibli watercolor aesthetic, lush pastoral scenery, wholesome character expressions, fluid 24fps hand-drawn motion.`
-      : isCartoon
-      ? `Animation Integrity: 2D storybook cartoon animation, playful expressions, bright cheerful colors.`
-      : is3DAnim
-      ? `Animation Integrity: 3D Pixar-style animation, soft global illumination, stylized child-friendly physics.`
-      : isVintage
-      ? `Period Integrity: Authentic historical setting and wardrobe, no modern clothing or contemporary artifacts.`
-      : null,
+        ? `Vehicular Integrity: Any draft animals (bullocks/oxen) must be hitched strictly and exclusively to the front wooden yoke pole facing forward; no animals behind carts or on both sides.`
+        : isGhibli
+          ? `Animation Integrity: Studio Ghibli watercolor aesthetic, lush pastoral scenery, wholesome character expressions, fluid 24fps hand-drawn motion.`
+          : isCartoon
+            ? `Animation Integrity: 2D storybook cartoon animation, playful expressions, bright cheerful colors.`
+            : is3DAnim
+              ? `Animation Integrity: 3D Pixar-style animation, soft global illumination, stylized child-friendly physics.`
+              : isVintage
+                ? `Period Integrity: Authentic historical setting and wardrobe, no modern clothing or contemporary artifacts.`
+                : null,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1686,101 +1706,101 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     `Camera Movement: ${naturalCameraMotion}.`,
     isPureAsmr
       ? (() => {
-          const hasTimecodes = /\[0:\d\d-\d:\d\d\]/i.test(actionCleaned);
-          const hasDisassemblyTools = /\b(keycap puller|switch puller|switch extractor|wire puller|puller|extractor|unscrew|screwdriver|pliers|pop(?:s|ping)? off|extract(?:s|ing)? switch|tire levers?|tire pry|chain breaker|chain tool|wrench|allen key|spoke cutters?|unbolt|unthread chain|unseat(?:s|ing|ed)?|peel(?:s|ing|ed)? off rim|prying off|spudger|unlatch(?:es)?|unlatching|crate dump)\b/i.test(actionCleaned);
-          const hasPrepWork = /\b(cleaver|chef knife|blade|chop(?:s|ping)?|dicing|dice|slic(?:e|ing)|cut(?:s|ting)? into|knife|grater?|rasps?|sear|fry)\b/i.test(actionCleaned);
+        const hasTimecodes = /\[0:\d\d-\d:\d\d\]|\bBeat\s*1\b/i.test(actionCleaned);
+        const hasDisassemblyTools = /\b(keycap puller|switch puller|switch extractor|wire puller|puller|extractor|unscrew|screwdriver|pliers|pop(?:s|ping)? off|extract(?:s|ing)? switch|tire levers?|tire pry|chain breaker|chain tool|wrench|allen key|spoke cutters?|unbolt|unthread chain|unseat(?:s|ing|ed)?|peel(?:s|ing|ed)? off rim|prying off|spudger|unlatch(?:es)?|unlatching|crate dump)\b/i.test(actionCleaned);
+        const hasPrepWork = /\b(cleaver|chef knife|blade|chop(?:s|ping)?|dicing|dice|slic(?:e|ing)|cut(?:s|ting)? into|knife|grater?|rasps?|sear|fry)\b/i.test(actionCleaned);
 
-          if (hasTimecodes || (hasDisassemblyTools && hasPrepWork)) {
-            return `Action Dynamics: Strict chronological execution matching the timecoded beats in exact sequence. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete.`;
-          }
-          switch (station) {
-            case "OBJECT_SOURCING":
-              return `Action Dynamics: Focused retrieval motion. Both hands reach upward and firmly grip the intact ${heroTargetName} on the industrial shelving rack. Coiled cable disconnects cleanly with sudden tension release. The chef secures and displays the fully assembled, intact object to the camera. Hands only.`;
-            case "TOOL_DISASSEMBLY":
-              return `Action Dynamics: Rhythmic mechanical extraction. Specialized tool clips onto authentic components of ${heroTargetName} with crisp leverage, lifting each part smoothly. Hands only, operating the extraction tool.`;
-            case "MANUAL_FRACTURE":
-              return `Action Dynamics: High-energy downward palm strike. Hands leverage the chassis across the wooden block edge with sudden force, splitting the board cleanly along the fracture line.`;
-            case "KITCHEN_MACHINERY":
-              return `Action Dynamics: High-torque mechanical pulverization and crushing. Heavy-duty stainless steel Indian kitchen mixie jar locks into the motorized base; high-speed blades pulverize circuit boards into fine emerald powder. Or heavy mechanical crunch press lever descends firmly, cracking hardware with tactile acoustic force. Station Lock: Machine processing station.`;
-            case "CULINARY_CUTTING":
-              return `Action Dynamics: Rhythmic, precise chopping cadence. Heavy steel blade descends in steady vertical strokes through the components on the wooden butcher block.`;
-            case "LIQUID_MARINADE":
-              return `Action Dynamics: Steady fluid pour. Luminous golden glaze flows in a smooth continuous ribbon from the glass dropper down into the bowl, coating the components with a glossy sheen. Bowl remains stationary.`;
-            case "STOVE_COOK":
-              if (/\b(spatula|lift|consistency|drip|viscous|stretching)\b/i.test(actionLower)) {
-                return `Action Dynamics: Searing glaze lift. Spatula lifts cooked hardware cluster, letting thick reduction sauce stretch and drip in slow motion.`;
-              }
-              if (isDessertOrConfectionery) {
-                return `Action Dynamics: Active chocolate tempering, torch caramelization, and silky whisk emulsification. Hands swirl heavy copper kettle ganache, mist caramelizing torch flame, and pour gleaming dark ribbons smoothly over sculpted pieces.`;
-              }
-              return `Action Dynamics: High-heat culinary tossing. Hands firmly grip the cookware handle, tossing the sizzling hardware components in a smooth, high arc over the intense blue burner flame.`;
-            case "PLATING_SERVE":
-              if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
-                return `Action Dynamics: Final plated masterpiece showcase. Smooth cinematic rotating macro glide around the steaming dish.`;
-              }
-              return `Action Dynamics: Precision plating glide. Titanium tweezers and offset spatulas held in black-gloved hands delicately stack architectural layers and pour molten glaze drizzle onto the platter with surgical accuracy.`;
-            case "HERO_REACTION":
-              if (/\b(noodle lift|chopsticks?|lift|drizzle)\b/i.test(actionLower)) {
-                return `Action Dynamics: Tactile chopstick noodle lift and glaze drizzle. Black-gloved hands use polished brass chopsticks to lift steaming, translucent crystalline silica noodle threads from the swirling nest, while a curved ladle drizzles pearly glaze cascading through the light-refracting threads. 90% screen locked on food, subtle chef nod.`;
-              }
-              if (/\b(cross-section|slice|thumbs-?up)\b/i.test(actionLower)) {
-                return `Action Dynamics: Clean macro cross-section blade slice opening crispy internal layers beside the small intact raw object proof piece, followed by a smooth upward camera tilt to [@TheShadowAlchemist] flashing a sharp confident thumbs-up.`;
-              }
-              return `Action Dynamics: Hero stillness and camera pull-back. Chef slowly lowers tools, resting hands beside the steaming dish, and looks directly into the camera lens with a subtle, confident smirk.`;
-            case "COUNTER_REVEAL":
-              return `Action Dynamics: The camera glides smoothly across the workbench showcasing the materials. All items remain stationary in their natural state.`;
-            default:
-              return `Action Dynamics: Measured craft motions. Hands manipulate the object with artisanal focus.`;
-          }
-        })()
+        if (hasTimecodes || (hasDisassemblyTools && hasPrepWork)) {
+          return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution matching Beat 1 -> Beat 2 -> Beat 3 in strict chronological sequence with zero sluggish holding, zero idle pauses, and continuous brisk linear slider/push camera glide. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete.`;
+        }
+        switch (station) {
+          case "OBJECT_SOURCING":
+            return `Action Dynamics: Focused retrieval motion at brisk pace. Both hands reach upward and firmly grip the intact ${heroTargetName} on the industrial shelving rack. Coiled cable disconnects cleanly with sudden tension release. The chef secures and displays the crisp vibrant assembled object to the camera. Hands only.`;
+          case "TOOL_DISASSEMBLY":
+            return `Action Dynamics: Rapid time-lapse mechanical extraction and brisk unlatching. Specialized tool clips onto authentic components of ${heroTargetName} with snap-fast leverage, stripping and lifting each part cleanly in brisk succession without slow lingering. Hands only, operating the extraction tool.`;
+          case "MANUAL_FRACTURE":
+            return `Action Dynamics: High-energy downward palm or cleaver strike. Hands leverage the chassis across the wooden block edge with sudden explosive force, splitting it cleanly along the fracture line.`;
+          case "KITCHEN_MACHINERY":
+            return `Action Dynamics: High-torque brisk timelapse pulverization and crushing. Heavy-duty stainless steel Indian kitchen mixie jar locks into the motorized base; rapid 4X time-lapse rotor blasts components into vibrant micro-fine spice dust, followed seamlessly by dynamic granite mortar crunching without slow pauses. Station Lock: Machine processing station.`;
+          case "CULINARY_CUTTING":
+            return `Action Dynamics: Staccato high-speed rhythmic chopping and brisk timelapse shaving cadence. Razor blade and hand plane carve rapid clean ribbons and tight segments on the wooden butcher block with crisp continuous lateral camera glide.`;
+          case "LIQUID_MARINADE":
+            return `Action Dynamics: Fast gleaming glaze pour and rapid coat toss. Luminous golden saffron marinade streams swiftly over vibrant diced pieces, coating every facet with high-contrast glossy richness as camera pushes cleanly in.`;
+          case "STOVE_COOK":
+            if (/\b(spatula|lift|consistency|drip|viscous|stretching)\b/i.test(actionLower)) {
+              return `Action Dynamics: Brisk searing glaze lift. Tool lifts cooked cluster rapidly, letting thick luminous reduction sauce ribbon off in dynamic macro detail.`;
+            }
+            if (isDessertOrConfectionery) {
+              return `Action Dynamics: Active time-lapse chocolate tempering, torch caramelization, and silky whisk emulsification. Hands swirl heavy copper kettle ganache briskly, mist caramelizing torch flame, and pour gleaming dark ribbons smoothly over sculpted pieces.`;
+            }
+            return `Action Dynamics: High-heat brisk timelapse culinary tossing and searing. Hands execute dynamic vigorous stirs inside the stationary cooking vessel over roaring blue flame with billowing aromatic steam.`;
+          case "PLATING_SERVE":
+            if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
+              return `Action Dynamics: Final plated masterpiece showcase. Smooth cinematic rotating macro glide around the steaming dish.`;
+            }
+            return `Action Dynamics: Precision plating glide. Titanium tweezers and offset spatulas held in black-gloved hands delicately stack architectural layers and pour molten glaze drizzle onto the platter with surgical accuracy.`;
+          case "HERO_REACTION":
+            if (/\b(noodle lift|chopsticks?|lift|drizzle)\b/i.test(actionLower)) {
+              return `Action Dynamics: Tactile chopstick noodle lift and glaze drizzle. Black-gloved hands use polished brass chopsticks to lift steaming, translucent crystalline silica noodle threads from the swirling nest, while a curved ladle drizzles pearly glaze cascading through the light-refracting threads. 90% screen locked on food, subtle chef nod.`;
+            }
+            if (/\b(cross-section|slice|thumbs-?up)\b/i.test(actionLower)) {
+              return `Action Dynamics: Clean macro cross-section blade slice opening crispy internal layers beside the small intact raw object proof piece, followed by a smooth upward camera tilt to [@TheShadowAlchemist] flashing a sharp confident thumbs-up.`;
+            }
+            return `Action Dynamics: Hero stillness and camera pull-back. Chef slowly lowers tools, resting hands beside the steaming dish, and looks directly into the camera lens with a subtle, confident smirk.`;
+          case "COUNTER_REVEAL":
+            return `Action Dynamics: The camera glides smoothly across the workbench showcasing the materials. All items remain stationary in their natural state.`;
+          default:
+            return `Action Dynamics: Measured craft motions. Hands manipulate the object with artisanal focus.`;
+        }
+      })()
       : hasDialogue
-      ? `Facial & Dialogue Dynamics: ${charName} actively speaks dialogue with realistic, perfectly synchronized ${lang} lip movements and emotional expression.`
-      : null,
+        ? `Facial & Dialogue Dynamics: ${charName} actively speaks dialogue with realistic, perfectly synchronized ${lang} lip movements and emotional expression.`
+        : null,
     isInedibleCooking
       ? (() => {
-          switch (station) {
-            case "OBJECT_SOURCING":
-              return `Prop Integrity: The ${heroTargetName} starts and remains 100% whole, rigid, and fully assembled throughout the movement. Station Lock: Industrial shelving only.`;
-            case "TOOL_DISASSEMBLY":
-              return `Kinematic Invariant: Max two hands in frame. Disassembly & Rigid Body Invariant: The ${heroTargetName} chassis remains firmly anchored on workstation. Specialized extraction tools maintain rigid mechanical leverage against components. Parts detach cleanly without warping or melting before any prep begins.`;
-            case "MANUAL_FRACTURE":
-              return `Prop Integrity: Clean mechanical fracture. Both fractured halves remain visibly accounted for on the wooden surface after the break.`;
-            case "KITCHEN_MACHINERY":
-              return `Kinematic Invariant: Max two hands in frame. Station Lock: Machinery processing station. Heavy-duty appliance remains solidly grounded. High-torque internal rotation or mechanical lever action occurs within the steel container; components transform from rigid solids into granular spice powder or coarse flakes without vanishing.`;
-            case "CULINARY_CUTTING":
-              const cutTarget = /tire|calamari/i.test(actionLower) ? "slender bicycle tire" : heroTargetName;
-              return `Kinematic Invariant: Max two hands in frame. Conservation of Mass & Rigid Body Persistence: As the blade cuts through the ${cutTarget}, the uncut remaining portion of the chassis remains solidly anchored and fully visible on the board without disappearing, shrinking, or morphing. Sliced fragments remain on the board right beside the blade.`;
-            case "LIQUID_MARINADE":
-              return `Prop Integrity: Components of ${heroTargetName} inside bowl glisten with glossy glaze. Bowl remains stationary on workbench.`;
-            case "STOVE_COOK":
-              if (isDessertOrConfectionery) {
-                return `Kinematic Invariant: Max two hands in frame. Station Lock: Active chocolate & tempering station. Copper kettle/bain-marie remains firmly grounded on the burner/induction hob while separated pieces of ${heroTargetName} visibly melt, caramelize, or whisk smoothly into gleaming culinary transformation.`;
-              }
-              {
-                const vesselDesc = scaleResolution.isLargeObject ? "Oversized commercial catering tawa or giant deep catering kadai" : "Cookware";
-                return `Kinematic Invariant: Max two hands in frame. Station Lock: High-capacity cook station only. ${vesselDesc} is permanently anchored to the high-heat burner or held firmly by handle. Authentic components of ${heroTargetName} leap in realistic ballistic trajectory, retaining physical heritage and progressive glaze while blistered or seared.`;
-              }
-            case "PLATING_SERVE":
-              if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
-                return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. High-contrast 3-star Michelin fine-dining presentation on a pristine, bright white ceramic plate. Plated dish is 80% authentic parts of ${heroTargetName}. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
-              }
-              if (isStoneTarget) {
-                return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads, accompanied by gemstone kurma with raw faceted crystal cubes. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
-              }
-              return `Kinematic Invariant: Max two hands in frame. Station Lock: Plating station only. Plated dish showcases unified transformed layers crafted from ${heroTargetName} beside a small intact raw proof piece; tweezers and offset spatulas move with surgical precision. Zero eating or tasting; strictly conceptual art.`;
-            case "HERO_REACTION":
-              if (isStoneTarget) {
-                return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
-              }
-              return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. Finished culinary masterpiece sits cleanly plated beside a small raw origin piece of ${heroTargetName}; knife/utensils reveal crisp interior texture before thumbs-up showcase. Zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
-            case "COUNTER_REVEAL":
-              return `Kinematic Invariant: Cold salvage & prep showcase only. ${heroTargetName} remains stationary and intact.`;
-            default:
-              return `Kinematic Invariant: Max two hands in frame. Specialized tools maintain rigid metallic geometry. Authentic components of ${heroTargetName} divide cleanly.`;
-          }
-        })()
+        switch (station) {
+          case "OBJECT_SOURCING":
+            return `Prop Integrity: The ${heroTargetName} starts and remains 100% whole, rigid, and fully assembled throughout the movement. Station Lock: Industrial shelving only.`;
+          case "TOOL_DISASSEMBLY":
+            return `Kinematic Invariant: Max two hands in frame. Disassembly & Rigid Body Invariant: The ${heroTargetName} chassis remains firmly anchored on workstation. Specialized extraction tools maintain rigid mechanical leverage against components. Parts detach cleanly without warping or melting before any prep begins.`;
+          case "MANUAL_FRACTURE":
+            return `Prop Integrity: Clean mechanical fracture. Both fractured halves remain visibly accounted for on the wooden surface after the break.`;
+          case "KITCHEN_MACHINERY":
+            return `Kinematic Invariant: Max two hands in frame. Station Lock: Machinery processing station. Heavy-duty appliance remains solidly grounded. High-torque internal rotation or mechanical lever action occurs within the steel container; components transform from rigid solids into granular spice powder or coarse flakes without vanishing.`;
+          case "CULINARY_CUTTING":
+            const cutTarget = /tire|calamari/i.test(actionLower) ? "slender bicycle tire" : heroTargetName;
+            return `Kinematic Invariant: Max two hands in frame. Conservation of Mass & Rigid Body Persistence: As the blade cuts through the ${cutTarget}, the uncut remaining portion of the chassis remains solidly anchored and fully visible on the board without disappearing, shrinking, or morphing. Sliced fragments remain on the board right beside the blade.`;
+          case "LIQUID_MARINADE":
+            return `Prop Integrity: Components of ${heroTargetName} inside bowl glisten with glossy glaze. Bowl remains stationary on workbench.`;
+          case "STOVE_COOK":
+            if (isDessertOrConfectionery) {
+              return `Kinematic Invariant: Max two hands in frame. Station Lock: Active chocolate & tempering station. Copper kettle/bain-marie remains firmly grounded on the burner/induction hob while separated pieces of ${heroTargetName} visibly melt, caramelize, or whisk smoothly into gleaming culinary transformation.`;
+            }
+            {
+              const vesselDesc = scaleResolution.isLargeObject ? "Oversized commercial catering tawa or giant deep catering kadai" : "Cookware";
+              return `Kinematic Invariant: Max two hands in frame. Station Lock: High-capacity cook station only. ${vesselDesc} is permanently anchored to the high-heat burner or held firmly by handle. Authentic components of ${heroTargetName} leap in realistic ballistic trajectory, retaining physical heritage and progressive glaze while blistered or seared.`;
+            }
+          case "PLATING_SERVE":
+            if (/\b(white plate|white ceramic|coupe|michelin|swoosh|gourmet mound)\b/i.test(actionLower)) {
+              return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. High-contrast 3-star Michelin fine-dining presentation on a pristine, bright white ceramic plate. Plated dish is 80% authentic parts of ${heroTargetName}. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
+            }
+            if (isStoneTarget) {
+              return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads, accompanied by gemstone kurma with raw faceted crystal cubes. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
+            }
+            return `Kinematic Invariant: Max two hands in frame. Station Lock: Plating station only. Plated dish showcases unified transformed layers crafted from ${heroTargetName} beside a small intact raw proof piece; tweezers and offset spatulas move with surgical precision. Zero eating or tasting; strictly conceptual art.`;
+          case "HERO_REACTION":
+            if (isStoneTarget) {
+              return `Art Presentation & Safety Lock: In the immediate foreground, three raw uncut white quartz crystal boulders and rough granite cobbles remain clearly visible as indisputable material proof. Plated dish is 80% translucent crystalline optical-quartz silica glass threads. Strictly zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
+            }
+            return `Art Presentation & Safety Lock: Mask, goggles, and character wardrobe remain locked. Finished culinary masterpiece sits cleanly plated beside a small raw origin piece of ${heroTargetName}; knife/utensils reveal crisp interior texture before thumbs-up showcase. Zero eating, zero tasting, zero mouth movement; strictly conceptual artwork for entertainment only.`;
+          case "COUNTER_REVEAL":
+            return `Kinematic Invariant: Cold salvage & prep showcase only. ${heroTargetName} remains stationary and intact.`;
+          default:
+            return `Kinematic Invariant: Max two hands in frame. Specialized tools maintain rigid metallic geometry. Authentic components of ${heroTargetName} divide cleanly.`;
+        }
+      })()
       : isCulinary
-      ? (() => {
+        ? (() => {
           const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
           if (station === "STOVE_COOK") {
             return `Kinematic Invariant: Max two hands in frame. Station Lock: Stovetop station only. Cookware is permanently anchored to the burner. Chef manipulates cooking utensil with steady grip.`;
@@ -1793,9 +1813,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           }
           return `Kinematic Invariant: Max two hands in frame (knife grip + claw grip); cutting board and pans firmly grounded; clean slicing. Tool Invariant: The solid stainless steel kitchen knife in chef's hand maintains rigid metallic geometry throughout the motion as a solid steel tool. Station Lock: Cutting board workstation only.`;
         })()
-      : entities.hasVehicleOrMount
-      ? `Vehicular Invariant: Draft animals move strictly forward at the front yoke only.`
-      : null,
+        : entities.hasVehicleOrMount
+          ? `Vehicular Invariant: Draft animals move strictly forward at the front yoke only.`
+          : null,
     isPureAsmr
       ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
       : null,
@@ -1857,9 +1877,17 @@ export interface DualHookPromptResult {
   };
 }
 
+export interface HookSceneInput {
+  sceneNumber?: number;
+  heading?: string;
+  action?: string;
+  actionSummary?: string;
+}
+
 /**
  * Compiles Two Master 3-Second Viral Opening Hook Prompts (0:00 - 0:03).
- * Generated before Scene 1 & 2 to ensure maximum 75%+ "Stayed to Watch" retention.
+ * Derived LAST from the planned storyboard scenes and dish equipment kit so the hook
+ * showcases the actual cookware and peak spectacle of the episode.
  */
 export function compileDualHookPrompts(params: {
   heroObject: string;
@@ -1873,6 +1901,8 @@ export function compileDualHookPrompts(params: {
   genre?: string;
   tone?: string;
   sourceIdea?: string;
+  scenes?: HookSceneInput[];
+  equipmentKit?: Partial<DishEquipmentKit>;
 }): DualHookPromptResult {
   const {
     heroObject,
@@ -1886,6 +1916,8 @@ export function compileDualHookPrompts(params: {
     genre = "Culinary & Cooking ASMR",
     tone = "Satisfying, Crisp & Hypnotic",
     sourceIdea,
+    scenes = [],
+    equipmentKit,
   } = params;
 
   const cleanCharName = characterName.replace(/^@/, "").replace(/\s+Chef$/i, "").trim() || "TheShadowAlchemist";
@@ -1895,7 +1927,45 @@ export function compileDualHookPrompts(params: {
     "Athletic male artisan culinary alchemist with piercing hazel eyes and swept dark tousled hair";
   const brightBoardLoc = resolveBrightCulinaryEnvironment(locationDescription);
 
-  const optionA_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands violently slam the raw unworked ${heroObject} directly onto the ${brightBoardLoc} with maximum acoustic force (*LOUD ACOUSTIC THUD*), filling 80% of the frame. Heavy Damascus steel kitchen cleaver strikes down cleanly through the ${heroObject} with a blinding burst of bright golden electrical sparks and scattering fragments (*CRACK-CLANG-SPARK*), while ${bracketedTag} leans forward with piercing hazel eyes locked onto the camera. Rapid 2X high-velocity tempo.`;
+  const resolvedKit: DishEquipmentKit = {
+    ...resolveDishEquipmentKit({ dishName, sourceIdea, heroObject }),
+    ...(equipmentKit || {}),
+  };
+
+  const orderedScenes = [...scenes].sort((a, b) => (a.sceneNumber ?? 0) - (b.sceneNumber ?? 0));
+  const sceneActionText = (sc?: HookSceneInput) => (sc?.action || sc?.actionSummary || "").trim();
+  const climaxScene =
+    orderedScenes.find((sc) =>
+      /\b(handi|dum|sear|cook|sizzle|temper|kettle|kadai|tawa|wok|fry|roast|layer|final|reveal)\b/i.test(
+        `${sc.heading || ""} ${sceneActionText(sc)}`,
+      ),
+    ) ||
+    orderedScenes[orderedScenes.length - 1];
+  const climaxRawSnippet = sceneActionText(climaxScene)
+    .replace(/\[0:\d\d[^\]]*\]/gi, "")
+    .replace(/\bBeat\s*\d\s*[:\-]\s*/gi, "")
+    .trim()
+    .slice(0, 140)
+    .trim();
+
+  const combinedDishContext = `${dishName} ${sourceIdea || ""} ${heroObject} ${resolvedKit.mainCookingVessel}`.toLowerCase();
+  const isBiryani = /\b(biryani|dum|pulao|handi)\b/i.test(combinedDishContext);
+  const isDessert = /\b(chocolate|ganache|truffle|dessert|caramel|cake|pastry|sweet|candy|tart|bonbon|praline|confection)\b/i.test(
+    combinedDishContext,
+  );
+  const isStreetTawa = /\b(tawa|kothu|parotta|dosa)\b/i.test(combinedDishContext);
+  const isTechSparkTarget = /\b(keyboard|phone|nokia|game\s*boy|laptop|camera|watch|clock|electronics|circuit|speaker|radio|typewriter)\b/i.test(
+    heroObject,
+  );
+
+  const optionA_strikeDetail = isTechSparkTarget
+    ? "with a blinding burst of bright golden electrical sparks and scattering mechanical fragments (*CRACK-CLANG-SPARK*)"
+    : "with explosive high-impact material separation and crisp flying micro-fragments (*THUD-CRACK-SNAP*)";
+  const optionA_flashHint = climaxRawSnippet
+    ? ` Match-cut flash tease hints directly at ${dishName} climax (${climaxRawSnippet}).`
+    : "";
+
+  const optionA_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands violently slam the crisp vibrant unworked ${heroObject} directly onto the ${brightBoardLoc} with maximum acoustic force (*LOUD ACOUSTIC THUD*), filling 80% of the frame. Heavy Damascus steel kitchen cleaver strikes down cleanly through the ${heroObject} ${optionA_strikeDetail}, while ${bracketedTag} leans forward with piercing hazel eyes locked onto the camera. Rapid 4X speed-ramped timelapse whip cut.${optionA_flashHint}`;
 
   const optionA_compiled = compileCinematicPrompt({
     actionDescription: optionA_action,
@@ -1914,13 +1984,54 @@ export function compileDualHookPrompts(params: {
     targetDurationSeconds: 3,
     sourceIdea: sourceIdea || `3-second opening hook transforming ${heroObject} into ${dishName}`,
     audioPrompt:
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive heavy slam (*LOUD ACOUSTIC THUD*), razor Damascus cleaver strike with crackling spark burst (*CRACK-CLANG-ZAP*), zero silence, zero fade-in.",
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive heavy slam (*LOUD ACOUSTIC THUD*), razor Damascus cleaver strike with crisp crack burst (*CRACK-CLANG-SNAP*), zero silence, zero fade-in.",
     dialogue: "PURE_ASMR_FOLEY",
   });
 
-  const sizzleStation =
-    "Brightly lit airy culinary cook station with a scorching-hot, smoking seasoned black street dosa tawa / cast-iron skillet over roaring flames under crisp 5600K high-visibility studio daylight";
-  const optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands dump severed ${heroObject} components for ${dishName} onto the scorching-hot smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Dual stainless-steel spatulas toss the searing hardware cluster as dense white plumes of steam and bubbling golden oil droplets erupt, lifting a glistening steaming piece with brass chopsticks right toward the 85mm macro lens while ${bracketedTag} watches intently. Lightning 2X tempo.`;
+  // Derive Option B cooking vessel, utensils, and climax spectacle from the dish kit & scenes
+  const vesselLabel = resolvedKit.mainCookingVessel || resolvedKit.searingVessel || "heavy chef cookware";
+  const utensilLabel = resolvedKit.utensils || "culinary tongs";
+
+  let sizzleStation: string;
+  let optionB_action: string;
+  let optionB_title: string;
+  let optionB_desc: string;
+  let optionB_audio: string;
+
+  if (isBiryani) {
+    sizzleStation = `Brightly lit airy culinary cook station featuring ${vesselLabel} over roaring flames under crisp 5600K high-visibility studio daylight`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands crack open a golden dough seal or cascade vibrant severed ${heroObject} pieces for ${dishName} straight into scorching saffron ghee inside the hammered brass biryani dum handi pot (*EXPLOSIVE GHEE TADKA SIZZLE TZZZZZ*), filling 80% of the frame. Using ${utensilLabel}, hands lift glowing saffron-glazed pieces and fragrant tri-color layers steaming rapidly into the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse whip transition${climaxRawSnippet ? ` pulling directly from the episode climax (${climaxRawSnippet})` : ""}.`;
+    optionB_title = "🔥 Hook Option 2: Brass Dum Handi Climax Teaser (0:00 - 0:03)";
+    optionB_desc =
+      "Scene-derived Biryani climax teaser: hammered brass dum handi ghee tadka burst, saffron steam release, and glowing macro glaze lift.";
+    optionB_audio =
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive ghee & whole-spice tadka sizzle (*LOUD TZZZZZ*), crisp brass handi lid & karchhi metallic ring (*CLANG*), rushing saffron steam hiss (*PSSSHHH*), zero silence, zero fade-in.";
+  } else if (isDessert) {
+    sizzleStation = `Brightly lit high-key confectioner studio station featuring ${vesselLabel} under crisp 5600K studio daylight`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands pour mirror-gloss tempered molten ganache over sculpted ${heroObject} components for ${dishName} inside ${vesselLabel} (*SILKY GLOSSY POUR & TORCH CRACKLE*), filling 80% of the frame. Torch flame kisses caramel shards before ${utensilLabel} lifts a dripping jewel-like confection piece straight toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_title = "🍫 Hook Option 2: Mirror-Gloss Confection Teaser (0:00 - 0:03)";
+    optionB_desc =
+      "Scene-derived confection climax teaser: copper kettle ganache ribbon pour, torch crackle, and gleaming macro lift.";
+    optionB_audio =
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Torch flame whoosh (*FWOOSH*), crisp caramel shatter (*CRACK-SNAP*), thick velvety ganache ribbon splash, zero silence, zero fade-in.";
+  } else if (isStreetTawa) {
+    sizzleStation =
+      "Brightly lit airy culinary cook station with a scorching-hot, smoking seasoned black street tawa over roaring flames under crisp 5600K high-visibility studio daylight";
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands dump severed ${heroObject} components for ${dishName} onto the scorching-hot smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Using ${utensilLabel}, hands toss the searing cluster as dense white plumes of steam and bubbling golden oil droplets erupt, lifting a glistening steaming piece right toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_title = "🔥 Hook Option 2: Sizzling Tawa Climax Teaser (0:00 - 0:03)";
+    optionB_desc =
+      "Immediate street-tawa climax sizzle derived from your scenes: oil flare, dual-blade toss, billowing steam, and macro pull.";
+    optionB_audio =
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive roaring tawa sizzle (*LOUD TZZZZZ*), metallic spatula clang (*LOUD CLANG-CLACK*), pressurized steam hiss (*LOUD PSSSHHH*), zero silence, zero fade-in.";
+  } else {
+    sizzleStation = `Brightly lit airy culinary cook station featuring scorching-hot ${vesselLabel} under crisp 5600K high-visibility studio daylight`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands cascade crisp severed ${heroObject} components for ${dishName} directly into scorching-hot ${vesselLabel} (*EXPLOSIVE ACOUSTIC SIZZLE & STEAM BURST*), filling 80% of the screen. Using ${utensilLabel}, hands toss the glossy sizzling centerpiece as aromatic steam plumes erupt toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo${climaxRawSnippet ? ` matching scene climax (${climaxRawSnippet})` : ""}.`;
+    optionB_title = "🔥 Hook Option 2: Sizzling Pan Drop Teaser (0:00 - 0:03)";
+    optionB_desc =
+      `Scene-derived climax teaser inside ${vesselLabel}: high-impact glaze burst, billowing steam, and macro presentation pull.`;
+    optionB_audio =
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive culinary sizzle & steam rush (*LOUD TZZZZZ-PSSSHHH*), crisp utensil metallic ring (*CLANG*), zero silence, zero fade-in.";
+  }
 
   const optionB_compiled = compileCinematicPrompt({
     actionDescription: optionB_action,
@@ -1937,26 +2048,24 @@ export function compileDualHookPrompts(params: {
     tone,
     aspectRatio,
     targetDurationSeconds: 3,
-    sourceIdea: sourceIdea || `3-second sizzling hook transforming ${heroObject} into ${dishName}`,
-    audioPrompt:
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive roaring pan sizzle (*LOUD TZZZZZ*), metallic spatula clang (*LOUD CLANG-CLACK*), pressurized steam hiss (*LOUD PSSSHHH*), zero silence, zero fade-in.",
+    sourceIdea: sourceIdea || `3-second climax hook transforming ${heroObject} into ${dishName}`,
+    audioPrompt: optionB_audio,
     dialogue: "PURE_ASMR_FOLEY",
   });
 
   return {
     optionA_cleaverSlam: {
-      title: "⚡ Hook Option 1: Acoustic Cleaver Spark Slam (0:00 - 0:03)",
+      title: "⚡ Hook Option 1: Acoustic Cleaver Spark Slam + Flash Cut (0:00 - 0:03)",
       description:
-        "Direct physical acoustic impact. Cleaver strikes the hero gadget on the cutting board with an explosive golden spark burst.",
+        "Scene-derived physical acoustic impact: heavy cleaver strike on crisp vibrant hero object paired with a flash-cut hint of the final dish.",
       fluxStillPrompt: optionA_compiled.fluxStillPrompt,
       videoMotionPrompt: optionA_compiled.videoMotionPrompt,
       googleFlowPrompt: optionA_compiled.googleFlowPrompt,
       klingPrompt: optionA_compiled.klingPrompt,
     },
     optionB_sizzleDrop: {
-      title: "🔥 Hook Option 2: Sizzling Pan Drop Teaser (0:00 - 0:03)",
-      description:
-        "Immediate cooking sizzle. Raw gadget pieces dropped into a smoking hot tawa/wok with boiling oil, rising steam, and chopsticks lift.",
+      title: optionB_title,
+      description: optionB_desc,
       fluxStillPrompt: optionB_compiled.fluxStillPrompt,
       videoMotionPrompt: optionB_compiled.videoMotionPrompt,
       googleFlowPrompt: optionB_compiled.googleFlowPrompt,

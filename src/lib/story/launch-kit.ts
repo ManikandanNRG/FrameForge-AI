@@ -493,7 +493,7 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
   }
 
   let heroObject = cleanTitle;
-  const dishRegex = new RegExp(`\\b(?:${dishName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|Feast|Gourmet|Street|Food|The|A|An)\\b`, "gi");
+  const dishRegex = new RegExp(`\\b(?:Dum\\s+${dishName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|${dishName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|Feast|Gourmet|Street|Food|The|A|An)\\b`, "gi");
   const candidateObject = heroObject.replace(dishRegex, "").replace(/\s+/g, " ").trim();
   if (candidateObject.length >= 3) {
     heroObject = candidateObject;
@@ -1405,6 +1405,11 @@ ${hashtagsList.join(" ")}`;
     aspectRatio: project.aspectRatio || "PORTRAIT_9_16",
     visualStyle,
     sourceIdea: project.sourceIdea || "",
+    scenes: scenes.map((sc) => ({
+      sceneNumber: sc.sceneNumber,
+      heading: sc.heading,
+      action: sc.shots?.[0]?.actionDescription || sc.actionSummary || sc.action,
+    })),
   });
 
   const thumbnailPrompts = {

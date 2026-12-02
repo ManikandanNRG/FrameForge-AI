@@ -1195,68 +1195,6 @@ export default function StoryboardPage() {
             )}
           </div>
 
-          {/* 3-Second Viral Opening Hooks (Run BEFORE Scene 1 & 2) */}
-          {hookPrompts && (
-            <div className="mb-4 p-2.5 rounded-xl border border-amber-300 bg-gradient-to-b from-amber-500/10 via-amber-50 to-orange-50/50 shadow-2xs">
-              <div className="flex items-center justify-between pb-2 mb-2 border-b border-amber-200">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
-                  <span className="text-xs font-black text-rose-950 uppercase tracking-wider">
-                    Opening Hook (0:00 - 0:03)
-                  </span>
-                </div>
-                <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200">
-                  Pre-Scene
-                </span>
-              </div>
-              <p className="text-[11px] text-amber-950 font-medium leading-tight mb-2">
-                Generate &amp; edit one of these 3-second acoustic hooks <strong>BEFORE</strong> Scene 1 to eliminate the initial 3-second swipe-away.
-              </p>
-
-              <div className="space-y-1.5">
-                {/* Hook Option 1 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelected(null);
-                    setSelectedHook("optionA");
-                  }}
-                  className={`w-full text-left p-2 rounded-lg text-xs transition border flex items-center justify-between ${
-                    selectedHook === "optionA" && !selected
-                      ? "bg-amber-500 text-slate-950 font-bold border-amber-500 shadow-xs"
-                      : "bg-white border-amber-200 text-slate-800 hover:bg-amber-100/60"
-                  }`}
-                >
-                  <span className="truncate flex items-center gap-1.5">
-                    <span>⚡</span>
-                    <span className="font-bold">Hook 1: Cleaver Slam</span>
-                  </span>
-                  <span className="text-[10px] font-mono opacity-80 shrink-0">0:00 - 0:03</span>
-                </button>
-
-                {/* Hook Option 2 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelected(null);
-                    setSelectedHook("optionB");
-                  }}
-                  className={`w-full text-left p-2 rounded-lg text-xs transition border flex items-center justify-between ${
-                    selectedHook === "optionB" && !selected
-                      ? "bg-rose-500 text-white font-bold border-rose-500 shadow-xs"
-                      : "bg-white border-rose-200 text-slate-800 hover:bg-rose-50"
-                  }`}
-                >
-                  <span className="truncate flex items-center gap-1.5">
-                    <span>🔥</span>
-                    <span className="font-bold">Hook 2: Pan Sizzle Drop</span>
-                  </span>
-                  <span className="text-[10px] font-mono opacity-80 shrink-0">0:00 - 0:03</span>
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Shot list */}
           {scenes.map(sc => (
             <div key={sc.id} className="mb-3.5">
@@ -1349,6 +1287,73 @@ export default function StoryboardPage() {
               </div>
             </div>
           ))}
+
+          {/* 3-Second Viral Opening Hooks (Planned LAST from your Scenes 1-8) */}
+          {hookPrompts && (
+            <div className="mt-4 p-2.5 rounded-xl border border-amber-300 bg-gradient-to-b from-amber-500/10 via-amber-50 to-orange-50/50 shadow-2xs">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-amber-200">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                  <span className="text-xs font-black text-rose-950 uppercase tracking-wider">
+                    Opening Hook (0:00 - 0:03)
+                  </span>
+                </div>
+                <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200">
+                  From Scenes
+                </span>
+              </div>
+              <p className="text-[11px] text-amber-950 font-medium leading-tight mb-2">
+                Planned <strong>LAST</strong> from your scenes above — choose a 3-second hook matching your actual dish &amp; cookware.
+              </p>
+
+              <div className="space-y-1.5">
+                {/* Hook Option 1 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(null);
+                    setSelectedHook("optionA");
+                  }}
+                  className={`w-full text-left p-2 rounded-lg text-xs transition border flex items-center justify-between ${
+                    selectedHook === "optionA" && !selected
+                      ? "bg-amber-500 text-slate-950 font-bold border-amber-500 shadow-xs"
+                      : "bg-white border-amber-200 text-slate-800 hover:bg-amber-100/60"
+                  }`}
+                >
+                  <span className="truncate flex items-center gap-1.5">
+                    <span>⚡</span>
+                    <span className="font-bold">Hook 1: Cleaver Slam</span>
+                  </span>
+                  <span className="text-[10px] font-mono opacity-80 shrink-0">0:00 - 0:03</span>
+                </button>
+
+                {/* Hook Option 2 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(null);
+                    setSelectedHook("optionB");
+                  }}
+                  className={`w-full text-left p-2 rounded-lg text-xs transition border flex items-center justify-between ${
+                    selectedHook === "optionB" && !selected
+                      ? "bg-rose-500 text-white font-bold border-rose-500 shadow-xs"
+                      : "bg-white border-rose-200 text-slate-800 hover:bg-rose-50"
+                  }`}
+                >
+                  <span className="truncate flex items-center gap-1.5">
+                    <span>🔥</span>
+                    <span className="font-bold">
+                      Hook 2:{" "}
+                      {hookPrompts.optionB_sizzleDrop.title
+                        .replace(/^[^\w\s]*\s*Hook Option 2:\s*/i, "")
+                        .replace(/\s*\(0:00.*$/, "") || "Signature Vessel Climax"}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-mono opacity-80 shrink-0">0:00 - 0:03</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: shot studio canvas */}
@@ -1361,20 +1366,20 @@ export default function StoryboardPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                     <div className="flex items-center gap-2">
                       <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white font-mono font-black text-xs uppercase tracking-wider shadow-xs">
-                        🎣 0:00 - 0:03 Pre-Scene Viral Hook
+                        🎣 0:00 - 0:03 Opening Hook (Derived From Scenes)
                       </span>
                       <span className="text-xs font-bold text-amber-950 bg-amber-200/80 px-2 py-0.5 rounded-full border border-amber-300">
                         Law of 3-Second Retention
                       </span>
                     </div>
                     <span className="text-xs font-mono text-slate-600">
-                      Run this prompt BEFORE Scene 1 &amp; 2
+                      Planned LAST from Scenes 1–{scenes.length || 8}; edit first in timeline
                     </span>
                   </div>
                   <h2 className="text-2xl font-black text-slate-900 tracking-tight">
                     {selectedHook === "optionA"
-                      ? "⚡ Hook Option 1: Macro Cleaver Spark Slam (0:00 - 0:03)"
-                      : "🔥 Hook Option 2: Sizzling Pan Drop Teaser (0:00 - 0:03)"}
+                      ? hookPrompts.optionA_cleaverSlam.title
+                      : hookPrompts.optionB_sizzleDrop.title}
                   </h2>
                   <p className="text-xs text-slate-700 leading-relaxed mt-1">
                     {selectedHook === "optionA"
@@ -1406,9 +1411,9 @@ export default function StoryboardPage() {
                       <div className="font-extrabold text-amber-900 text-[11px] uppercase tracking-wide">
                         Beat 3 (1.8s - 3.0s)
                       </div>
-                      <div className="font-bold text-slate-900 text-xs mt-0.5">Culinary Proof &amp; Sizzle</div>
+                      <div className="font-bold text-slate-900 text-xs mt-0.5">Climax Spectacle &amp; Pull</div>
                       <div className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                        Gadget parts dropped into scorching pan with violent *TCHRRR* steam or chef eye-lock.
+                        Signature cookware sizzle/steam reveal or glossy dish pull matching your scene climax.
                       </div>
                     </div>
                   </div>
@@ -1426,7 +1431,7 @@ export default function StoryboardPage() {
                     }`}
                   >
                     <span>⚡</span>
-                    <span>Hook Option 1: Cleaver Spark Slam</span>
+                    <span>Hook Option 1: Cleaver Slam + Flash</span>
                   </button>
                   <button
                     type="button"
@@ -1438,7 +1443,12 @@ export default function StoryboardPage() {
                     }`}
                   >
                     <span>🔥</span>
-                    <span>Hook Option 2: Sizzling Pan Drop Teaser</span>
+                    <span>
+                      Hook Option 2:{" "}
+                      {hookPrompts.optionB_sizzleDrop.title
+                        .replace(/^[^\w\s]*\s*Hook Option 2:\s*/i, "")
+                        .replace(/\s*\(0:00.*$/, "") || "Signature Vessel Climax"}
+                    </span>
                   </button>
                 </div>
 

@@ -186,7 +186,6 @@ export function compileTransformationClipsToProductionPlan(params: {
 
     unit.clipUnits.forEach((clip, idx) => {
       const shotNumber = idx + 1;
-      const angle = MACRO_ANGLES[(clip.clipOrder - 1) % MACRO_ANGLES.length];
       const groupedSteps = clip.groupedStepIds
         .map((id) => stepMap.get(id))
         .filter((s): s is NonNullable<typeof s> => Boolean(s));
@@ -197,6 +196,12 @@ export function compileTransformationClipsToProductionPlan(params: {
 
       const primaryStageType = groupedSteps[0]?.stageType;
       const isFinalReveal = groupedSteps.some((s) => s.stageType === "FINAL_REVEAL");
+      const activeWorkAngles = MACRO_ANGLES.slice(0, 3);
+      const angle = isFinalReveal
+        ? MACRO_ANGLES[3]
+        : primaryStageType === "COOK_SPECTACLE"
+          ? MACRO_ANGLES[2]
+          : activeWorkAngles[(clip.clipOrder - 1) % activeWorkAngles.length];
       const validPlatter = filterValidEquipmentText(design.dish.servingPlatter);
       const safetyNote = isFinalReveal
         ? ` Showcase plated ${design.dish.dishName}${validPlatter ? ` on ${validPlatter}` : ""} as conceptual ASMR art (strictly zero eating or tasting; ${safetyStatement}).`

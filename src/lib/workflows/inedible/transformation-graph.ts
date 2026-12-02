@@ -402,7 +402,11 @@ export function planScenesAndClipsFromTransformation(
   design: Pick<TransformationDesign, "heroObject" | "components" | "ingredients" | "steps" | "dish">,
   options?: {
     targetRuntimeSeconds?: number;
-    structure?: EpisodeStructureSpec | EpisodeStructurePresetId | CustomEpisodeStructureInput;
+    structure?:
+      | EpisodeStructureSpec
+      | EpisodeStructurePresetId
+      | "inedible-60s-8stage"
+      | CustomEpisodeStructureInput;
     durationPolicy?: DurationPolicy;
   },
 ): ScenePlanUnit[] {
@@ -432,11 +436,41 @@ export function planScenesAndClipsFromTransformation(
   }> = [];
 
   if (resolvedStructure) {
-    // Allocate steps across the configured blueprint stages cleanly
+    // Allocate steps across the configured blueprint stages cleanly, spreading
+    // evenly across repeated stage types (e.g. multiple TRANSFORM_PREP stages in 8-stage mode).
     const buckets: TransformationStep[][] = resolvedStructure.stages.map(() => []);
-    for (const step of orderedSteps) {
-      const idx = closestStageIndex(step.stageType, resolvedStructure.stages);
-      buckets[idx].push(step);
+    if (
+      resolvedStructure.stages.length === orderedSteps.length &&
+      orderedSteps.every((s, idx) => s.stageType === resolvedStructure.stages[idx].stageType)
+    ) {
+      orderedSteps.forEach((step, idx) => buckets[idx].push(step));
+    } else {
+      const stepsByPrimaryIdx = new Map<number, TransformationStep[]>();
+      for (const step of orderedSteps) {
+        const idx = closestStageIndex(step.stageType, resolvedStructure.stages);
+        const list = stepsByPrimaryIdx.get(idx) ?? [];
+        list.push(step);
+        stepsByPrimaryIdx.set(idx, list);
+      }
+
+      for (const [primaryIdx, matchedSteps] of stepsByPrimaryIdx.entries()) {
+        const targetStageType = resolvedStructure.stages[primaryIdx].stageType;
+        const slotIndices = resolvedStructure.stages
+          .map((st, sIdx) => (st.stageType === targetStageType ? sIdx : -1))
+          .filter((sIdx) => sIdx >= 0);
+
+        if (slotIndices.length <= 1 || matchedSteps.length === 1) {
+          buckets[primaryIdx].push(...matchedSteps);
+        } else {
+          matchedSteps.forEach((step, k) => {
+            const slotOffset = Math.min(
+              slotIndices.length - 1,
+              Math.floor((k * slotIndices.length) / matchedSteps.length),
+            );
+            buckets[slotIndices[slotOffset]].push(step);
+          });
+        }
+      }
     }
 
     sceneGroupsWithBlueprint = resolvedStructure.stages
@@ -758,15 +792,14 @@ export function validateTransformationDesign(
     });
   }
 
-  const allStepCookText = design.steps
-    .filter((s) => s.stageType === "COOK_SPECTACLE")
-    .map((s) => `${s.title} ${s.method} ${s.equipment || ""}`)
-    .join(" ");
-  const cookedDishOrVesselRe =
-    /\b(?:chocolate|ganache|truffle|biryani|kothu|tempura|samosa|idiyappam|stir-?fry|roast|deep-?fry|boiled|steamed|skillet|tawa|kadai|wok|handi|kettle|bain-marie|steamer)\b/i;
+  const allStepText = design.steps.map((s) => `${s.title} ${s.method} ${s.equipment || ""}`).join(" ");
   const requiresCookingVessel =
-    THERMAL_VESSEL_REQUIRED_RE.test(allStepCookText) ||
-    cookedDishOrVesselRe.test(`${design.dish.dishName} ${design.steps.map((s) => s.equipment || "").join(" ")}`);
+    design.steps.some(
+      (s) =>
+        s.stageType === "COOK_SPECTACLE" &&
+        THERMAL_VESSEL_REQUIRED_RE.test(`${s.title} ${s.method} ${s.equipment || ""}`),
+    ) ||
+    THERMAL_VESSEL_REQUIRED_RE.test(`${design.dish.dishName} ${allStepText}`);
 
   if (requiresCookingVessel && isPlaceholderEquipmentValue(eq.mainCookingVessel)) {
     errors.push({
@@ -1010,8 +1043,8 @@ function deriveComponentChoreography(params: {
 
   const sanitizedCustomMethod =
     customCookingMethod &&
-    !/\b(?:transmut(?:e|ation)|magically|none)\b/i.test(customCookingMethod) &&
-    !isPlaceholderEquipmentValue(customCookingMethod)
+      !/\b(?:transmut(?:e|ation)|magically|none)\b/i.test(customCookingMethod) &&
+      !isPlaceholderEquipmentValue(customCookingMethod)
       ? normalizePhraseFragment(customCookingMethod)
       : undefined;
 
@@ -1103,18 +1136,11 @@ function deriveComponentChoreography(params: {
     };
   }
 
-  const roleActionVerb = isColdNoCook
-    ? role === "SPICE_DUST"
-      ? "microplane-grate and dust"
-      : role === "GLAZE_SAUCE"
-        ? "whisk, chill, and drizzle"
-        : role === "PROTEIN_ANALOGUE"
-          ? "razor-slice, fillet, and chill"
-          : "carve, julienne, and shape"
-    : role === "SPICE_DUST"
+  const roleActionVerb =
+    role === "SPICE_DUST"
       ? "grind and sift"
       : role === "GLAZE_SAUCE"
-        ? "melt, whisk, and chill-glaze"
+        ? "melt, whisk, and reduce"
         : role === "PROTEIN_ANALOGUE"
           ? "chop, crush, and sear"
           : "slice, shred, and shape";
@@ -1212,9 +1238,9 @@ export function discoverTransformationDesignDeterministic(params: {
     mainCookingVessel: isColdNoCookDish
       ? filterValidEquipmentText(params.equipmentKit?.mainCookingVessel) || defaultKit.mainCookingVessel
       : sanitizeToolOrVessel(
-          params.equipmentKit?.mainCookingVessel,
-          defaultKit.mainCookingVessel,
-        ),
+        params.equipmentKit?.mainCookingVessel,
+        defaultKit.mainCookingVessel,
+      ),
     utensils: sanitizeToolOrVessel(params.equipmentKit?.utensils, defaultKit.utensils),
     servingPlatter: sanitizeToolOrVessel(
       params.equipmentKit?.servingPlatter,

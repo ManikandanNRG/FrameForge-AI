@@ -493,6 +493,10 @@ export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
     category: "SNEAKER_FOOTWEAR",
     detectRegex: /\b(sneaker|shoe|sneakers|shoes|nike|boot|footwear)\b/i,
     canonicalHeroName: "Sneaker",
+    nativeOriginHabitat:
+      "Towering illuminated sneakerhead studio vault with floor-to-ceiling backlit acrylic shoe-box towers cascading down in a dramatic domino shelf drop under crisp 5600K commercial studio light",
+    harvestMethod:
+      "Popping open a towering backlit acrylic sneaker box stack and pulling one crisp pair cleanly out in high-speed commercial whip motion",
     subComponents: [
       {
         matchRegex: /\b(soles?|outsoles?|waffle sole|rubber bottom)\b/i,
@@ -519,6 +523,10 @@ export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
     detectRegex: /\b(cricket\s*bat|cricket\s*ball|willow\s*bat|leather\s*ball|cricket)\b/i,
     canonicalHeroName:
       "Brand-New High-Density Crimson & Bright Honey-Cream English Willow Cricket Bat & Leather Cricket Ball",
+    nativeOriginHabitat:
+      "Sunlit emerald-green cricket stadium pitch & antique teak pavilion locker alcove where tipped wooden ball crates and ball-feeder hoppers cascade hundreds of glossy candy-crimson stitched cricket balls across crisp grass and wooden wickets under bright 5600K daylight, beside a leather kit bag holding bright honey-cream English willow bats",
+    harvestMethod:
+      "Two-step Hollywood one-by-one harvest: First, tip an overflowing wooden stadium crate so hundreds of glossy crimson cricket balls pour and bounce across the sunlit emerald turf toward the 85mm macro lens, snatching ONE hero ball mid-bounce. Second, whip-cut to the pavilion locker rack and unzip a leather kit bag to draw ONE bright honey-cream English willow bat cleanly upward before smash-cutting onto the studio oak block",
     subComponents: [
       {
         matchRegex: /\b(willow|wood grain|bat|blade|shavings?|rice)\b/i,
@@ -670,6 +678,70 @@ export function resolveObjectComponentSpecs(heroObjectNameOrIdea: string, action
     defaultVessel: undefined,
     vesselNegatives: [],
     isLargeObject: false,
+  };
+}
+
+const SMALL_COLLECTIBLE_OBJECT_RE =
+  /\b(ball|balls|bulb|bulbs|soap|soaps|phone|phones|key|keys|keycap|switch|gear|cog|watch|clock|stone|pebble|gem|crystal|marbles?|coin|card|lens|cartridge|chip|bolt|nut|screw|candy|dice|lock|ring|toy)\b/i;
+
+/**
+ * Generates Hollywood-director opening choreography for Scene 1 (`OBJECT_REVEAL`):
+ * 1. Opens in an interesting native origin habitat (`nativeOriginHabitat`) rather than a static cutting board.
+ * 2. Uses abundant scale (overflowing crates / bouncing cascades / racks) for small objects so visuals feel dramatic.
+ * 3. Introduces compound multi-item objects (`&` / `and`) strictly one-by-one across beats instead of juggling both at once.
+ */
+export function buildHollywoodOpeningSpectacle(params: {
+  heroName: string;
+  primaryTool?: string;
+  sourceIdea?: string | null;
+}): {
+  stationLabel: string;
+  actionMethod: string;
+  foleyCue: string;
+} {
+  const { heroName, primaryTool = "Damascus steel cleaver", sourceIdea } = params;
+  const specs = resolveObjectComponentSpecs(heroName, sourceIdea || "");
+  const heroItems = heroName
+    .split(/\s*(?:&|\band\b|\+)\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+  const isSmallObject = SMALL_COLLECTIBLE_OBJECT_RE.test(`${heroName} ${sourceIdea || ""}`);
+
+  if (specs.category === "SPORTS_CRICKET_GEAR") {
+    return {
+      stationLabel: "Sunlit Cricket Stadium Turf & Pavilion Kit Locker",
+      actionMethod:
+        `Beat 1: [0:00-0:02] In a sunlit emerald-green cricket stadium pitch under crisp 5600K golden daylight, an overturned wooden stadium hopper crate erupts — cascading hundreds of glossy high-density candy-crimson stitched cricket balls bouncing diagonally across wooden wickets straight toward the 85mm macro lens (*THUNDER-BOUNCE-CLACK*); black-gloved hands snatch ONE crimson ball from the bouncing torrent (only cricket balls in frame, zero bat yet). Beat 2: [0:02-0:04] Fast whip-pan into the sunlit teak pavilion locker rack: hands unzip a brown leather team kit bag and draw ONE crisp bright honey-cream English willow cricket bat upward through sunbeams (*ZIP-WHOOSH*). Beat 3: [0:04-0:06] Smash-cut slam onto the bright natural oak bench piled with overflowing crimson balls (bat off-board for Scene 2) as ${primaryTool} drops cleanly through the hero crimson ball seam (*THUD-CRACK-SNAP*)`,
+      foleyCue:
+        "Thunderous bouncing cascade of hundreds of leather cricket balls (*THUNDER-CLACK*), crisp leather kit-bag zip whoosh (*ZIP-WHOOSH*), and sharp stadium-to-bench cleaver seam split (*THUD-CRACK*)",
+    };
+  }
+
+  const originBackdrop =
+    specs.nativeOriginHabitat ||
+    `Dramatic sunlit industrial artisan vault & tiered collector shelving overflowing with ${heroName} stock under crisp 5600K rim daylight`;
+  const abundanceLine = isSmallObject
+    ? `tipping an overflowing crate / collector bin so dozens of vibrant ${heroItems[0] || heroName} cascade and spill dynamically across the frame (*CRASH-CLATTER*)`
+    : specs.harvestMethod
+      ? specs.harvestMethod.replace(/\.+$/, "")
+      : `lifting and pulling an intact ${heroItems[0] || heroName} cleanly from ${originBackdrop} with sweeping commercial motion`;
+
+  if (heroItems.length >= 2) {
+    const firstItem = heroItems[0];
+    const secondItem = heroItems[1];
+    return {
+      stationLabel: originBackdrop.split(/,|with|where/i)[0]?.trim().slice(0, 64) || "Origin Harvest Showcase",
+      actionMethod: `Beat 1: [0:00-0:02] Inside ${originBackdrop}, open in dramatic speed-ramped commercial macro as ${abundanceLine} focusing ONLY on ${firstItem} first. Beat 2: [0:02-0:04] Lightning whip-cut across the origin rack revealing and retrieving ${secondItem} cleanly ONE BY ONE (*ZIP-WHOOSH*). Beat 3: [0:04-0:06] Smash-cut to the bright studio oak block slamming the hero piece alone under ${primaryTool} to crack exterior seams open (*THUD-CRACK*)`,
+      foleyCue:
+        "Explosive cascading harvest tumble (*CRASH-CLATTER*), crisp whip retrieval whoosh (*ZIP-WHOOSH*), and heavy studio impact crack (*THUD-CRACK*)",
+    };
+  }
+
+  return {
+    stationLabel: originBackdrop.split(/,|with|where/i)[0]?.trim().slice(0, 64) || "Origin Harvest Showcase",
+    actionMethod: `Beat 1: [0:00-0:02] Inside ${originBackdrop}, open with a bold commercial kinetic harvest — ${abundanceLine} (*THUD-CLATTER*). Beat 2: [0:02-0:04] Snatch the gleaming centerpiece ${heroName} cleanly through crisp 5600K sunbeams in tight hero macro (*SNAP-WHOOSH*). Beat 3: [0:04-0:06] Smash-cut slam onto the bright oak butcher block as ${primaryTool} cracks open outer latches to expose inner core components (*THUD-CRACK*)`,
+    foleyCue:
+      "Dramatic cascading origin harvest impact (*CRASH-CLATTER*), snappy macro grip pull, and solid workbench latch crack (*THUD-CRACK*)",
   };
 }
 

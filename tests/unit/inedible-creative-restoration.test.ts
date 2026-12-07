@@ -23,6 +23,7 @@ import {
 import { resolveContinuityFromInputs } from "@/lib/production/continuity-resolver";
 import { compileTransformationClipsToProductionPlan } from "@/lib/production/clip-compiler";
 import { compileCinematicPrompt, compileDualHookPrompts } from "@/lib/story/prompt-compiler";
+import { buildHollywoodOpeningSpectacle } from "@/lib/story/world-engine";
 import { auditRapidAsmrProject } from "@/lib/story/rapid-asmr-qc";
 import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
 
@@ -498,5 +499,41 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
     expect(chocHooks.optionB_sizzleDrop.title).toContain("Confection");
     expect(chocHooks.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).toContain("kettle");
     expect(chocHooks.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).not.toContain("dosa tawa");
+  });
+
+  it("enforces interesting native origin harvest, abundant small-object scale, and one-by-one Beat 1 sourcing", () => {
+    const cricketOpening = buildHollywoodOpeningSpectacle({
+      heroName: "Cricket Bat & Crimson Leather Cricket Ball",
+      primaryTool: "Damascus steel cleaver",
+      sourceIdea: "Cricket bat and ball transformed into Dum Biryani",
+    });
+    expect(cricketOpening.stationLabel.toLowerCase()).toContain("stadium");
+    expect(cricketOpening.actionMethod).toContain("hundreds of glossy high-density candy-crimson stitched cricket balls");
+    expect(cricketOpening.actionMethod).toContain("zero bat yet");
+    expect(cricketOpening.actionMethod).toContain("Beat 2:");
+
+    // Beat 1 in stadium turf classifies as OBJECT_SOURCING even when Beat 3 uses a cleaver
+    const scene1Bundle = compileCinematicPrompt({
+      actionDescription: cricketOpening.actionMethod,
+      shotSize: "Extreme Close-Up",
+      cameraMovement: "Rapid Top-Down Macro Snap",
+      heroObject: "Cricket Bat & Crimson Leather Cricket Ball",
+      locationDescription: "Bright Sunlit Artisan Kitchen & Natural Light-Oak Butcher Block Workstation",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      sourceIdea: "Cricket bat and ball Dum Biryani",
+    });
+    expect(scene1Bundle.culinaryStation).toBe("OBJECT_SOURCING");
+    expect(scene1Bundle.fluxStillPrompt.toLowerCase()).toContain("cricket stadium");
+    expect(scene1Bundle.fluxStillPrompt.toLowerCase()).toContain("no kitchen cutting board in beat 1");
+    expect(scene1Bundle.fluxStillPrompt).toContain("NO knives");
+    expect(scene1Bundle.videoMotionPrompt).toContain("zero awkward dual-object juggling");
+
+    // Multi-part generic small object uses crate/collector abundance + one-by-one reveal
+    const glassMarbleOpening = buildHollywoodOpeningSpectacle({
+      heroName: "Vintage Glass Marbles & Brass Compass",
+      primaryTool: "brass mallet",
+    });
+    expect(glassMarbleOpening.actionMethod).toContain("ONE BY ONE");
+    expect(glassMarbleOpening.actionMethod).toContain("dozens of vibrant Vintage Glass Marbles");
   });
 });

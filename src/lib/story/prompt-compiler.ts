@@ -116,6 +116,19 @@ export type CulinaryStation =
 export function detectCulinaryStation(actionText: string, cameraMotionText?: string | null): CulinaryStation {
   const lower = `${actionText || ""} ${cameraMotionText || ""}`.toLowerCase();
 
+  // Check Beat 1 opening pose first for origin harvesting scenes (e.g. stadium pitch, arcade vault, crate avalanche)
+  const beat1Match = lower.match(/\bbeat\s*1\s*[:\-]\s*([\s\S]*?)(?=\bbeat\s*2\s*[:\-]|$)/i);
+  const beat1Lower = beat1Match?.[1] || "";
+  if (
+    beat1Lower &&
+    /\b(stadium|cricket\s+pitch|turf|pavilion|kit\s*bag|locker|hopper|avalanche|cascading|bouncing|pouring|rain(?:ing)?|quarry|warehouse|market|shelf|shelves|scrapyard|storage|vault|arcade|unboxing|retriev|plucks?|snatch|yank|crate)\b/i.test(
+      beat1Lower
+    ) &&
+    !/\b(dice|dicing|chop(?:ping)?|cleaver|grater?|rasps?|skillet|tawa|handi|kettle)\b/i.test(beat1Lower)
+  ) {
+    return "OBJECT_SOURCING";
+  }
+
   // 0. Rapid Hook / Sensory Teaser (Scene 1 Opening)
   if (/\b(rapid[- ]fire|4[- ]beat|sensory teaser|crate slam|retention hook|viral hook|rapid hook)\b/i.test(lower)) {
     return "RAPID_HOOK";
@@ -177,8 +190,8 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
     return "LIQUID_MARINADE";
   }
 
-  // 5. Object Sourcing / Salvage (Shelf, rack, e-waste, unboxing, cable snap, grabbing raw object, crate dump)
-  if (/\b(shelf|shelves|scrapyard|storage|reach(?:es)? up|rip(?:s|ping)? free|salvage|salvaging|unboxing|unplugs?|disconnect|retriev(?:e|ing)|grab(?:s|bing)? from|cable snaps?|crate dump|crate|dumps? \d+)\b/i.test(lower) &&
+  // 5. Object Sourcing / Salvage (Shelf, rack, stadium, crate avalanche, e-waste, unboxing, cable snap, grabbing raw object)
+  if (/\b(shelf|shelves|scrapyard|storage|stadium|cricket\s+pitch|pavilion|kit\s*bag|locker|hopper|avalanche|cascading|vault|arcade|reach(?:es)? up|rip(?:s|ping)? free|salvage|salvaging|unboxing|unplugs?|disconnect|retriev(?:e|ing)|grab(?:s|bing)? from|snatch|cable snaps?|crate dump|crate|dumps? \d+)\b/i.test(lower) &&
     !/\b(chopping|cleaver|dicing|knife|wok|burner|flame|sear)\b/i.test(lower)) {
     return "OBJECT_SOURCING";
   }
@@ -1389,6 +1402,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       if (isStoneTarget) {
         return brightLocationDesc || "Bright sunlit mountain rock quarry extraction bench in clear midday daylight with rugged granite walls, vibrating stainless steel chute, heavy steel anvil counter, and crisp natural high-visibility sunlight";
       }
+      if (/\b(stadium|cricket\s+pitch|turf|pavilion|wickets?|kit\s*bag|hopper|bouncing)\b/i.test(actionCleaned)) {
+        return "Sunlit emerald-green cricket stadium pitch & antique teak pavilion locker alcove overflowing with overturned wooden ball crates cascading hundreds of glossy candy-crimson stitched cricket balls across crisp grass and wooden wickets under bright 5600K golden daylight, with natural f/2.0 stadium depth bokeh (no kitchen cutting board in Beat 1)";
+      }
       if (brightLocationDesc) {
         const cleaned = brightLocationDesc
           .replace(/In the center is a heavy industrial steel workbench.*?wok burner\.?/gi, "")
@@ -1461,7 +1477,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           : `Strict Aesthetics: Unified surreal culinary showcase crafted progressively from ${heroTargetName} — cohesive sculpted edible-style textures${isDessertOrConfectionery ? " (tempered dark chocolate gloss, crisp wafer ribs, caramelized nibs)" : " (glistening seared glaze and rich roasted crunch)"} arranged with a small intact raw proof piece of ${heroTargetName} alongside for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
       }
       if (station === "OBJECT_SOURCING") {
-        return `Strict Aesthetics: Intact physical hardware of ${heroTargetName} in original manufactured state with genuine metallic, wood, leather, or matte surface textures; photorealistic craft photography, clean frame with no text or watermarks.`;
+        const beat1Slice = (actionCleaned.match(/\bBeat\s*1\s*[:\-]\s*([\s\S]*?)(?=\bBeat\s*2\s*[:\-]|$)/i)?.[1] || actionCleaned).toLowerCase();
+        const isBallOnlyStart =
+          /\bcricket\s*balls?\b/i.test(beat1Slice) &&
+          (/\bzero\s+bat\b/i.test(beat1Slice) || !/\bcricket\s*bat\b/i.test(beat1Slice));
+        const activeStartSubject = isBallOnlyStart
+          ? "hundreds of brand-new glossy candy-crimson stitched leather cricket balls with raised white seams pouring and bouncing across sunlit emerald turf and wooden wickets"
+          : `${heroTargetName} in original crisp manufactured state`;
+        return `Strict Aesthetics: Intact physical objects (${activeStartSubject}) with rich high-density color saturation and genuine leather, wood, glass, or metallic surface highlights; blockbuster Hollywood commercial craft photography, clean frame with no text or watermarks.`;
       }
       return `Strict Aesthetics: Tactile ${heroTargetName} craft progression combining authentic hardware grain with active culinary textures under crisp 5600K daylight macro photography; clean frame with no text or watermarks.`;
     })()
@@ -1533,14 +1556,18 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const fluxCameraPositionLock = isCulinary
     ? isTopDownFraming
       ? `Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the ${topDownSurface}; show ONLY two gloved hands and forearms entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down).`
-      : isHandsOnlyMacroStation
-        ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
-        : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
+      : station === "OBJECT_SOURCING"
+        ? "Camera Position Lock: Dynamic Hollywood commercial macro-to-wide depth shot inside the sunlit origin location; crisp foreground subject separation (ONE hero object focus in Beat 1, abundant background/cascading props in shallow f/2.0 depth) with zero cramped kitchen cutting board in Beat 1."
+        : isHandsOnlyMacroStation
+          ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
+          : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
     : null;
 
   const fluxTwoHandLock =
     hasRealCharacter || isCulinary
-      ? "Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (left hand steadying naturally, right hand gripping one active tool cleanly)."
+      ? station === "OBJECT_SOURCING"
+        ? "Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (catching/snatching from the abundant origin cascade — strictly NO knives, NO cleavers, and NO cutting tools in Beat 1)."
+        : "Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (left hand steadying naturally, right hand gripping one active tool cleanly)."
       : null;
 
   const fluxStillPrompt = [
@@ -1711,11 +1738,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         const hasPrepWork = /\b(cleaver|chef knife|blade|chop(?:s|ping)?|dicing|dice|slic(?:e|ing)|cut(?:s|ting)? into|knife|grater?|rasps?|sear|fry)\b/i.test(actionCleaned);
 
         if (hasTimecodes || (hasDisassemblyTools && hasPrepWork)) {
+          if (station === "OBJECT_SOURCING") {
+            return `Action Dynamics: Blockbuster Hollywood commercial speed-ramped sequence matching Beat 1 -> Beat 2 -> Beat 3 strictly in chronological order: Beat 1 unleashes dramatic overflowing origin abundance (cascading/bouncing harvest into the lens) capturing ONLY one focused hero item type at a time; Beat 2 whip-cuts cleanly to retrieve the next item one-by-one; Beat 3 smash-cuts onto the workbench for Stage 1 mechanical fracture/opening. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Crisp continuous linear slider/whip motion, zero awkward dual-object juggling.`;
+          }
           return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution matching Beat 1 -> Beat 2 -> Beat 3 in strict chronological sequence with zero sluggish holding, zero idle pauses, and continuous brisk linear slider/push camera glide. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete.`;
         }
         switch (station) {
           case "OBJECT_SOURCING":
-            return `Action Dynamics: Focused retrieval motion at brisk pace. Both hands reach upward and firmly grip the intact ${heroTargetName} on the industrial shelving rack. Coiled cable disconnects cleanly with sudden tension release. The chef secures and displays the crisp vibrant assembled object to the camera. Hands only.`;
+            return `Action Dynamics: Focused retrieval motion at brisk Hollywood pace. Both hands reach upward and firmly grip the intact ${heroTargetName} amidst abundant origin stock (overflowing crate cascade or shelving rack). Coiled cable or latches release cleanly as the chef secures and displays each crisp vibrant object ONE BY ONE. Hands only, zero awkward dual-object holding.`;
           case "TOOL_DISASSEMBLY":
             return `Action Dynamics: Rapid time-lapse mechanical extraction and brisk unlatching. Specialized tool clips onto authentic components of ${heroTargetName} with snap-fast leverage, stripping and lifting each part cleanly in brisk succession without slow lingering. Hands only, operating the extraction tool.`;
           case "MANUAL_FRACTURE":

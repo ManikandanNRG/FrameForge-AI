@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  buildHollywoodOpeningSpectacle,
   detectPhysicalEntities,
   OBJECT_COMPONENT_REGISTRY,
   resolveObjectComponentSpecs,
@@ -403,10 +404,10 @@ export function planScenesAndClipsFromTransformation(
   options?: {
     targetRuntimeSeconds?: number;
     structure?:
-      | EpisodeStructureSpec
-      | EpisodeStructurePresetId
-      | "inedible-60s-8stage"
-      | CustomEpisodeStructureInput;
+    | EpisodeStructureSpec
+    | EpisodeStructurePresetId
+    | "inedible-60s-8stage"
+    | CustomEpisodeStructureInput;
     durationPolicy?: DurationPolicy;
   },
 ): ScenePlanUnit[] {
@@ -499,8 +500,9 @@ export function planScenesAndClipsFromTransformation(
       const prevStep = prevGroup?.[prevGroup.length - 1];
       const canShareScene =
         Boolean(prevStep) &&
-        prevStep!.station.toLowerCase() === step.station.toLowerCase() &&
         stageBucket(prevStep!.stageType) === stageBucket(step.stageType) &&
+        (prevStep!.station.toLowerCase() === step.station.toLowerCase() ||
+          stageBucket(prevStep!.stageType) === "HARVEST") &&
         prevGroup!.length < 3;
 
       if (canShareScene) {
@@ -529,7 +531,13 @@ export function planScenesAndClipsFromTransformation(
     const sceneNum = idx + 1;
     const primaryStep = group[0];
     const sceneDurationTarget = perSceneDurations[idx];
-    const stationName = blueprint?.station || primaryStep.station;
+    const isNonGenericOriginStation =
+      primaryStep.stageType === "OBJECT_REVEAL" &&
+      Boolean(primaryStep.station) &&
+      !/^(?:oak\s+)?butcher\s*block(?:\s+workbench)?$/i.test(primaryStep.station.trim());
+    const stationName = isNonGenericOriginStation
+      ? primaryStep.station
+      : blueprint?.station || primaryStep.station;
     const maxClipsForScene = blueprint?.maxClipsPerScene ?? 3;
 
     const compIds = Array.from(
@@ -1477,19 +1485,25 @@ export function discoverTransformationDesignDeterministic(params: {
     .slice(0, 3)
     .join("; ");
 
+  const openingSpectacle = buildHollywoodOpeningSpectacle({
+    heroName,
+    primaryTool,
+    sourceIdea: idea,
+  });
+
   steps.push(
     {
       id: "step_1",
       order: 1,
       stageType: "OBJECT_REVEAL",
-      title: "Kinetic Object Slam & First Latch Crack",
-      station: "Butcher Block Workbench",
+      title: "Hollywood Origin Harvest & First Crack",
+      station: openingSpectacle.stationLabel,
       inputComponentIds: [allCompIds[0]],
       inputIngredientIds: [],
       outputIngredientIds: [],
-      method: `Slam the intact ${heroName} solidly onto the butcher block at 0.0s, immediately cracking its exterior latches and fasteners open with ${primaryTool} to expose inner components`,
+      method: openingSpectacle.actionMethod,
       tools: ["black grip gloves", primaryTool],
-      foleyCue: "Punchy wooden impact thud followed by crisp metallic latch snap (*THUD-CRACK*)",
+      foleyCue: openingSpectacle.foleyCue,
     },
     {
       id: "step_2",
@@ -1666,7 +1680,7 @@ CRITICAL RULES:
 1. Analyze the original object's real physical components (shape, texture, material, color, mechanical properties) and populate extractionMethod, preparationMethod, and progressiveVisualState for every component.
 2. Map each selected component to an imaginative, fictional culinary equivalent (with transformationMethod and presentationRole) so every ingredient clearly traces back to the original object.
 3. Tactile Culinary Action Choreography (MANDATORY across steps[]):
-   - OBJECT_REVEAL: 0.0s kinetic slam + opening first latch/panel with a real hand tool (NEVER passive showroom display).
+   - OBJECT_REVEAL: Open in an authentic, visually exciting native origin location (stadium pitch, sunlit quarry, collector vault, factory rack, orchard, study) NEVER flat on a kitchen cutting board. For small/collectible items, unleash abundant Hollywood scale (overflowing crates, pouring cascades, dozens/hundreds bouncing toward camera). For compound objects (e.g. X & Y), retrieve and reveal them STRICTLY ONE BY ONE before smashing onto the bench for the first crack!
    - EXTRACT: Multi-tool disassembly separating components into prep bowls.
    - TRANSFORM_PREP: Tangible prep actions tailored to object + dish (chopping, dicing, crushing, grinding, grating, milling, whisking, marbling, torching).
    - COOK_SPECTACLE: Active culinary vessel spectacle (melting, tempering, searing, boiling, glazing, caramelizing, steaming, extruding) using REAL dish-authentic cookware/tools — NEVER set equipment to "None" and NEVER replace cooking actions with magical transmutation.

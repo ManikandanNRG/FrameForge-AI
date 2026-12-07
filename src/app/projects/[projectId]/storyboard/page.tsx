@@ -408,22 +408,38 @@ export default function StoryboardPage() {
     }
   }
 
-  async function trackShotAction(payload: Record<string, unknown>) {
+  async function trackShotAction(
+    payload: Record<string, unknown>,
+    options?: { silentOnNetworkError?: boolean },
+  ) {
     setTrackerBusy(true);
-    setError(null);
+    if (!options?.silentOnNetworkError) {
+      setError(null);
+    }
     try {
       const r = await fetch(`/api/projects/${projectId}/production-tracking`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const d = await r.json();
+      const d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setError(d.error?.message ?? "Production tracking update failed");
+        if (!options?.silentOnNetworkError) {
+          setError(d.error?.message ?? "Production tracking update failed");
+        }
         return false;
       }
       await load();
       return true;
+    } catch (err) {
+      if (!options?.silentOnNetworkError) {
+        setError(
+          err instanceof Error
+            ? `Unable to reach production tracker (${err.message}). Make sure the app server is running.`
+            : "Production tracking request failed",
+        );
+      }
+      return false;
     } finally {
       setTrackerBusy(false);
     }
@@ -450,7 +466,7 @@ export default function StoryboardPage() {
   }, [selected?.id]);
 
   function copyPrompt(text: string, tab: string) {
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard?.writeText(text).catch(() => {});
     setCopied(tab);
     setTimeout(() => setCopied(null), 2000);
     if (selected && ["flux", "video", "flow", "kling", "chatgpt", "gemini"].includes(tab)) {
@@ -464,12 +480,15 @@ export default function StoryboardPage() {
               : tab === "flow"
                 ? "Google Flow"
                 : externalToolInput.trim() || "Google Flow";
-      void trackShotAction({
-        action: "MARK_HANDOFF",
-        targetType: tab === "flux" ? "SHOT_STILL" : "SHOT_VIDEO",
-        targetId: selected.id,
-        externalTool: inferredTool,
-      });
+      void trackShotAction(
+        {
+          action: "MARK_HANDOFF",
+          targetType: tab === "flux" ? "SHOT_STILL" : "SHOT_VIDEO",
+          targetId: selected.id,
+          externalTool: inferredTool,
+        },
+        { silentOnNetworkError: true },
+      );
     }
   }
 

@@ -385,12 +385,14 @@ export function resolveProjectCreativeProfile(
     targetAudience: project.audience || baseProfile.targetAudience,
     visualStyle: project.visualStyle || baseProfile.visualStyle,
     worldEnvironment:
-      project.studioEnvironment || series?.defaultStudioEnvironment || baseProfile.worldEnvironment,
+      project.studioEnvironment ||
+      (sameModuleAsSeries ? series?.defaultStudioEnvironment : undefined) ||
+      baseProfile.worldEnvironment,
     characterIdentity: {
       ...baseProfile.characterIdentity,
       wardrobeLock:
         project.chefWardrobeOverride ||
-        series?.defaultChefWardrobe ||
+        (sameModuleAsSeries ? series?.defaultChefWardrobe : undefined) ||
         baseProfile.characterIdentity.wardrobeLock,
     },
     audio: audioPolicy,

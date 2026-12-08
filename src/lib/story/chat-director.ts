@@ -30,12 +30,8 @@ import {
   orchestrateDirectorTransformationApproval,
 } from "@/lib/workflows/inedible/director-orchestrator";
 import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
-import {
-  getWorkflowModule,
-  recommendWorkflowModuleForIdea,
-  resolveProjectCreativeProfile,
-  type WorkflowModuleId,
-} from "@/lib/workflows";
+import { getWorkflowModule, recommendWorkflowModuleForIdea, resolveProjectCreativeProfile, type WorkflowModuleId } from "@/lib/workflows";
+import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 import { assessMediaGenerationCost, type PaidConfirmationSummary } from "@/lib/production/paid-gate";
 import { buildAnalyticsContextForDirector } from "@/lib/analytics/service";
 import {
@@ -43,6 +39,11 @@ import {
   orchestrateProjectProductionPackage,
   prepareOrExecuteMediaGenerationFromDirector,
 } from "./director-production-actions";
+import {
+  hasMasterStoryboardStructure,
+  importMasterStoryboardToProject,
+  parseMasterStoryboardText,
+} from "./storyboard-importer";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
 import { z } from "zod";
@@ -70,6 +71,7 @@ export type DirectorActionType =
   | "CREATE_PROJECT"
   | "RESOLVE_TRANSFORMATION_CLARIFICATION"
   | "ORCHESTRATE_PRODUCTION"
+  | "IMPORT_CINEMA_STORYBOARD"
   | "PROPOSE_PAID_GENERATION"
   | "EXECUTE_PAID_GENERATION";
 
@@ -118,6 +120,7 @@ export interface ProposedEpisodePlan {
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
+  rawStoryboard?: string;
   paidConfirmationRequest?: PaidConfirmationProposal;
 }
 
@@ -143,6 +146,7 @@ export interface DirectorAction {
   comparisonTable?: ComparisonRow[];
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
+  rawStoryboard?: string;
   targetProjectId?: string;
   proposedEpisodePlan?: ProposedEpisodePlan;
   paidKind?: "IMAGE_GENERATION" | "VIDEO_GENERATION";
@@ -175,13 +179,17 @@ function buildCompileContext(project: any) {
     const attr = JSON.parse(leadChar?.attributes || "{}");
     wardrobeLock = attr.wardrobeLock || attr.wardrobe || "";
   } catch {}
-  const detected = detectPhysicalEntities(
-    `${project.title} ${project.sourceIdea || ""}`,
-    project.sourceIdea
-  );
+  const resolvedWf = resolveProjectCreativeProfile(project, project.series);
+  const isInedibleWorkflow = resolvedWf.module.id === "inedible-kitchen";
+  const detected = isInedibleWorkflow
+    ? detectPhysicalEntities(`${project.title} ${project.sourceIdea || ""}`, project.sourceIdea)
+    : undefined;
   const isPureAsmr =
+    isInedibleWorkflow ||
     project.dialogueMode === "PURE_ASMR_FOLEY" ||
     project.visualStyle === "CULINARY_MACRO_ASMR";
+  const channelName = project.series?.title || undefined;
+  const channelRules = formatChannelPromptRules(resolvedWf.profile, channelName);
 
   return {
     characterName: leadChar?.name,
@@ -191,8 +199,10 @@ function buildCompileContext(project: any) {
       ? resolveBrightCulinaryEnvironment(project.studioEnvironment)
       : project.studioEnvironment || undefined,
     lighting: isPureAsmr ? HIGH_VISIBILITY_CULINARY_LIGHTING : undefined,
-    heroObject: detected.inedibleHeroObject,
+    heroObject: isInedibleWorkflow ? detected?.inedibleHeroObject : undefined,
     dialogue: isPureAsmr ? "PURE_ASMR_FOLEY" : undefined,
+    channelName,
+    channelRules,
   };
 }
 
@@ -379,10 +389,79 @@ export async function executeDirectorActions(
       continue;
     }
 
+    if (act.type === "IMPORT_CINEMA_STORYBOARD") {
+      const targetProjId = act.targetProjectId || project?.id;
+      if (!targetProjId || !act.rawStoryboard) continue;
+
+      const imp = await importMasterStoryboardToProject({
+        projectId: targetProjId,
+        rawStoryboard: act.rawStoryboard,
+        overrideTitle: act.episodeTitle,
+      });
+
+      executed.push({
+        type: "IMPORT_CINEMA_STORYBOARD",
+        episodeTitle: imp.title,
+        details: `Imported Master Storyboard onto "${imp.title}" (${imp.chaptersCount} scenes, ${imp.shotsCount} shots, ${imp.assetsCount} Continuity Bible assets)`,
+      });
+      continue;
+    }
+
     if (act.type === "REVISE_EPISODE") {
       const targetProjId = act.targetProjectId || project?.id;
       const effectiveOwnerId = ownerId || project?.ownerId;
       if (!targetProjId || !effectiveOwnerId) continue;
+
+      const targetProj =
+        project && project.id === targetProjId
+          ? project
+          : await prisma.project.findUnique({
+              where: { id: targetProjId },
+              include: { series: true },
+            });
+      const targetWfId = targetProj
+        ? resolveProjectCreativeProfile(targetProj, targetProj.series).module.id
+        : "inedible-kitchen";
+
+      if (targetWfId !== "inedible-kitchen") {
+        const rawSb =
+          act.rawStoryboard ||
+          (act.episodeIdea && hasMasterStoryboardStructure(act.episodeIdea) ? act.episodeIdea : undefined);
+        if (rawSb) {
+          const imp = await importMasterStoryboardToProject({
+            projectId: targetProjId,
+            rawStoryboard: rawSb,
+            overrideTitle: act.episodeTitle,
+          });
+          executed.push({
+            type: "IMPORT_CINEMA_STORYBOARD",
+            episodeTitle: imp.title,
+            details: `Imported Master Storyboard onto "${imp.title}" (${imp.chaptersCount} scenes, ${imp.shotsCount} shots, ${imp.assetsCount} Continuity Bible assets)`,
+          });
+        } else {
+          if (act.episodeTitle || act.episodeIdea || act.targetRuntime) {
+            await prisma.project.update({
+              where: { id: targetProjId },
+              data: {
+                ...(act.episodeTitle ? { title: act.episodeTitle } : {}),
+                ...(act.episodeIdea ? { sourceIdea: act.episodeIdea } : {}),
+                ...(act.targetRuntime ? { targetRuntime: act.targetRuntime } : {}),
+              },
+            });
+          }
+          const pkg = await orchestrateProjectProductionPackage({
+            projectId: targetProjId,
+            ownerId: effectiveOwnerId,
+            useMock: options?.useMock,
+          });
+          executed.push({
+            type: "ORCHESTRATE_PRODUCTION",
+            episodeTitle: act.episodeTitle || targetProj?.title,
+            details: `Updated "${act.episodeTitle || targetProj?.title || "Project"}" on ${pkg.workflowModule} (${pkg.scenesCount} scenes, ${pkg.shotsCount} clips, ${pkg.assetsCount} Bible assets)`,
+          });
+        }
+        continue;
+      }
 
       const revised = await reviseSeriesEpisodeInPlace({
         ownerId: effectiveOwnerId,
@@ -743,7 +822,10 @@ export async function executeDirectorActions(
   }
 
   let qcReport: RapidAsmrQcReport | undefined;
-  if (project) {
+  const projectWfId = project
+    ? resolveProjectCreativeProfile(project, project.series).module.id
+    : "general-cinema";
+  if (project && projectWfId === "inedible-kitchen") {
     const updatedScenes = await prisma.scene.findMany({
       where: { projectId: project.id },
       orderBy: { sceneNumber: "asc" },
@@ -1278,22 +1360,62 @@ export async function handleDirectorChat({
         aiReply = `Explicit confirmation is required before running **${reqPaid.providerLabel} (${reqPaid.modelId})** (${reqPaid.estimatedCostNote}). Click **Confirm Paid Generation** or reply **"Confirmed"** to proceed.`;
       }
     } else if (
+      planToCreate.rawStoryboard &&
+      (planToCreate.targetProjectId || activeProject?.id)
+    ) {
+      const impTitle = planToCreate.title || activeProject?.title || "Master Storyboard";
+      proposedActions.push({
+        type: "IMPORT_CINEMA_STORYBOARD",
+        targetProjectId: planToCreate.targetProjectId || activeProject?.id,
+        episodeTitle: impTitle,
+        rawStoryboard: planToCreate.rawStoryboard,
+      });
+      aiReply = `Approved! I imported your full Master Storyboard into **${impTitle}** (${planToCreate.sceneCount ?? ""} scenes, preserving every visual beat, Continuity Bible asset, and Tamil/English dialogue without altering your genre)!`;
+    } else if (
       planToCreate.mode === "CREATE_PROJECT" ||
       (planToCreate.workflowModule && planToCreate.workflowModule !== "inedible-kitchen")
     ) {
-      const wfId = (planToCreate.workflowModule || "general-cinema") as WorkflowModuleId;
+      const isReviseExistingCinema = Boolean(
+        resolvedScope === "PROJECT" &&
+          activeProject &&
+          activeWorkflowId !== "inedible-kitchen" &&
+          (planToCreate.mode === "REVISE_CURRENT" || planToCreate.targetProjectId === activeProject.id)
+      );
+      const wfId = (planToCreate.workflowModule || activeWorkflowId || "general-cinema") as WorkflowModuleId;
+      if (isReviseExistingCinema && activeProject) {
+        proposedActions.push({
+          type: "ORCHESTRATE_PRODUCTION",
+          targetProjectId: activeProject.id,
+          episodeTitle: planToCreate.title || activeProject.title,
+          episodeIdea: planToCreate.sourceIdea || activeProject.sourceIdea,
+          targetRuntime: planToCreate.targetRuntime,
+          workflowModule: wfId,
+        });
+        aiReply = `Approved! I updated **${planToCreate.title || activeProject.title}** on **${wfId}** and coordinated its Screenplay, Production Bible, and Storyboard prompts cleanly in ${activeProject.visualStyle}.`;
+      } else {
+        proposedActions.push({
+          type: "CREATE_PROJECT",
+          episodeTitle: planToCreate.title,
+          episodeIdea: planToCreate.sourceIdea,
+          workflowModule: wfId,
+          visualStyle: planToCreate.visualStyle,
+          dialogueMode: planToCreate.dialogueMode,
+          aspectRatio: planToCreate.aspectRatio,
+          storyLanguage: planToCreate.storyLanguage,
+          targetRuntime: planToCreate.targetRuntime,
+        });
+        aiReply = `Approved! I created **${planToCreate.title}** on **${wfId}** and coordinated its screenplay, Production Bible, and Storyboard prompts. Click below to open it!`;
+      }
+    } else if (resolvedScope === "PROJECT" && activeProject && activeWorkflowId !== "inedible-kitchen") {
       proposedActions.push({
-        type: "CREATE_PROJECT",
-        episodeTitle: planToCreate.title,
-        episodeIdea: planToCreate.sourceIdea,
-        workflowModule: wfId,
-        visualStyle: planToCreate.visualStyle,
-        dialogueMode: planToCreate.dialogueMode,
-        aspectRatio: planToCreate.aspectRatio,
-        storyLanguage: planToCreate.storyLanguage,
+        type: "ORCHESTRATE_PRODUCTION",
+        targetProjectId: activeProject.id,
+        episodeTitle: planToCreate.title || activeProject.title,
+        episodeIdea: planToCreate.sourceIdea || activeProject.sourceIdea,
         targetRuntime: planToCreate.targetRuntime,
+        workflowModule: activeWorkflowId as WorkflowModuleId,
       });
-      aiReply = `Approved! I created **${planToCreate.title}** on **${wfId}** and coordinated its screenplay, Production Bible, and Storyboard prompts. Click below to open it!`;
+      aiReply = `Approved! I updated **${planToCreate.title || activeProject.title}** on **${activeWorkflow?.module.displayName || activeWorkflowId}** cleanly without applying any cooking/ASMR templates.`;
     } else {
       const isReviseCurrent = Boolean(
         planToCreate.mode === "REVISE_CURRENT" ||
@@ -1419,6 +1541,54 @@ export async function handleDirectorChat({
     !hasAttachments &&
     resolvedScope === "PROJECT" &&
     activeProject &&
+    activeWorkflowId !== "inedible-kitchen" &&
+    hasMasterStoryboardStructure(userMessage)
+  ) {
+    const parsedSb = parseMasterStoryboardText(userMessage, activeProject.title);
+    const totalBeats = parsedSb.chapters.reduce((sum, ch) => sum + ch.beats.length, 0);
+    const charList = parsedSb.assets.map((a) => `**${a.name}** (${a.assetType})`).join(", ");
+    const chapterSummary = parsedSb.chapters
+      .map((ch) => `- **Scene ${ch.chapterNumber} (${ch.title}):** ${ch.beats.length} shots (${ch.timeOfDay})`)
+      .join("\n");
+
+    const wantsImmediateApply = /\b(?:apply|import|use this|save|update storyboard)\b/i.test(lowerMsg) && !/\?$/.test(userMessage.trim());
+
+    if (wantsImmediateApply) {
+      proposedActions.push({
+        type: "IMPORT_CINEMA_STORYBOARD",
+        targetProjectId: activeProject.id,
+        episodeTitle: parsedSb.title || activeProject.title,
+        rawStoryboard: userMessage,
+      });
+      aiReply = `Imported your **${parsedSb.title || activeProject.title}** Master Storyboard cleanly on **${activeWorkflow?.module.displayName || "General Cinema"}** (${parsedSb.storyLanguage || activeProject.storyLanguage} · ${parsedSb.aspectRatio || activeProject.aspectRatio}):\n\n${chapterSummary}\n\n**Total:** ${parsedSb.chapters.length} Scenes · ${totalBeats} Shots · ${parsedSb.assets.length} Continuity Bible Assets (${charList}). Every beat, Tamil/English dialogue, and visual note is preserved with zero cooking/ASMR contamination!`;
+    } else {
+      proposedEpisodePlan = {
+        episodeNumber: activeProject.episodeNumber ?? 1,
+        title: parsedSb.title || activeProject.title,
+        sourceIdea: parsedSb.overview || activeProject.sourceIdea,
+        dishName: `${activeWorkflow?.module.displayName || "General Cinema"} (${parsedSb.chapters.length} Scenes · ${totalBeats} Shots)`,
+        targetRuntime: Math.max(8, totalBeats * 8),
+        sceneCount: parsedSb.chapters.length,
+        mode: "REVISE_CURRENT",
+        targetProjectId: activeProject.id,
+        workflowModule: activeWorkflowId,
+        visualStyle: activeProject.visualStyle,
+        dialogueMode: "DIALOGUE",
+        aspectRatio: parsedSb.aspectRatio || activeProject.aspectRatio,
+        storyLanguage: parsedSb.storyLanguage || activeProject.storyLanguage,
+        rawStoryboard: userMessage,
+      };
+      proposedActions.push({
+        type: "PROPOSE_EPISODE",
+        proposedEpisodePlan,
+        details: `Ready to import Master Storyboard: ${parsedSb.chapters.length} scenes, ${totalBeats} shots, ${parsedSb.assets.length} Continuity Bible assets`,
+      });
+      aiReply = `I read your complete **${parsedSb.title || activeProject.title}** Master Storyboard (${parsedSb.storyLanguage || activeProject.storyLanguage} · ${activeWorkflow?.module.displayName || "General Cinema"}) — **zero cooking/ASMR templates will be used**:\n\n${chapterSummary}\n\n**Continuity Bible Extracted (${parsedSb.assets.length} assets):** ${charList}\n\nClick **Approve & Update** below (or reply **"Approved"**) to import all **${parsedSb.chapters.length} scenes and ${totalBeats} shots** with exact Tamil dialogue and photorealistic cinema prompts onto your Storyboard!`;
+    }
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
     !isQuestionOrComplaint &&
     /\b(build|generate|orchestrate|prepare)\b/i.test(lowerMsg) &&
     /\b(screenplay|story|bible|storyboard|package)\b/i.test(lowerMsg) &&
@@ -1470,6 +1640,7 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
     !hasAttachments &&
     resolvedScope === "PROJECT" &&
     activeProject &&
+    activeWorkflowId === "inedible-kitchen" &&
     !isQuestionOrComplaint &&
     (lowerMsg.includes("upgrade scene 1") ||
       lowerMsg.includes("faster hook") ||
@@ -1492,6 +1663,7 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
     !hasAttachments &&
     resolvedScope === "PROJECT" &&
     activeProject &&
+    activeWorkflowId === "inedible-kitchen" &&
     !isQuestionOrComplaint &&
     (lowerMsg.includes("machine") ||
       lowerMsg.includes("extruder") ||
@@ -1553,23 +1725,75 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
         ? `Long-Term Memory of Earlier Turns in This Conversation:\n${thread.memorySummary}\n`
         : "";
 
+      const isInedibleProjectContext =
+        resolvedScope === "PROJECT" && activeProject
+          ? activeWorkflowId === "inedible-kitchen"
+          : false;
+
       const projectContextBlock =
         resolvedScope === "PROJECT" && activeProject
-          ? `Active Episode Focus: "${activeProject.title}" (Episode ${
-              activeProject.episodeNumber ?? 1
-            }, Hero: "${heroObject}", Runtime: ${activeProject.targetRuntime}s)
+          ? isInedibleProjectContext
+            ? `Active Episode Focus: "${activeProject.title}" (Episode ${
+                activeProject.episodeNumber ?? 1
+              }, Hero: "${heroObject}", Runtime: ${activeProject.targetRuntime}s)
 Active Project Scenes:
 ${activeProject.scenes
   .map((s: any) => `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 400)}`)
   .join("\n")}
 IN-EPISODE EDITING RULE: You are INSIDE Episode ${
-              activeProject.episodeNumber ?? 1
-            }. If the user wants to alter ingredients, cooking steps, comparison table, or runtime for THIS episode, propose the revised table/dish in "proposedEpisodePlan" with episodeNumber: ${
-              activeProject.episodeNumber ?? 1
-            } (it will update THIS episode in-place without creating a duplicate!), OR use UPDATE_SCENE actions for targeted single-scene changes.`
+                activeProject.episodeNumber ?? 1
+              }. If the user wants to alter ingredients, cooking steps, comparison table, or runtime for THIS episode, propose the revised table/dish in "proposedEpisodePlan" with episodeNumber: ${
+                activeProject.episodeNumber ?? 1
+              } (it will update THIS episode in-place without creating a duplicate!), OR use UPDATE_SCENE actions for targeted single-scene changes.`
+            : `Active Cinema Project Focus: "${activeProject.title}"
+Workflow: ${activeWorkflow?.module.displayName ?? "General Cinema"} (${activeWorkflowId})
+Visual Style: ${activeProject.visualStyle}
+Genre: ${activeProject.genre || "Cinematic Narrative"}
+Tone: ${activeProject.tone || "Photorealistic"}
+Dialogue Mode: ${activeProject.dialogueMode}
+Language: ${activeProject.storyLanguage}
+Aspect Ratio: ${activeProject.aspectRatio}
+Source Idea: ${activeProject.sourceIdea}
+Active Scenes:
+${activeProject.scenes
+  .map((s: any) => `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 400)}`)
+  .join("\n") || "(none yet)"}`
           : `Scope: STUDIO PLANNING (Channel-wide brainstorming & new episode architecture — do NOT confuse past episodes with the new episode being planned!)`;
 
-      const systemPrompt = `You are a collaborative, creative AI Film Director Co-Pilot inside FrameForge Studio.
+      const systemPrompt =
+        resolvedScope === "PROJECT" && activeProject && !isInedibleProjectContext
+          ? `You are a collaborative, multi-genre AI Film Director Co-Pilot inside FrameForge Studio.
+${projectContextBlock}
+
+${memoryBlock}${
+              hasAttachments
+                ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
+- Inspect every visual detail of the attached image(s) carefully (characters, framing, continuity, dialogue, lighting, UI layout/errors).
+- Explain clearly what you observe and propose targeted "UPDATE_SCENE" actions if edits are requested.\n\n`
+                : ""
+            }CRITICAL RULES FOR NON-COOKING CINEMA PROJECTS:
+1. Respect this project's exact genre (${activeProject.genre || "Cinema"}), visualStyle (${activeProject.visualStyle}), language (${activeProject.storyLanguage}), and dialogueMode (${activeProject.dialogueMode}).
+2. STRICTLY NEVER inject cooking kitchens, cutting boards, cleavers, comparison tables, dishes, ASMR food tropes, or "The Shadow Alchemist" into this project.
+3. NEVER auto-create a project or mutate scenes without creator confirmation.
+4. For targeted changes on existing scenes, return "UPDATE_SCENE" actions matching the scene numbers cleanly, preserving authentic dialogue and languages (including Tamil if present).
+
+Recent Chat History (${recentMessages.length} turns):
+${historySummary || "(none)"}
+
+Return valid JSON:
+{
+  "reply": "clear collaborative film-director response focused strictly on this project's story, characters, dialogue, and visual cinematography",
+  "proposedEpisodePlan": {
+    "episodeNumber": 1,
+    "title": string,
+    "sourceIdea": string,
+    "dishName": "Synopsis label (non-cooking)",
+    "targetRuntime": number,
+    "sceneCount": number
+  } | null,
+  "actions": [{ "type": "UPDATE_SCENE" | "RECOMPILE_PROMPTS", "sceneNumber": number, "heading": string, "actionDescription": string, "audioScript": string }]
+}`
+          : `You are a collaborative, creative AI Film Director Co-Pilot inside FrameForge Studio.
 ${projectContextBlock}
 Next Episode Number if planning a new episode: ${defaultNextEpNum}
 
@@ -1577,12 +1801,12 @@ Series Ground Truth (Do not repeat dishes already made in older episodes):
 ${catalog.seriesSummary}${analyticsContextBlock}
 
 ${memoryBlock}${
-        hasAttachments
-          ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
+              hasAttachments
+                ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
 - Inspect every visual detail of the attached image(s) carefully: check hands/fingers, [@Character] mask & brass goggles consistency, inedible vs real-food texture, cookware continuity, UI layout/errors, or typography.
 - Explain clearly what you observe in the screenshot and how to fix it. If inside a project and the user wants a scene fixed based on the screenshot, propose exact scene updates ("UPDATE_SCENE") or a revised comparison table/process plan.\n\n`
-          : ""
-      }CRITICAL CONVERSATIONAL RULES:
+                : ""
+            }CRITICAL CONVERSATIONAL RULES:
 1. NEVER automatically create a project or mutate scenes when the user is pitching an idea, asking a question, complaining, or discussing options!
 2. Maintain seamless continuity with Long-Term Memory and Recent Chat History below. Do NOT anchor on an unrelated old episode unless the user explicitly asks to compare or revisit it.
 3. If the user pitches a new episode/object (e.g. "Episode ${defaultNextEpNum} cricket bat and ball" or "vintage typewriter chocolate dessert") OR asks to discuss food & comparison tables:
@@ -1739,41 +1963,72 @@ Return valid JSON:
               }
             : undefined;
 
-          const candidateDesign = discoverTransformationDesignDeterministic({
-            title: res.data.proposedEpisodePlan.title,
-            sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-            targetRuntimeSeconds: adjustedRuntime,
-            dishNameOverride: res.data.proposedEpisodePlan.dishName,
-            comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
-            equipmentKit: cleanedEquipmentPlan,
-          });
-          const designAudit = validateTransformationDesign(candidateDesign);
-          const validatedDesign =
-            designAudit.errors.some((e) =>
-              [
-                "MISSING_COOKING_EQUIPMENT",
-                "PASSIVE_OR_MAGICAL_CHOREOGRAPHY",
-                "MISSING_DISMANTLING_ACTIONS",
-                "MISSING_CULINARY_CHOREOGRAPHY",
-              ].includes(e.code),
-            )
-              ? discoverTransformationDesignDeterministic({
-                  title: res.data.proposedEpisodePlan.title,
-                  sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-                  targetRuntimeSeconds: adjustedRuntime,
-                  dishNameOverride: res.data.proposedEpisodePlan.dishName,
-                })
-              : candidateDesign;
+          const shouldApplyInedibleDesign =
+            resolvedScope === "PROJECT" && activeProject
+              ? activeWorkflowId === "inedible-kitchen"
+              : recommendWorkflowModuleForIdea(
+                  `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
+                ) === "inedible-kitchen";
 
-          proposedEpisodePlan = {
-            ...res.data.proposedEpisodePlan,
-            targetRuntime: adjustedRuntime,
-            ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
-            equipmentPlan: validatedDesign.dish.equipmentKit,
-            transformationDesign: validatedDesign,
-            mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
-            ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
-          };
+          if (shouldApplyInedibleDesign) {
+            const candidateDesign = discoverTransformationDesignDeterministic({
+              title: res.data.proposedEpisodePlan.title,
+              sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+              targetRuntimeSeconds: adjustedRuntime,
+              dishNameOverride: res.data.proposedEpisodePlan.dishName,
+              comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
+              equipmentKit: cleanedEquipmentPlan,
+            });
+            const designAudit = validateTransformationDesign(candidateDesign);
+            const validatedDesign =
+              designAudit.errors.some((e) =>
+                [
+                  "MISSING_COOKING_EQUIPMENT",
+                  "PASSIVE_OR_MAGICAL_CHOREOGRAPHY",
+                  "MISSING_DISMANTLING_ACTIONS",
+                  "MISSING_CULINARY_CHOREOGRAPHY",
+                ].includes(e.code),
+              )
+                ? discoverTransformationDesignDeterministic({
+                    title: res.data.proposedEpisodePlan.title,
+                    sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+                    targetRuntimeSeconds: adjustedRuntime,
+                    dishNameOverride: res.data.proposedEpisodePlan.dishName,
+                  })
+                : candidateDesign;
+
+            proposedEpisodePlan = {
+              ...res.data.proposedEpisodePlan,
+              targetRuntime: adjustedRuntime,
+              ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+              workflowModule: "inedible-kitchen",
+              equipmentPlan: validatedDesign.dish.equipmentKit,
+              transformationDesign: validatedDesign,
+              mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
+              ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
+            };
+          } else {
+            const nonInedibleWf =
+              resolvedScope === "PROJECT" && activeProject
+                ? activeWorkflowId
+                : recommendWorkflowModuleForIdea(
+                    `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
+                  );
+            proposedEpisodePlan = {
+              ...res.data.proposedEpisodePlan,
+              targetRuntime: adjustedRuntime,
+              ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+              workflowModule: nonInedibleWf,
+              visualStyle: activeProject?.visualStyle,
+              dialogueMode: activeProject?.dialogueMode,
+              aspectRatio: activeProject?.aspectRatio,
+              storyLanguage: activeProject?.storyLanguage,
+              comparisonTable: undefined,
+              equipmentPlan: undefined,
+              mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_PROJECT",
+              ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
+            };
+          }
           proposedActions.push({
             type: "PROPOSE_EPISODE",
             proposedEpisodePlan,
@@ -1795,7 +2050,12 @@ Return valid JSON:
 
       if (hasAttachments) {
         aiReply = `I saved your attached screenshot (${savedAttachments.map((a) => a.filename).join(", ")}), but the AI vision model provider could not be reached right now to inspect the image pixels. Please verify your Google Gemini API key in Settings → Providers and resend or ask again.`;
-      } else if (resolvedScope === "PROJECT" && activeProject && wantsEightScenesFallback) {
+      } else if (
+        resolvedScope === "PROJECT" &&
+        activeProject &&
+        activeWorkflowId === "inedible-kitchen" &&
+        wantsEightScenesFallback
+      ) {
         const epNum = activeProject.episodeNumber ?? defaultNextEpNum;
         const { reply, proposal } = buildHeuristicEpisodeProposal(
           `Episode ${epNum} ${activeProject.title} ${activeProject.sourceIdea || ""} 8 scenes`,
@@ -1818,7 +2078,10 @@ Return valid JSON:
           details: `Proposed in-place 8-scene upgrade for Ep ${epNum}: ${revisedProposal.dishName}`,
         });
       } else if (isQuestionOrComplaint && !/\b(cricket|bat|ball)\b/i.test(lowerMsg)) {
-        aiReply = `You're right — I won't create any project without discussing the dish, comparison table, and runtime with you first. Tell me what object or change you want next (for example: *"Expand Episode 8 to 8 scenes with grinding, dicing & chopping"*) and we'll plan it together before applying it!`;
+        aiReply =
+          resolvedScope === "PROJECT" && activeProject && activeWorkflowId !== "inedible-kitchen"
+            ? `I hear you! **${activeProject.title}** uses the **${activeWorkflow?.module.displayName || "General Cinema"}** workflow (${activeProject.visualStyle} · ${activeProject.storyLanguage}), NOT cooking or ASMR. You can paste your Master Storyboard/Script directly here and I will import every scene, shot, character, and dialogue line cleanly.`
+            : `You're right — I won't create any project without discussing the dish, comparison table, and runtime with you first. Tell me what object or change you want next (for example: *"Expand Episode 8 to 8 scenes with grinding, dicing & chopping"*) and we'll plan it together before applying it!`;
       } else if (
         isIdeaOrPlanningMessage(userMessage) ||
         /\b(cricket|bat|ball|plan|dish|food|table|ghibli|documentary|wildlife|film|movie|story)\b/i.test(lowerMsg)

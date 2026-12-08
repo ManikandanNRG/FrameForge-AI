@@ -869,12 +869,17 @@ export function AiDirectorChatDrawer({
 
                       const isCreateProj = plan.mode === "CREATE_PROJECT";
                       const isRevise = plan.mode === "REVISE_CURRENT";
+                      const isNonInediblePlan = Boolean(
+                        plan.workflowModule && plan.workflowModule !== "inedible-kitchen"
+                      );
                       return (
                         <div className="mt-3 p-3 rounded-xl bg-slate-900/90 border border-amber-500/40 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[10px] font-mono font-bold uppercase text-amber-400">
                               {isCreateProj
                                 ? `${plan.workflowModule || "Cinema"} Project Proposal`
+                                : isNonInediblePlan
+                                ? `Storyboard ${isRevise ? "Import / Update" : "Proposal"}`
                                 : `Episode ${plan.episodeNumber} ${isRevise ? "In-Place Revision" : "Proposal"}`}{" "}
                               · {plan.targetRuntime}s
                             </span>
@@ -970,6 +975,8 @@ export function AiDirectorChatDrawer({
                             <span>
                               {isCreateProj
                                 ? `Approve & Create Project`
+                                : isRevise && isNonInediblePlan
+                                ? `Approve & Update Storyboard`
                                 : isRevise
                                 ? `Approve & Update Episode ${plan.episodeNumber} In-Place`
                                 : `Approve & Create Episode ${plan.episodeNumber}`}

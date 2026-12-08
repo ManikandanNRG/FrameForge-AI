@@ -19,6 +19,8 @@ import {
 } from "@/lib/story/prompt-compiler";
 import { detectPhysicalEntities } from "@/lib/story/world-engine";
 import { generateSocialLaunchKit } from "@/lib/story/launch-kit";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 
 interface ShotMedia {
   id: string; kind: string; versionNumber: number; filename: string;
@@ -1016,6 +1018,14 @@ export default function StoryboardPage() {
       ? detectPhysicalEntities(projectData?.title || "", projectData?.sourceIdea).inedibleHeroObject
       : undefined;
 
+  const resolvedStoryboardProfile = projectData
+    ? resolveProjectCreativeProfile(projectData, projectData.series)
+    : null;
+  const storyboardChannelName = projectData?.series?.title || undefined;
+  const storyboardChannelRules = resolvedStoryboardProfile
+    ? formatChannelPromptRules(resolvedStoryboardProfile.profile, storyboardChannelName)
+    : undefined;
+
   // Universal Prompt Compiler: Enforces Universal Physics & Kinematics across all engines
   const compiledBundle = selected ? compileCinematicPrompt({
     actionDescription: selected.actionDescription || selected.videoPrompt || "",
@@ -1029,7 +1039,7 @@ export default function StoryboardPage() {
     characterDescription: hasCharacter ? activeCharAsset?.description : undefined,
     wardrobeLock: hasCharacter ? wardrobeLock : undefined,
     locationDescription: locationEnvironment,
-    heroObject: projectHeroObject,
+    heroObject: resolvedStoryboardProfile?.module.id === "inedible-kitchen" ? projectHeroObject : undefined,
     aspectRatio: projectData?.aspectRatio,
     storyLanguage: projectData?.storyLanguage,
     targetDurationSeconds: selected.targetDurationSeconds,
@@ -1038,6 +1048,8 @@ export default function StoryboardPage() {
     sourceIdea: projectData?.sourceIdea,
     genre: projectData?.genre,
     tone: projectData?.tone,
+    channelName: storyboardChannelName,
+    channelRules: storyboardChannelRules,
   }) : null;
 
   const googleFlowPrompt = compiledBundle?.googleFlowPrompt || "";
@@ -2484,33 +2496,38 @@ export default function StoryboardPage() {
                         )}
                       </div>
 
-                      <div className="relative group">
-                        <pre className="whitespace-pre-wrap font-mono text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3.5 h-44 overflow-y-auto leading-relaxed shadow-inner focus:outline-none">
+                      <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50 shadow-inner">
+                        <div className="px-3 py-1.5 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            {promptTab === "flux" ? "Start Frame Prompt" : promptTab === "flow" ? "Image-to-Video Motion Prompt" : "Prompt Output"}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDoctorTargetTab(promptTab === "flux" ? "flux" : promptTab === "flow" ? "flow" : "video");
+                                setDoctorResult(null);
+                                setIsPromptDoctorOpen(true);
+                              }}
+                              className="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-md text-[10px] font-bold shadow-xs flex items-center gap-1 transition"
+                              title="Diagnose & Repair Hallucinations / Station Jumps"
+                            >
+                              <Wrench className="h-3 w-3" />
+                              <span>Fix Issue (Doctor)</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => copyPrompt(activePromptText, promptTab)}
+                              className="px-2 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-md text-[10px] font-bold text-slate-700 transition shadow-xs flex items-center gap-1"
+                            >
+                              {copied === promptTab ? <CheckCheck className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                              <span>{copied === promptTab ? "Copied" : "Copy"}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="whitespace-pre-wrap font-mono text-xs text-slate-800 p-3.5 h-44 overflow-y-auto leading-relaxed focus:outline-none">
                           {activePromptText}
                         </pre>
-                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDoctorTargetTab(promptTab === "flux" ? "flux" : promptTab === "flow" ? "flow" : "video");
-                              setDoctorResult(null);
-                              setIsPromptDoctorOpen(true);
-                            }}
-                            className="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-md text-[10px] font-bold shadow-xs flex items-center gap-1 transition"
-                            title="Diagnose & Repair Hallucinations / Station Jumps"
-                          >
-                            <Wrench className="h-3 w-3" />
-                            <span>Fix Issue (Doctor)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => copyPrompt(activePromptText, promptTab)}
-                            className="px-2 py-1 bg-white hover:bg-slate-50 border border-slate-200 rounded-md text-[10px] font-bold text-slate-700 transition shadow-xs flex items-center gap-1"
-                          >
-                            {copied === promptTab ? <CheckCheck className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                            <span>{copied === promptTab ? "Copied" : "Copy"}</span>
-                          </button>
-                        </div>
                       </div>
                     </div>
 

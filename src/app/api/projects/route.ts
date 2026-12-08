@@ -20,7 +20,9 @@ const createSchema = z.object({
   targetRuntime: z.number().int().min(15).max(7200).optional(),
   aspectRatio:   z.string().optional(),
   audience:      z.string().max(200).optional(),
-  storyLanguage: z.string().max(10).optional(),
+  storyLanguage: z.string().max(30).optional(),
+  seriesId:      z.string().min(1).max(100).optional().nullable(),
+  studioEnvironment: z.string().max(1000).optional(),
   workflowModule: z.string().min(1).max(100).optional(),
   creativeProfile: CreativeProfileOverridesSchema.optional(),
   creativeProfileJson: z.string().max(20000).optional(),
@@ -28,10 +30,28 @@ const createSchema = z.object({
 
 import { getProjectProductionSummary } from "@/lib/production/external-tracker";
 
-export const GET = apiHandler(async () => {
+export const GET = apiHandler(async (req) => {
   const ownerId = await requireUserId();
+  const seriesIdFilter = new URL(req.url).searchParams.get("seriesId");
   const projects = await prisma.project.findMany({
-    where: { ownerId },
+    where: {
+      ownerId,
+      ...(seriesIdFilter ? { seriesId: seriesIdFilter } : {}),
+    },
+    include: {
+      series: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          workflowModule: true,
+          visualStyle: true,
+          genre: true,
+          storyLanguage: true,
+          aspectRatio: true,
+        },
+      },
+    },
     orderBy: { updatedAt: "desc" },
   });
 
@@ -72,15 +92,33 @@ export const POST = apiHandler(async (req) => {
   if (!parsed.success) throw badRequest("Invalid project", parsed.error.issues);
   const {
     title, sourceIdea, description, genre, tone, visualStyle, dialogueMode,
-    targetRuntime, aspectRatio, audience, storyLanguage, workflowModule,
-    creativeProfile, creativeProfileJson,
+    targetRuntime, aspectRatio, audience, storyLanguage, seriesId, studioEnvironment,
+    workflowModule, creativeProfile, creativeProfileJson,
   } = parsed.data;
 
-  const moduleDefaults = workflowModule
-    ? getWorkflowModule(workflowModule)?.defaultProfile
+  const channelSeries = seriesId
+    ? await prisma.series.findFirst({
+        where: { id: seriesId, ownerId },
+        include: {
+          episodes: {
+            select: { episodeNumber: true },
+            orderBy: { episodeNumber: "desc" },
+            take: 1,
+          },
+        },
+      })
+    : null;
+  if (seriesId && !channelSeries) {
+    throw badRequest("Selected YouTube channel (series) not found");
+  }
+
+  const effectiveWorkflowModule = workflowModule ?? channelSeries?.workflowModule ?? undefined;
+  const moduleDefaults = effectiveWorkflowModule
+    ? getWorkflowModule(effectiveWorkflowModule)?.defaultProfile
     : undefined;
 
-  let serializedProfileJson: string | undefined = creativeProfileJson;
+  let serializedProfileJson: string | undefined =
+    creativeProfileJson ?? channelSeries?.creativeProfileJson ?? undefined;
   if (creativeProfile) {
     serializedProfileJson = JSON.stringify(creativeProfile);
   } else if (serializedProfileJson) {
@@ -93,26 +131,45 @@ export const POST = apiHandler(async (req) => {
     }
   }
 
+  const nextEpisodeNumber = channelSeries
+    ? (channelSeries.episodes[0]?.episodeNumber ?? 0) + 1
+    : undefined;
+
   const project = await prisma.project.create({
     data: {
       ownerId,
+      seriesId: channelSeries?.id ?? null,
+      episodeNumber: nextEpisodeNumber ?? null,
       title,
       sourceIdea,
       description,
-      genre: genre ?? moduleDefaults?.genre,
-      tone,
-      visualStyle: visualStyle ?? moduleDefaults?.visualStyle,
-      dialogueMode: dialogueMode ?? (moduleDefaults?.legacyDialogueMode as any),
-      targetRuntime: targetRuntime ?? moduleDefaults?.durationPolicy.defaultEpisodeSeconds,
-      aspectRatio: aspectRatio ?? moduleDefaults?.platformAspectRatio,
-      audience: audience ?? moduleDefaults?.targetAudience,
-      storyLanguage,
-      workflowModule,
+      genre: genre || channelSeries?.genre || moduleDefaults?.genre,
+      tone: tone || channelSeries?.tone || undefined,
+      visualStyle: visualStyle ?? channelSeries?.visualStyle ?? moduleDefaults?.visualStyle,
+      dialogueMode: dialogueMode ?? (channelSeries?.dialogueMode as any) ?? (moduleDefaults?.legacyDialogueMode as any),
+      targetRuntime: targetRuntime ?? channelSeries?.targetRuntime ?? moduleDefaults?.durationPolicy.defaultEpisodeSeconds,
+      aspectRatio: aspectRatio ?? channelSeries?.aspectRatio ?? moduleDefaults?.platformAspectRatio,
+      audience: audience || moduleDefaults?.targetAudience,
+      storyLanguage: storyLanguage || channelSeries?.storyLanguage || undefined,
+      studioEnvironment: studioEnvironment || channelSeries?.defaultStudioEnvironment || undefined,
+      chefWardrobeOverride: channelSeries?.defaultChefWardrobe || undefined,
+      workflowModule: effectiveWorkflowModule,
       creativeProfileJson: serializedProfileJson,
+    },
+    include: {
+      series: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          workflowModule: true,
+          visualStyle: true,
+        },
+      },
     },
   });
   return {
     project,
-    creativeProfile: resolveProjectCreativeProfile(project).profile,
+    creativeProfile: resolveProjectCreativeProfile(project, channelSeries).profile,
   };
 });

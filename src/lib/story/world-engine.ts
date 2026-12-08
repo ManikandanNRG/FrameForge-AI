@@ -1037,7 +1037,7 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
   // Universal Inedible / Non-Food Object Discovery:
   const isCookingContext =
     hasCulinaryAction ||
-    /\b(chef|chefs|cooks?|cooked|cooking|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|board|wok|woks|skillet|skillets|pan|pans|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab)\b/i.test(combined);
+    /\b(chef|chefs|cooks?|cooked|cooking|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|wok|woks|skillet|skillets|frying pan|saucepan|grill pan|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab|biryani|dum handi)\b/i.test(combined);
 
   const hasExplicitNonFood =
     /\b(inedible|non-food|hardware|scrap|e-waste|tech|gadget|odd object|unimaginable|mechanical)\b/i.test(combined) ||

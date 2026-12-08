@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger";
 import type { TextGenerationProvider } from "@/lib/providers/types";
 import { ShotPlanSchema, snapToOmniDuration } from "./schemas";
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
 import {
   CLIP_PLAN_TRACE_ARTIFACT_TYPE,
@@ -199,9 +200,12 @@ export async function generateShotPlan(
       ? `AUDIO POLICY (VOICEOVER): Narration guides visuals in "${project.storyLanguage}". Keep 'dialogue' empty unless brief reaction speech is essential.`
       : `AUDIO POLICY (${profile.audio.mode}): Maintain strict audio mutual exclusivity per shot (if character speaks dialogue in "${project.storyLanguage}", keep 'voiceover' empty; use voiceover only in non-dialogue beats).`;
 
+  const channelRuleText = formatChannelPromptRules(profile, project.series?.title);
+
   const workflowDirectivesBlock = `
-WORKFLOW MODULE DIRECTIVES (${module.displayName}):
+WORKFLOW MODULE DIRECTIVES (${module.displayName}${project.series?.title ? ` · Channel: ${project.series.title}` : ""}):
 ${directives.shotPlanningDirectives.map((d) => `- ${d}`).join("\n")}
+${channelRuleText ? `- ${channelRuleText}` : ""}
 - Permitted clip durations for this workflow: ${allowedDurs} seconds (prefer grouping related physical actions so each clip covers a coherent beat without tiny fragmented cuts).
 - ${audioDirectiveNote}
 ${directives.negativeGuards.length > 0 ? `- Avoid: ${directives.negativeGuards.join(", ")}` : ""}`;

@@ -1,12 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/nav/AppShell";
 import { Button } from "@/components/ui/button";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Tv, ShieldCheck, Layers } from "lucide-react";
 
 const GENRES = [
   "Rural Village Drama / Realistic",
+  "Civic & Public Grievance Cinema",
+  "Kids Music & Tamil Song Dance Sketch",
   "Sports / Motivational Drama",
   "Culinary & Cooking ASMR",
   "Friendship / Buddy Comedy",
@@ -23,6 +25,8 @@ const GENRES = [
 
 const TONES = [
   "Satisfying, Crisp & Hypnotic",
+  "Authoritative, Realistic & Socially Impactful",
+  "Joyful, Playful, Rhythmic & Wholesome",
   "Playful, Authentic & Energetic",
   "Grounded, Heartfelt & Emotional",
   "Suspenseful, Tense & Thrilling",
@@ -35,6 +39,8 @@ const TONES = [
 
 const AUDIENCES = [
   "Universal / Family Audience",
+  "Kids, Families & Tamil Music Viewers",
+  "Citizens & Government Civic Reviewers",
   "Youth & Young Adults (18–35)",
   "Kids & Children (All Ages)",
   "Rural & Regional Cinema Community",
@@ -55,7 +61,7 @@ const RUNTIME_PRESETS = [
 
 const VISUAL_STYLES = [
   ["GHIBLI_ANIME",             "Studio Ghibli & Whimsical Animation (Lush Scenery)"],
-  ["CARTOON_2D",               "2D Kids Cartoon (Storybook Whimsical)"],
+  ["CARTOON_2D",               "2D Kids Cartoon / Hand-Drawn Sketch Animation"],
   ["ANIMATION_3D",             "3D Kids Animation (Pixar / Disney Style)"],
   ["ANIME",                    "Anime (Japanese Cinematic)"],
   ["PHOTOREALISTIC_CINEMATIC", "Photorealistic Cinematic"],
@@ -70,8 +76,27 @@ const VISUAL_STYLES = [
   ["CUSTOM",                   "Custom style"],
 ];
 
+interface ChannelSeries {
+  id: string;
+  title: string;
+  slug: string;
+  description?: string | null;
+  workflowModule?: string | null;
+  visualStyle: string;
+  genre?: string | null;
+  tone?: string | null;
+  dialogueMode: string;
+  aspectRatio: string;
+  targetRuntime: number;
+  storyLanguage: string;
+  defaultStudioEnvironment?: string | null;
+  creativeProfileJson?: string | null;
+}
+
 export default function NewProjectPage() {
   const router = useRouter();
+  const [channels, setChannels] = useState<ChannelSeries[]>([]);
+  const [selectedChannelId, setSelectedChannelId] = useState<string>("");
   const [saving, setSaving]   = useState(false);
   const [error, setError]     = useState<string | null>(null);
   const [autoRunPipeline, setAutoRunPipeline] = useState(true);
@@ -81,22 +106,87 @@ export default function NewProjectPage() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
   const [form, setForm]       = useState({
-    title:         "",
-    sourceIdea:    "",
-    description:   "",
-    genre:         "",
-    tone:          "",
-    visualStyle:   "PHOTOREALISTIC_CINEMATIC",
-    dialogueMode:  "DIALOGUE",
-    targetRuntime: 60,
-    audience:      "",
-    storyLanguage: "English",
-    aspectRatio:   "LANDSCAPE_16_9",
-    workflowModule: "",
+    title:             "",
+    sourceIdea:        "",
+    description:       "",
+    genre:             "",
+    tone:              "",
+    visualStyle:       "PHOTOREALISTIC_CINEMATIC",
+    dialogueMode:      "DIALOGUE",
+    targetRuntime:     60,
+    audience:          "",
+    storyLanguage:     "English",
+    aspectRatio:       "LANDSCAPE_16_9",
+    workflowModule:    "",
+    studioEnvironment: "",
   });
 
   function set(k: string, v: string | number) {
     setForm(f => ({ ...f, [k]: v }));
+  }
+
+  function applyChannelPreset(channel: ChannelSeries | null) {
+    if (!channel) {
+      setSelectedChannelId("");
+      setForm(f => ({
+        ...f,
+        workflowModule: "",
+        studioEnvironment: "",
+      }));
+      return;
+    }
+
+    setSelectedChannelId(channel.id);
+    let parsedProfile: any = null;
+    try {
+      if (channel.creativeProfileJson) parsedProfile = JSON.parse(channel.creativeProfileJson);
+    } catch {}
+
+    setForm(prev => ({
+      ...prev,
+      workflowModule: channel.workflowModule || "general-cinema",
+      visualStyle: channel.visualStyle || prev.visualStyle,
+      genre: channel.genre || prev.genre,
+      tone: channel.tone || prev.tone,
+      dialogueMode: channel.dialogueMode || prev.dialogueMode,
+      targetRuntime: channel.targetRuntime || prev.targetRuntime,
+      aspectRatio: channel.aspectRatio || prev.aspectRatio,
+      storyLanguage: channel.storyLanguage || prev.storyLanguage,
+      audience: parsedProfile?.targetAudience || prev.audience,
+      studioEnvironment: channel.defaultStudioEnvironment || "",
+    }));
+  }
+
+  useEffect(() => {
+    const queryChannelId =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("channelId")
+        : null;
+
+    fetch("/api/series")
+      .then(r => r.json())
+      .then(d => {
+        const list: ChannelSeries[] = d.data?.series ?? [];
+        setChannels(list);
+        if (queryChannelId) {
+          const match = list.find(c => c.id === queryChannelId);
+          if (match) applyChannelPreset(match);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const activeChannel = channels.find(c => c.id === selectedChannelId) || null;
+  let activeChannelRules: { storytellingApproach?: string; cinematography?: string; continuity?: string[] } = {};
+  if (activeChannel?.creativeProfileJson) {
+    try {
+      const parsed = JSON.parse(activeChannel.creativeProfileJson);
+      activeChannelRules = {
+        storytellingApproach: parsed.storytellingApproach,
+        cinematography: parsed.cinematography,
+        continuity: parsed.characterIdentity?.continuityNotes,
+      };
+    } catch {}
   }
 
   async function autoDetectSettings() {
@@ -119,20 +209,34 @@ export default function NewProjectPage() {
         const a = d.data.analysis;
         const autoRuntime = a.targetRuntimeSeconds || 60;
         const wf = d.data.recommendedWorkflowModule || "";
-        setForm(prev => ({
-          ...prev,
-          title: prev.title ? prev.title : a.suggestedTitle,
-          genre: a.genre || prev.genre,
-          tone: a.tone || prev.tone,
-          targetRuntime: autoRuntime,
-          audience: a.targetAudience || prev.audience,
-          visualStyle: a.visualStyle || prev.visualStyle,
-          dialogueMode: a.dialogueMode || prev.dialogueMode,
-          storyLanguage: a.storyLanguage || prev.storyLanguage,
-          aspectRatio: a.aspectRatio || prev.aspectRatio,
-          workflowModule: wf || prev.workflowModule,
-        }));
-        setAutoDetectedBadge(`✓ Auto-detected: ${wf || "general-cinema"} · ${a.genre} · ${a.dialogueMode} · ${autoRuntime}s · ${a.storyLanguage}`);
+        if (activeChannel) {
+          // Preserve selected channel's locked rulebook! Only fill empty title / audience.
+          setForm(prev => ({
+            ...prev,
+            title: prev.title ? prev.title : a.suggestedTitle,
+            audience: prev.audience || a.targetAudience || "",
+          }));
+          setAutoDetectedBadge(
+            `✓ Locked to channel "${activeChannel.title}" rules · Suggested title filled cleanly`,
+          );
+        } else {
+          setForm(prev => ({
+            ...prev,
+            title: prev.title ? prev.title : a.suggestedTitle,
+            genre: a.genre || prev.genre,
+            tone: a.tone || prev.tone,
+            targetRuntime: autoRuntime,
+            audience: a.targetAudience || prev.audience,
+            visualStyle: a.visualStyle || prev.visualStyle,
+            dialogueMode: a.dialogueMode || prev.dialogueMode,
+            storyLanguage: a.storyLanguage || prev.storyLanguage,
+            aspectRatio: a.aspectRatio || prev.aspectRatio,
+            workflowModule: wf || prev.workflowModule,
+          }));
+          setAutoDetectedBadge(
+            `✓ Auto-detected: ${wf || "general-cinema"} · ${a.genre} · ${a.dialogueMode} · ${autoRuntime}s · ${a.storyLanguage}`,
+          );
+        }
       }
     } catch (err: any) {
       setError(err.message || "Failed to analyze idea");
@@ -145,15 +249,17 @@ export default function NewProjectPage() {
     e.preventDefault();
     setSaving(true); setError(null);
     setPipelineProgress(null);
-    
+
     try {
       let newProjectId = createdProjectId;
       if (!newProjectId) {
         const payload: Record<string, unknown> = {
           ...form,
           title: form.title.trim() || form.sourceIdea.trim().slice(0, 48) || "Untitled Film",
+          seriesId: selectedChannelId || null,
         };
         if (!payload.workflowModule) delete payload.workflowModule;
+        if (!payload.studioEnvironment) delete payload.studioEnvironment;
 
         const r = await fetch("/api/projects", {
           method: "POST",
@@ -179,13 +285,10 @@ export default function NewProjectPage() {
           router.push(`/projects/${newProjectId}/storyboard`);
           return;
         }
-        // Gracefully hand off unfamiliar Inedible objects needing clarification straight to Story / AI Director
         if (pipeRes.status === 409) {
           router.push(`/projects/${newProjectId}/story?clarify=1`);
           return;
         }
-        // AI provider error (rate-limit / timeout / quota) — project was created fine.
-        // Take user to Story Studio so they can generate manually from there.
         const rawMsg: string = pipeData?.error?.message || "";
         const isProviderError =
           rawMsg.includes("GEMINI_GENERATION_FAILED") ||
@@ -217,39 +320,134 @@ export default function NewProjectPage() {
     <AppShell>
       <div className="mx-auto max-w-2xl px-8 py-10">
         <h1 className="text-2xl font-bold text-slate-900 mb-1 tracking-tight">New project</h1>
-        <p className="text-slate-500 text-sm mb-8">Describe your film. AI will develop the story, characters, and shots from here.</p>
+        <p className="text-slate-500 text-sm mb-8">
+          Select your YouTube Channel first so its niche rules, style, language, and prompt directives load automatically.
+        </p>
 
         <form onSubmit={submit} className="space-y-6">
+          {/* 1. YouTube Channel Selector */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Tv className="h-4 w-4 text-amber-600" />
+                <label className="text-sm font-bold text-slate-900">1. YouTube Channel *</label>
+              </div>
+              <span className="text-[11px] text-slate-500">Auto-loads channel rules &amp; style</span>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {channels.map(ch => {
+                const isSelected = selectedChannelId === ch.id;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => applyChannelPreset(ch)}
+                    className={`text-left p-3.5 rounded-xl border transition ${
+                      isSelected
+                        ? "border-amber-500 bg-amber-50/70 ring-1 ring-amber-400"
+                        : "border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sm text-slate-900">{ch.title}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                        {ch.aspectRatio === "PORTRAIT_9_16" ? "9:16" : ch.aspectRatio === "LANDSCAPE_16_9" ? "16:9" : "1:1"} · {ch.storyLanguage}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                      {ch.description || `${ch.genre || "Cinema"} (${ch.visualStyle})`}
+                    </p>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => applyChannelPreset(null)}
+                className={`text-left p-3.5 rounded-xl border transition ${
+                  selectedChannelId === ""
+                    ? "border-slate-700 bg-slate-100 ring-1 ring-slate-400"
+                    : "border-dashed border-slate-300 bg-white hover:border-slate-400"
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-slate-500" />
+                  <span className="font-bold text-sm text-slate-800">Standalone Project</span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  One-off film without linking to a recurring YouTube channel.
+                </p>
+              </button>
+            </div>
+
+            {activeChannel && (
+              <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 p-3.5 text-xs text-emerald-950 space-y-1.5">
+                <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Channel Rules Locked: {activeChannel.title} ({activeChannel.visualStyle} · {activeChannel.dialogueMode} · {activeChannel.storyLanguage})
+                  </span>
+                </div>
+                {activeChannelRules.storytellingApproach && (
+                  <p className="text-emerald-900/90 leading-relaxed">
+                    <strong>Story Rule:</strong> {activeChannelRules.storytellingApproach}
+                  </p>
+                )}
+                {activeChannelRules.cinematography && (
+                  <p className="text-emerald-900/90 leading-relaxed">
+                    <strong>Prompt &amp; Camera Rule:</strong> {activeChannelRules.cinematography}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Title */}
-          <Field label="Project title *">
+          <Field label="2. Project / Episode title *">
             <input required value={form.title} onChange={e => set("title", e.target.value)}
-              placeholder="e.g. Pudukkottai Chronicles" className={inputCls} />
+              placeholder={
+                activeChannel?.slug === "tvkadviser"
+                  ? "e.g. Streetlight Grievance — Municipal Ward 12"
+                  : activeChannel?.slug === "cinemascenescetch"
+                    ? "e.g. Kutti Pattas Kids Group Dance Sketch"
+                    : "e.g. Pudukkottai Chronicles"
+              }
+              className={inputCls} />
           </Field>
 
           {/* Idea */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-sm font-semibold text-slate-800">Film idea *</label>
+              <label className="block text-sm font-semibold text-slate-800">3. Video idea / Concept *</label>
               <button
                 type="button"
                 disabled={analyzingIdea}
                 onClick={autoDetectSettings}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold transition shadow-xs"
-                title="AI reads your idea and automatically configures title, genre, tone, language, orientation, and style"
+                title="AI reads your idea and fills missing fields while respecting your selected channel rules"
               >
                 <Sparkles className="h-3.5 w-3.5 text-amber-600" />
                 <span>{analyzingIdea ? "Analyzing with AI…" : "✨ Auto-detect Settings from Idea"}</span>
               </button>
             </div>
             <p className="text-xs text-slate-500 mb-2">
-              Describe your film in one sentence or paragraph. Click &ldquo;Auto-detect Settings&rdquo; to have AI automatically pick the best genre, tone, and orientation!
+              {activeChannel
+                ? `Describe your episode or song concept for "${activeChannel.title}". All channel rules stay locked automatically.`
+                : "Describe your film in one sentence or paragraph. Select a channel above or customize manually below."}
             </p>
             <textarea
               required
               rows={4}
               value={form.sourceIdea}
               onChange={e => set("sourceIdea", e.target.value)}
-              placeholder="e.g. One small boy running in the agriculture sugarcane land and suddenly sees an elephant eating sugarcane leaves. He shouts and runs back calling his amma..."
+              placeholder={
+                activeChannel?.slug === "tvkadviser"
+                  ? "e.g. Night public grievance short film showing unlit railway crossing hazards and proposing solar smart streetlamps to Pudukkottai Municipality..."
+                  : activeChannel?.slug === "cinemascenescetch"
+                    ? "e.g. Joyful hand-drawn 2D sketch animation of 5 kids dancing in colorful Tamil traditional outfits to a cheerful folk rhythm in a sunny village courtyard..."
+                    : "e.g. One small boy running in the agriculture sugarcane land and suddenly sees an elephant eating sugarcane leaves..."
+              }
               className={inputCls}
             />
 
@@ -267,11 +465,11 @@ export default function NewProjectPage() {
               className="w-full flex items-center justify-between text-xs font-bold text-slate-700 hover:text-slate-950"
             >
               <span>
-                Creative Profile &amp; Advanced Settings
-                {form.workflowModule ? ` · ${form.workflowModule}` : " · Auto-selected by AI"}
+                Creative Profile &amp; Channel Defaults
+                {activeChannel ? ` · Inherited from ${activeChannel.title}` : form.workflowModule ? ` · ${form.workflowModule}` : " · Auto-selected by AI"}
               </span>
               <span className="text-amber-700 font-semibold">
-                {showAdvanced ? "Hide options ▲" : "Customize manually ▼"}
+                {showAdvanced ? "Hide options ▲" : "Review / Edit details ▼"}
               </span>
             </button>
 
@@ -294,7 +492,7 @@ export default function NewProjectPage() {
                     <select value={form.dialogueMode} onChange={e => set("dialogueMode", e.target.value)} className={inputCls}>
                       <option value="DIALOGUE">Character Dialogue</option>
                       <option value="VOICEOVER">Narrator Voiceover</option>
-                      <option value="HYBRID">Hybrid (Dialogue + Voiceover)</option>
+                      <option value="HYBRID">Hybrid (Songs / Dialogue + Voiceover)</option>
                       <option value="PURE_ASMR_FOLEY">Pure ASMR / Foley (No speech)</option>
                       <option value="NO_DIALOGUE">Silent Visual (Foley / Ambience only)</option>
                     </select>
@@ -327,6 +525,15 @@ export default function NewProjectPage() {
                   <select value={form.visualStyle} onChange={e => set("visualStyle", e.target.value)} className={inputCls}>
                     {VISUAL_STYLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
+                </Field>
+
+                <Field label="Default Studio / World Environment">
+                  <input
+                    value={form.studioEnvironment}
+                    onChange={e => set("studioEnvironment", e.target.value)}
+                    placeholder="Auto-filled from selected channel..."
+                    className={inputCls}
+                  />
                 </Field>
 
                 <div className="grid sm:grid-cols-2 gap-4">
@@ -416,7 +623,7 @@ export default function NewProjectPage() {
                   ⚡ 1-Click Studio: Generate Full Film Package Immediately
                 </span>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Automatically writes the screenplay with native dialogue, extracts characters with Google Flow prompts &amp; voice directives, creates scene storyboard with <span className="font-mono text-amber-800 font-semibold">[@Character]</span> tags, and opens the Storyboard ready to generate!
+                  Automatically writes the screenplay following your selected channel&apos;s rules, extracts characters &amp; scene prompts with <span className="font-mono text-amber-800 font-semibold">[@Character]</span> tags, and opens the Storyboard ready to generate!
                 </p>
               </div>
             </label>

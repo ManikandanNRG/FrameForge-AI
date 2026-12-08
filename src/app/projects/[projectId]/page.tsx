@@ -47,6 +47,8 @@ interface Project {
   targetRuntime?: number;
   dialogueMode?: string;
   description?: string;
+  seriesId?: string | null;
+  series?: { id: string; title: string; slug: string; workflowModule?: string | null } | null;
 }
 
 interface Job {
@@ -101,6 +103,7 @@ const STORY_LANGUAGES = [
 
 const DIALOGUE_MODES = [
   { value: "DIALOGUE", label: "Native Character Dialogue + Voiceover (Full Audio)" },
+  { value: "HYBRID", label: "Hybrid (Songs / Dialogue + Voiceover)" },
   { value: "PURE_ASMR_FOLEY", label: "Pure ASMR Sound Effects (Zero Dialogue / Ultra-Crisp Foley)" },
   { value: "VOICEOVER", label: "Narrator Voiceover Only (No lip sync)" },
   { value: "NO_DIALOGUE", label: "Silent Cinematic Story (Foley / Atmosphere only)" },
@@ -119,6 +122,10 @@ export default function ProjectPage() {
   const [oneClickSuccess, setOneClickSuccess] = useState<string | null>(null);
 
   // Edit Specifications Modal State
+  const [channels, setChannels] = useState<Array<{
+    id: string; title: string; slug: string; visualStyle: string; storyLanguage: string;
+    dialogueMode: string; aspectRatio: string; targetRuntime: number; genre?: string | null; tone?: string | null;
+  }>>([]);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [savingSpecs, setSavingSpecs] = useState(false);
   const [editForm, setEditForm] = useState({
@@ -131,19 +138,23 @@ export default function ProjectPage() {
     dialogueMode: "DIALOGUE",
     genre: "",
     tone: "",
+    seriesId: "" as string,
+    applyChannelDefaults: false,
   });
 
   async function load() {
-    const [pr, jr, pvr] = await Promise.all([
+    const [pr, jr, pvr, chr] = await Promise.all([
       fetch(`/api/projects/${projectId}`).then((r) => r.json()),
       fetch(`/api/jobs?projectId=${projectId}`).then((r) => r.json()),
       fetch("/api/settings/providers").then((r) => r.json()),
+      fetch("/api/series").then((r) => r.json()),
     ]);
     if (pr.data?.project) {
       setProject(pr.data.project);
     }
     setJobs(jr.data?.jobs ?? []);
     setHasProvider((pvr.data?.providers ?? []).some((p: { status: string }) => p.status === "CONNECTED"));
+    setChannels(chr.data?.series ?? []);
   }
 
   useEffect(() => {
@@ -182,6 +193,8 @@ export default function ProjectPage() {
       dialogueMode: project.dialogueMode || "DIALOGUE",
       genre: project.genre || "Rural Village Drama / Realistic",
       tone: project.tone || "Suspenseful, Tense & Thrilling",
+      seriesId: project.seriesId || "",
+      applyChannelDefaults: false,
     });
     setIsEditModalOpen(true);
   }
@@ -189,10 +202,14 @@ export default function ProjectPage() {
   async function saveSpecs() {
     setSavingSpecs(true);
     try {
+      const payload: Record<string, unknown> = {
+        ...editForm,
+        seriesId: editForm.seriesId ? editForm.seriesId : null,
+      };
       const res = await fetch(`/api/projects/${projectId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(editForm),
+        body: JSON.stringify(payload),
       });
       const d = await res.json();
       if (res.ok && d.data?.project) {
@@ -317,10 +334,15 @@ export default function ProjectPage() {
 
             <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
               <div>
-                <div className="flex items-center gap-2 mb-1">
+                <div className="flex items-center gap-2 mb-1 flex-wrap">
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
                     Film Production Brief
                   </span>
+                  {project.series && (
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                      Channel: {project.series.title}
+                    </span>
+                  )}
                   <span className="text-xs text-slate-400 font-mono">ID: {project.id}</span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -781,6 +803,44 @@ export default function ProjectPage() {
 
               {/* Modal Body */}
               <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+                {/* YouTube Channel */}
+                {channels.length > 0 && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">YouTube Channel</label>
+                    <select
+                      value={editForm.seriesId}
+                      onChange={(e) => {
+                        const chId = e.target.value;
+                        const ch = channels.find((c) => c.id === chId);
+                        setEditForm((f) => ({
+                          ...f,
+                          seriesId: chId,
+                          applyChannelDefaults: Boolean(ch),
+                          ...(ch
+                            ? {
+                                visualStyle: ch.visualStyle || f.visualStyle,
+                                storyLanguage: ch.storyLanguage || f.storyLanguage,
+                                dialogueMode: ch.dialogueMode || f.dialogueMode,
+                                aspectRatio: ch.aspectRatio || f.aspectRatio,
+                                targetRuntime: ch.targetRuntime || f.targetRuntime,
+                                genre: ch.genre || f.genre,
+                                tone: ch.tone || f.tone,
+                              }
+                            : {}),
+                        }));
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:bg-white focus:border-amber-500 focus:outline-none font-medium text-xs transition"
+                    >
+                      <option value="">Standalone Project (No Channel)</option>
+                      {channels.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          {ch.title} ({ch.visualStyle} · {ch.storyLanguage})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 {/* Film Title */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Film Title</label>

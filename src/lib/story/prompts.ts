@@ -118,9 +118,9 @@ export function systemPrompt(brief: ProjectBrief): string {
    - Follow this project's configured audio policy (${dialogueNote(brief.dialogueMode)}).
    - Never introduce inedible hardware, gadgets, or surreal non-food substitutions.`
     : directives
-    ? `\n4. WORKFLOW CREATIVE DIRECTIVES (${workflowModule?.displayName ?? workflowModuleId}):\n${directives.storySystemDirectives
+    ? `\n4. WORKFLOW & CHANNEL CREATIVE DIRECTIVES (${workflowModule?.displayName ?? workflowModuleId}):\n${directives.storySystemDirectives
         .map((d) => `   - ${d}`)
-        .join("\n")}\n   - Storytelling Approach: ${profile?.storytellingApproach ?? "Cohesive dramatic arc"}\n   - Cinematography: ${profile?.cinematography ?? "Cinematic visual coverage"}\n   - Strictly avoid cross-genre clutter: ${directives.negativeGuards.join(", ")}.`
+        .join("\n")}${profile?.creativeConcept ? `\n   - Channel Concept: ${profile.creativeConcept}` : ""}\n   - Storytelling Approach: ${profile?.storytellingApproach ?? "Cohesive dramatic arc"}\n   - World & Setting Baseline: ${profile?.worldEnvironment || "Story-driven location"}\n   - Cinematography: ${profile?.cinematography ?? "Cinematic visual coverage"}${profile?.characterIdentity?.continuityNotes?.length ? `\n   - Character Continuity Rules: ${profile.characterIdentity.continuityNotes.join(" ")}` : ""}\n   - Strictly avoid cross-genre clutter: ${directives.negativeGuards.join(", ")}.`
     : "";
 
   const audioInstruction =

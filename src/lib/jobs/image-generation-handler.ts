@@ -10,6 +10,7 @@ import { mkdir } from "node:fs/promises";
 import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 import { logger } from "@/lib/logger";
 import { resolveShotProductionContext } from "@/lib/production/continuity-resolver";
+import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 
 export async function imageGenerationHandler(
   job: GenerationJob,
@@ -73,6 +74,8 @@ export async function imageGenerationHandler(
     sourceIdea: project.sourceIdea,
     genre: ctx.profile.genre,
     tone: project.tone,
+    channelName: project.series?.title,
+    channelRules: formatChannelPromptRules(ctx.profile, project.series?.title),
   });
 
   // Preserve Google Flow / FLUX still prompt structure; append canonical fallback anchors when

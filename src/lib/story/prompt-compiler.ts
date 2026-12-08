@@ -37,6 +37,8 @@ export interface CompilePromptOptions {
   sourceIdea?: string | null;
   genre?: string | null;
   tone?: string | null;
+  channelName?: string | null;
+  channelRules?: string | null;
 }
 
 export interface CompiledPromptBundle {
@@ -287,6 +289,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     sourceIdea,
     genre,
     tone,
+    channelName,
+    channelRules,
   } = options;
 
   const entities = detectPhysicalEntities(actionDescription, sourceIdea);
@@ -301,24 +305,37 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const ideaLower = (sourceIdea || "").toLowerCase();
   const actionLower = (actionDescription || "").toLowerCase();
 
+  const genreLower = (genre || "").toLowerCase();
+  const isExplicitNonCulinaryStyle =
+    Boolean(styleUpper) &&
+    styleUpper !== "CULINARY_MACRO_ASMR" &&
+    styleUpper !== "CUSTOM";
+  const hasExplicitCulinaryGenre =
+    genreLower.includes("cooking") ||
+    genreLower.includes("culinary") ||
+    genreLower.includes("recipe") ||
+    genreLower.includes("inedible");
+
   const isExplicitCookingGenreOrIdea =
     styleUpper === "CULINARY_MACRO_ASMR" ||
-    (genre || "").toLowerCase().includes("cooking") ||
-    (genre || "").toLowerCase().includes("culinary") ||
-    (genre || "").toLowerCase().includes("recipe") ||
-    (genre || "").toLowerCase().includes("inedible") ||
-    ideaLower.includes("cooking") ||
-    ideaLower.includes("recipe") ||
-    ideaLower.includes("culinary") ||
-    ideaLower.includes("inedible");
+    hasExplicitCulinaryGenre ||
+    (!isExplicitNonCulinaryStyle && (
+      ideaLower.includes("cooking") ||
+      ideaLower.includes("recipe") ||
+      ideaLower.includes("culinary") ||
+      ideaLower.includes("inedible")
+    ));
 
   const isInedibleCooking =
-    Boolean(entities.isInedibleCooking) ||
-    (isExplicitCookingGenreOrIdea && (
+    isExplicitNonCulinaryStyle && !hasExplicitCulinaryGenre
+      ? false
+      : Boolean(entities.isInedibleCooking) ||
+        (isExplicitCookingGenreOrIdea && (
       Boolean(heroObject) ||
       Boolean(heroPropLock) ||
       /\b(keyboard|keycaps?|cherry mx|switch(?:es)?|pcb|circuit board|motherboard|airbuds?|airpods?|earphones?|smartphones?|mobile phone|nokia|3310|1100|brick phone|battery|batteries|screws?|bolts?|copper wire|stones?|granite|rocks?|metal scrap|e-waste|hardware|tech scrap|non-food|inedible|wristwatches?|mechanical clock|sneakers?|light bulb|marbles?|soaps?|cleaning bars?|detergent bars?|typewriters?|chocolate machine|patisserie|gramophones?|pianos?)\b/i.test(ideaLower + " " + actionLower + " " + (genre || ""))
-    ));
+        ));
+        // Close isExplicitCookingGenreOrIdea & ternary isExplicitNonCulinaryStyle above
 
   const heroTargetName = (heroObject || entities.inedibleHeroObject || "Hero Object").replace(/^(the|a|an)\s+/i, "");
 
@@ -358,9 +375,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ideaLower.includes("culinary");
 
   const isCulinary =
-    styleUpper === "CULINARY_MACRO_ASMR" ||
-    isInedibleCooking ||
-    (isCulinaryGenreOrIdea && entities.hasCulinaryAction);
+    isExplicitNonCulinaryStyle && !hasExplicitCulinaryGenre
+      ? false
+      : styleUpper === "CULINARY_MACRO_ASMR" ||
+        isInedibleCooking ||
+        (isCulinaryGenreOrIdea && entities.hasCulinaryAction);
 
   const isPureAsmr =
     isInedibleCooking ||
@@ -394,6 +413,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ideaLower.includes("ghibli") ||
     ideaLower.includes("zibly");
   const isCartoon = styleUpper === "CARTOON_2D" || styleUpper === "CARTOON";
+  const isKidsDanceSketch =
+    isCartoon &&
+    /\b(dance|danc\w*|choreograph\w*|song|music|sketch|draw|drawing|troupe|kids|children|cinemascenescetch)\b/i.test(
+      `${actionLower} ${ideaLower} ${genreLower} ${(channelName || "").toLowerCase()} ${(channelRules || "").toLowerCase()}`,
+    );
   const is3DAnim = styleUpper === "ANIMATION_3D" || styleUpper === "KIDS_3D_ANIMATION" || styleUpper === "3D_ANIMATION";
   const isAnime = styleUpper === "ANIME" || isGhibli;
   const isAnimated = isAnime || isGhibli || isCartoon || is3DAnim;
@@ -423,6 +447,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   } else if (isGhibli) {
     dynamicStyleDirective = "Enchanting Studio Ghibli hand-painted feature animation aesthetic, lush watercolor landscapes, vibrant rolling green hills, fluffy clouds in azure skies, warm whimsical character design with expressive eyes and fluid hand-drawn 24fps motion, Hayao Miyazaki pastoral nature";
     dynamicPeriodDirective = "- Ghibli & Nature Scenery Integrity: Vibrant pastoral scenery, soft watercolor meadows, sparkling clear daylight, joyful wholesome atmosphere. Strictly NO live-action, NO realistic human skin, NO dark or gritty themes.";
+  } else if (isKidsDanceSketch) {
+    dynamicStyleDirective = "Expressive hand-drawn 2D sketch illustration & vibrant storybook cartoon animation, crisp ink-line contours with bright pastel watercolor fills, joyful animated children dancing together in synchronized wide group choreography synced to upbeat Tamil music rhythm at 24fps";
+    dynamicPeriodDirective = "- Kids Tamil Song Dance Sketch Continuity: Keep 4-6 joyful expressive animated children visible head-to-toe in full-body group dance framing across colorful rhythmic poses and hand-drawn sketch backgrounds. Pure joyful, wholesome family musical animation throughout.";
   } else if (isCartoon) {
     dynamicStyleDirective = "Charming 2D storybook kids cartoon animation, bright playful colors, bold expressive line art, cheerful character animation, joyful sunny atmosphere at 24fps";
     dynamicPeriodDirective = "- Kids Cartoon Integrity: Fun, vibrant, colorful storybook aesthetics. Child-friendly joyful expressions.";
@@ -525,7 +552,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const groundedActionText = scaleResolution.groundedText;
 
   // 4. Character Tagging and Wardrobe Lock
-  const mentionsShadowAlchemist = /shadow\s*alchemist|alchemist/i.test(`${actionDescription} ${sourceIdea || ""}`);
+  const mentionsShadowAlchemist = /shadow\s*alchemist/i.test(`${actionDescription} ${sourceIdea || ""}`);
   const isGenericCharName =
     (!characterName || characterName.trim().length === 0 || characterName.toLowerCase() === "character") &&
     !mentionsShadowAlchemist &&
@@ -1280,7 +1307,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       flowRules.push(`- ${UNIVERSAL_PHYSICAL_LAWS.VIRAL_RAPID_ASMR_PACING}`);
     }
   }
-  if (entities.hasVehicleOrMount) {
+  if (!isInedibleCooking && channelRules?.trim()) {
+    flowRules.push(`- Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`);
+  }
+  if (entities.vehicleType === "draft_cart") {
     flowRules.push(`- ${UNIVERSAL_PHYSICAL_LAWS.MECHANICAL_PROPULSION}`);
   }
   if (entities.hasHandheldProp) {
@@ -1381,8 +1411,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `An authentic 1900s vintage 35mm archival film still, ${shotFraming}.`
         : isGhibli
           ? `A breathtaking Studio Ghibli style hand-painted anime still, ${shotFraming}.`
-          : isCartoon
-            ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
+          : isKidsDanceSketch
+            ? `A charming hand-drawn 2D sketch & pastel watercolor kids musical dance still, ${shotFraming}.`
+            : isCartoon
+              ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
             : is3DAnim
               ? `A stunning Pixar-quality 3D animated film still, ${shotFraming}.`
               : isStopMotion
@@ -1415,8 +1447,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `Cinematography: Shot on early 20th-century vintage 35mm prime lens, authentic cellulose film grain, soft warm sepia and muted earth tones, period-accurate natural daylight, gentle optical bloom, authentic hand-spun khadi textile weave.`
         : isGhibli
           ? `Art Direction: Hand-painted Studio Ghibli background art, lush watercolor meadows, vibrant painted skies, whimsical soft lighting, Hayao Miyazaki aesthetic, warm nostalgic colors.`
-          : isCartoon
-            ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
+          : isKidsDanceSketch
+            ? `Art Direction: Expressive hand-drawn 2D ink-sketch lines with vibrant pastel watercolor washes, cheerful smiling animated kids in synchronized full-body dance poses, sunny festive Tamil Nadu musical background.`
+            : isCartoon
+              ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
             : is3DAnim
               ? `Art Direction: 3D feature animation render, soft ambient occlusion, warm golden sunlight, playful stylized character textures.`
               : isStopMotion
@@ -1616,11 +1650,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           : `Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the ${isModernMarbleOrObsidianEnv ? "sleek spotless obsidian & marble studio countertop" : "bright natural oak counter"} toward the upright standing ${hasRealCharacter && bracketedCharTag ? bracketedCharTag : "chef"}; consistent studio camera height and straight horizontal orientation.`
     : null;
 
-  const fluxTwoHandLock =
-    hasRealCharacter || isCulinary
-      ? station === "OBJECT_SOURCING"
-        ? `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s hands only — ` : ""}catching/snatching from the abundant origin cascade — strictly NO knives, NO cleavers, and NO cutting tools in Beat 1).`
-        : `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s ` : ""}left hand steadying naturally, right hand gripping one active tool cleanly).`
+  const fluxTwoHandLock = isCulinary
+    ? station === "OBJECT_SOURCING"
+      ? `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s hands only — ` : ""}catching/snatching from the abundant origin cascade — strictly NO knives, NO cleavers, and NO cutting tools in Beat 1).`
+      : `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s ` : ""}left hand steadying naturally, right hand gripping one active tool cleanly).`
+    : hasRealCharacter
+      ? `Anatomy Integrity: Natural human proportions with two arms and five-fingered hands positioned authentically per the scene action.`
       : null;
 
   const cleanedCharDescForStill = (resolvedCharacterDescription || "authentic appearance")
@@ -1643,11 +1678,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     fluxCinematography,
     fluxAesthetics,
     fluxTwoHandLock,
-    entities.hasVehicleOrMount
+    entities.vehicleType === "draft_cart"
       ? `Vehicular & Animal Integrity: Any draft animals must be hitched strictly and exclusively to the front wooden yoke pole facing forward; strictly NO animals behind or at the rear of carts; strictly NO duplicate animals or animals on both sides of a vehicle.`
       : null,
     entities.hasHandheldProp
       ? `Prop Integrity: Handheld items must be firmly held by a single hand with fingers wrapped around the handle; no floating objects.`
+      : null,
+    !isInedibleCooking && channelRules?.trim()
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
       : null,
   ]
     .filter(Boolean)
@@ -1709,9 +1747,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                     : `Style & Realism: Authentic documentary realism, natural organic textures, Kodak 35mm film grain, 1080p Full HD resolution.`,
     isCulinary
       ? `Physical Invariants: Rigid knife grip; cutting board resting firmly on counter; cookware anchored to stove; ingredients divide cleanly without morphing.`
-      : entities.hasVehicleOrMount
+      : entities.vehicleType === "draft_cart"
         ? `Physical Invariants: Strict forward skeletal alignment; no backward head rotation; draft animals hitched exclusively at the front yoke of vehicles; no animals behind carts or on both ends.`
         : null,
+    !isInedibleCooking && channelRules?.trim()
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+      : null,
     `Negative Constraints: ${universalNegativePrompt}.`,
   ]
     .filter(Boolean)
@@ -1771,17 +1812,22 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                     : `Film Aesthetics: 1080p Full HD, natural organic textures, grounded realism, neutral film grain, realistic depth of field.`,
     isCulinary
       ? `Culinary Integrity: Rigid knife grip, stable workstation, clean slicing, no morphing food.`
-      : entities.hasVehicleOrMount
+      : entities.vehicleType === "draft_cart"
         ? `Vehicular Integrity: Any draft animals (bullocks/oxen) must be hitched strictly and exclusively to the front wooden yoke pole facing forward; no animals behind carts or on both sides.`
         : isGhibli
           ? `Animation Integrity: Studio Ghibli watercolor aesthetic, lush pastoral scenery, wholesome character expressions, fluid 24fps hand-drawn motion.`
-          : isCartoon
-            ? `Animation Integrity: 2D storybook cartoon animation, playful expressions, bright cheerful colors.`
-            : is3DAnim
-              ? `Animation Integrity: 3D Pixar-style animation, soft global illumination, stylized child-friendly physics.`
-              : isVintage
-                ? `Period Integrity: Authentic historical setting and wardrobe, no modern clothing or contemporary artifacts.`
-                : null,
+          : isKidsDanceSketch
+            ? `Animation Integrity: Hand-drawn 2D sketch & colorful pastel Tamil kids group dance choreography, full-body rhythmic group poses, joyful smiling faces.`
+            : isCartoon
+              ? `Animation Integrity: 2D storybook cartoon animation, playful expressions, bright cheerful colors.`
+              : is3DAnim
+                ? `Animation Integrity: 3D Pixar-style animation, soft global illumination, stylized child-friendly physics.`
+                : isVintage
+                  ? `Period Integrity: Authentic historical setting and wardrobe, no modern clothing or contemporary artifacts.`
+                  : null,
+    !isInedibleCooking && channelRules?.trim()
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+      : null,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1903,9 +1949,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           }
           return `Kinematic Invariant: Max two hands in frame (knife grip + claw grip); cutting board and pans firmly grounded; clean slicing. Tool Invariant: The solid stainless steel kitchen knife in chef's hand maintains rigid metallic geometry throughout the motion as a solid steel tool. Station Lock: Cutting board workstation only.`;
         })()
-        : entities.hasVehicleOrMount
+        : entities.vehicleType === "draft_cart"
           ? `Vehicular Invariant: Draft animals move strictly forward at the front yoke only.`
-          : null,
+          : !isInedibleCooking && channelRules?.trim()
+            ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+            : null,
     isPureAsmr
       ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
       : null,

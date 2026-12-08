@@ -522,35 +522,36 @@ export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
     category: "SPORTS_CRICKET_GEAR",
     detectRegex: /\b(cricket\s*bat|cricket\s*ball|willow\s*bat|leather\s*ball|cricket)\b/i,
     canonicalHeroName:
-      "Brand-New High-Density Crimson & Bright Honey-Cream English Willow Cricket Bat & Leather Cricket Ball",
+      "Showroom-Mint Snow-Ivory Clearcoat English Willow & Candy-Crimson Cricket Bat & Leather Cricket Ball",
     nativeOriginHabitat:
-      "Sunlit emerald-green cricket stadium pitch & antique teak pavilion locker alcove where tipped wooden ball crates and ball-feeder hoppers cascade hundreds of glossy candy-crimson stitched cricket balls across crisp grass and wooden wickets under bright 5600K daylight, beside a leather kit bag holding bright honey-cream English willow bats",
+      "Sunlit emerald-green pro cricket stadium pitch & luxury stadium players' sideline where clear ball hoppers cascade hundreds of mirror-gloss candy-crimson stitched cricket balls across crisp grass and clean white wickets under bright 5600K daylight, beside a sleek pro kit bag holding brand-new clearcoat snow-ivory English willow bats",
     harvestMethod:
-      "Two-step Hollywood one-by-one harvest: First, tip an overflowing wooden stadium crate so hundreds of glossy crimson cricket balls pour and bounce across the sunlit emerald turf toward the 85mm macro lens, snatching ONE hero ball mid-bounce. Second, whip-cut to the pavilion locker rack and unzip a leather kit bag to draw ONE bright honey-cream English willow bat cleanly upward before smash-cutting onto the studio oak block",
+      "Two-step crisp commercial harvest: First, tip an overflowing stadium crate so hundreds of mirror-gloss crimson cricket balls pour and bounce across the sunlit emerald turf toward the 85mm macro lens, snatching ONE hero ball mid-bounce. Second, glide to the kit bag to draw full-scale showroom-mint snow-ivory clearcoat-lacquered English willow bats cleanly into sunlight",
     subComponents: [
       {
         matchRegex: /\b(willow|wood grain|bat|blade|shavings?|rice)\b/i,
-        canonicalName: "thinly shaved crisp bright honey-cream English willow wood grain curls and clean bark ribbons",
+        canonicalName:
+          "thinly shaved snow-ivory clearcoat-lacquered English willow curls from a showroom-mint pro bat with electric-emerald grip and scarlet-gold spine stripe",
         dimensionalAnchor:
-          "slender luminous honey-cream English willow wood grain curls and crisp pale wood ribbons",
-        negativeScaleTokens: ["firewood logs", "thick tree branches", "grocery pasta"],
+          "slender luminous snow-ivory clearcoat-lacquered English willow curls shaved from a gleaming showroom-mint bat",
+        negativeScaleTokens: ["firewood logs", "thick tree branches", "grocery pasta", "old scratched wood bat"],
         extractionTools: ["Damascus steel cleaver", "razor wood plane"],
       },
       {
         matchRegex: /\b(leather|cricket ball|core|meat|kofta)\b/i,
         canonicalName:
-          "brand-new high-density glossy crimson-red stitched cricket ball leather segments and bright cork-rubber core",
+          "brand-new mirror-gloss candy-apple crimson stitched leather cricket ball halves with bright snow-white seam and cork core",
         dimensionalAnchor:
-          "vibrant candy-crimson stitched cricket ball leather segments and rich cork-rubber core",
+          "vibrant mirror-gloss candy-apple crimson stitched cricket ball leather segments with bright white raised seams",
         negativeScaleTokens: ["raw butcher meat", "chicken chunks", "basketball"],
         extractionTools: ["Damascus steel cleaver", "acoustic tenderizer mallet"],
       },
       {
         matchRegex: /\b(grip|rubber|tape|spice|masala)\b/i,
-        canonicalName: "vibrant emerald and lime chevron rubber cricket bat grip strips",
-        dimensionalAnchor: "high-contrast emerald and bright lime chevron rubber bat grip strips",
+        canonicalName: "vibrant electric-emerald and neon-lime chevron pro cricket bat grip strips",
+        dimensionalAnchor: "high-contrast electric-emerald and neon-lime chevron rubber bat grip strips",
         negativeScaleTokens: ["garden hose", "thick bicycle tire"],
-        extractionTools: ["Indian stainless mixie grinder", "granite mortar and pestle"],
+        extractionTools: ["modern gleaming stainless kitchen mixie blender", "polished black granite kitchen mortar and pestle"],
       },
     ],
   },
@@ -709,11 +710,11 @@ export function buildHollywoodOpeningSpectacle(params: {
 
   if (specs.category === "SPORTS_CRICKET_GEAR") {
     return {
-      stationLabel: "Sunlit Cricket Stadium Turf & Pavilion Kit Locker",
+      stationLabel: "Sunlit Cricket Stadium Turf & Kit Sideline",
       actionMethod:
-        `Beat 1: [0:00-0:02] In a sunlit emerald-green cricket stadium pitch under crisp 5600K golden daylight, an overturned wooden stadium hopper crate erupts — cascading hundreds of glossy high-density candy-crimson stitched cricket balls bouncing diagonally across wooden wickets straight toward the 85mm macro lens (*THUNDER-BOUNCE-CLACK*); black-gloved hands snatch ONE crimson ball from the bouncing torrent (only cricket balls in frame, zero bat yet). Beat 2: [0:02-0:04] Fast whip-pan into the sunlit teak pavilion locker rack: hands unzip a brown leather team kit bag and draw ONE crisp bright honey-cream English willow cricket bat upward through sunbeams (*ZIP-WHOOSH*). Beat 3: [0:04-0:06] Smash-cut slam onto the bright natural oak bench piled with overflowing crimson balls (bat off-board for Scene 2) as ${primaryTool} drops cleanly through the hero crimson ball seam (*THUD-CRACK-SNAP*)`,
+        `Beat 1: [0:00-0:02] In ONE cohesive sunlit emerald-green cricket stadium sideline beside crisp white stumps, a sleek glossy bench, and a pro kit bag under bright 5600K daylight, an overflowing stadium crate erupts — cascading hundreds of mirror-gloss candy-crimson stitched cricket balls with bright white seams bouncing vibrantly across the emerald turf straight toward the 85mm macro lens (*THUNDER-BOUNCE-CLACK*); matte-black gloved hands snatch ONE hero crimson ball mid-bounce (only cricket balls in frame, zero bat yet). Beat 2: [0:02-0:04] Smooth lateral glide right to the waiting pro team kit bag on the same stadium sideline: hands unzip and pull up a pair of brand-new showroom-mint snow-ivory clearcoat-lacquered English willow cricket bats with bright electric-emerald grips and scarlet-gold spine stripes (*ZIP-WHOOSH*). Beat 3: [0:04-0:06] On that same sleek sideline bench piled with glossy crimson balls, ${primaryTool} slams straight down through the hero crimson ball seam cracking it cleanly open (*THUD-CRACK-SNAP*)`,
       foleyCue:
-        "Thunderous bouncing cascade of hundreds of leather cricket balls (*THUNDER-CLACK*), crisp leather kit-bag zip whoosh (*ZIP-WHOOSH*), and sharp stadium-to-bench cleaver seam split (*THUD-CRACK*)",
+        "Thunderous bouncing cascade of hundreds of leather cricket balls (*THUNDER-CLACK*), crisp leather kit-bag zip whoosh (*ZIP-WHOOSH*), and sharp single-location cleaver seam split (*THUD-CRACK*)",
     };
   }
 

@@ -969,13 +969,21 @@ export default function StoryboardPage() {
     return "Authentic cinematic story environment";
   })();
 
+  const rawSceneLoc = selectedScene?.location?.trim() || "";
+  const isGenericStationLoc =
+    rawSceneLoc.length > 0 &&
+    rawSceneLoc !== "Location" &&
+    rawSceneLoc !== "Main Story World" &&
+    rawSceneLoc.length < 45 &&
+    !/\b(stadium|turf|pitch|market|bazaar|quarry|field|street)\b/i.test(rawSceneLoc);
+
   const rawLocationEnv = matchedLocation?.description
     ? matchedLocation.description.replace(/\.+$/, "")
-    : selectedScene?.location &&
-      selectedScene.location !== "Location" &&
-      selectedScene.location !== "Main Story World"
-    ? selectedScene.location
-    : projectData?.studioEnvironment || defaultLocationByStyle;
+    : isCulinaryProject && projectData?.studioEnvironment?.trim() && isGenericStationLoc
+      ? `${rawSceneLoc} inside ${projectData.studioEnvironment.trim()}`
+      : rawSceneLoc && rawSceneLoc !== "Location" && rawSceneLoc !== "Main Story World"
+        ? rawSceneLoc
+        : projectData?.studioEnvironment || defaultLocationByStyle;
 
   const locationEnvironment = isCulinaryProject
     ? resolveBrightCulinaryEnvironment(rawLocationEnv)

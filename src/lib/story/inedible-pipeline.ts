@@ -61,14 +61,15 @@ export function resolveDishEquipmentKit(params: {
 
   if (/\b(biryani|dum|pulao|handi)\b/i.test(combined)) {
     const identicalHandiPot =
-      "identical deep wide-mouth bulbous hammered brass biryani dum handi pot with curved rolled brass rim and dimpled surface (zero side wok handles, stationary heavy stove burner)";
+      "colossal 4-foot wide commercial wedding-catering hammered brass biryani dum handi deg cauldron with curved rolled brass rim and dimpled surface brimming with mass feast volume (zero side wok handles, stationary heavy commercial flame ring)";
     return {
       prepTools:
-        "heavy Damascus steel cleaver, razor wood hand plane, stainless box grater, heavy-duty Indian mixie & granite stone mortar-and-pestle",
+        "heavy Damascus steel cleaver, razor wood hand plane, stainless box grater, heavy-duty commercial Indian mixie & granite stone mortar-and-pestle beside wide brass parat trays",
       searingVessel: identicalHandiPot,
       mainCookingVessel: identicalHandiPot,
-      utensils: "long-handled flat perforated brass biryani karchhi ladle",
-      servingPlatter: "wide embossed brass biryani thaal platter & brass tasting spoon",
+      utensils: "long-handled wide perforated brass biryani karchhi catering ladle",
+      servingPlatter:
+        "colossal 36-inch festival embossed brass biryani thaal feast platter heaped into a towering mountain & brass serving spoon",
     };
   }
 
@@ -212,10 +213,10 @@ export function generateScenesFromTransformationDesign(
     episodeNumber?: number;
     seriesTitle?: string;
     structure?:
-      | EpisodeStructureSpec
-      | EpisodeStructurePresetId
-      | "inedible-60s-8stage"
-      | CustomEpisodeStructureInput;
+    | EpisodeStructureSpec
+    | EpisodeStructurePresetId
+    | "inedible-60s-8stage"
+    | CustomEpisodeStructureInput;
     durationPolicy?: DurationPolicy;
   },
 ): InediblePipelineResult {
@@ -433,10 +434,10 @@ export function generateInediblePipelineScenes(params: {
   sceneCount?: number;
   transformationDesign?: TransformationDesign;
   structure?:
-    | EpisodeStructureSpec
-    | EpisodeStructurePresetId
-    | "inedible-60s-8stage"
-    | CustomEpisodeStructureInput;
+  | EpisodeStructureSpec
+  | EpisodeStructurePresetId
+  | "inedible-60s-8stage"
+  | CustomEpisodeStructureInput;
   durationPolicy?: DurationPolicy;
 }): InediblePipelineResult {
   const hasExplicitLegacyExpandedOverride =

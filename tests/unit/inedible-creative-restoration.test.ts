@@ -489,7 +489,10 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
     expect(biryaniKit.dishName).toBe("Biryani");
     expect(biryaniKit.hookPrompts.optionB_sizzleDrop.title).toContain("Brass Dum Handi");
     expect(biryaniKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).toContain("dum handi pot");
+    expect(biryaniKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).toContain("colossal 4-foot");
     expect(biryaniKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt.toLowerCase()).not.toContain("dosa tawa");
+    expect(beatBundle.universalNegativePrompt).toContain("miniature toy props");
+    expect(beatBundle.universalNegativePrompt).toContain("thick blurry smoke obscuring food");
 
     // Chocolate Dessert hook uses copper kettle instead of dosa tawa
     const chocHooks = compileDualHookPrompts({
@@ -508,7 +511,7 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
       sourceIdea: "Cricket bat and ball transformed into Dum Biryani",
     });
     expect(cricketOpening.stationLabel.toLowerCase()).toContain("stadium");
-    expect(cricketOpening.actionMethod).toContain("hundreds of glossy high-density candy-crimson stitched cricket balls");
+    expect(cricketOpening.actionMethod).toContain("hundreds of mirror-gloss candy-crimson stitched cricket balls");
     expect(cricketOpening.actionMethod).toContain("zero bat yet");
     expect(cricketOpening.actionMethod).toContain("Beat 2:");
 
@@ -524,7 +527,7 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
     });
     expect(scene1Bundle.culinaryStation).toBe("OBJECT_SOURCING");
     expect(scene1Bundle.fluxStillPrompt.toLowerCase()).toContain("cricket stadium");
-    expect(scene1Bundle.fluxStillPrompt.toLowerCase()).toContain("no kitchen cutting board in beat 1");
+    expect(scene1Bundle.fluxStillPrompt.toLowerCase()).not.toContain("cutting board");
     expect(scene1Bundle.fluxStillPrompt).toContain("NO knives");
     expect(scene1Bundle.videoMotionPrompt).toContain("zero awkward dual-object juggling");
 
@@ -535,5 +538,44 @@ describe("Inedible Kitchen Creative Workflow Restoration (RC-1 through RC-8)", (
     });
     expect(glassMarbleOpening.actionMethod).toContain("ONE BY ONE");
     expect(glassMarbleOpening.actionMethod).toContain("dozens of vibrant Vintage Glass Marbles");
+
+    // Top-down flat lays & close-ups always keep Subject character tag + clean Option 1 wardrobe
+    const topDownBundle = compileCinematicPrompt({
+      actionDescription:
+        "[0:29-0:32] Black-gloved hands dice 30 glossy candy-crimson cricket ball halves on clear acrylic tray.",
+      shotSize: "Top-Down Flat Lay",
+      cameraMovement: "90-Degree Overhead Linear Track",
+      characterName: "The Shadow Alchemist",
+      characterDescription:
+        "Artisan culinary alchemist chef with vintage brass dual-lens tinker goggles, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, black textured grip gloves, and distressed leather artisan apron.",
+      wardrobeLock:
+        "vintage brass tinker goggles, sleek matte-black half-mask with gold cheekline slit vents, leather artisan apron, black grip gloves",
+      locationDescription:
+        "Prep Board inside Ultra-Clean 8K Commercial Culinary Studio (Sleek Mirror-Gloss Jet-Black Obsidian Countertop & Pristine White Marble)",
+      heroObject: "Cricket Bat & Crimson Ball",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      sourceIdea: "Cricket bat and ball Dum Biryani",
+    });
+    expect(topDownBundle.fluxStillPrompt).toContain("Subject: [@TheShadowAlchemist] (The Shadow Alchemist)");
+    expect(topDownBundle.fluxStillPrompt).toContain("show ONLY [@TheShadowAlchemist]'s black textured grip-gloved hands");
+    expect(topDownBundle.fluxStillPrompt).not.toContain("show ONLY two gloved hands");
+
+    const chefPortraitBundle = compileCinematicPrompt({
+      actionDescription:
+        "[@TheShadowAlchemist] overlooks the grand colossal brass dum handi feast and gives a sharp thumbs-up.",
+      shotSize: "Medium Close-Up",
+      characterName: "The Shadow Alchemist",
+      characterDescription:
+        "Artisan culinary alchemist chef with vintage brass dual-lens tinker goggles, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, black textured grip gloves, and distressed leather artisan apron.",
+      wardrobeLock:
+        "vintage brass tinker goggles, sleek matte-black half-mask with gold cheekline slit vents, leather artisan apron, black grip gloves",
+      heroObject: "Cricket Bat & Crimson Ball",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      sourceIdea: "Cricket bat and ball Dum Biryani",
+    });
+    expect(chefPortraitBundle.fluxStillPrompt).toContain("tailored brown leather chef apron with brass buckles");
+    expect(chefPortraitBundle.fluxStillPrompt).toContain("polished brass dual-lens goggles");
+    expect(chefPortraitBundle.fluxStillPrompt.toLowerCase()).not.toContain("distressed");
+    expect(chefPortraitBundle.fluxStillPrompt.toLowerCase()).not.toContain("tinker");
   });
 });

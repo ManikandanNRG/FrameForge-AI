@@ -410,7 +410,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   let dynamicPeriodDirective = "";
 
   if (isInedibleCooking) {
-    dynamicStyleDirective = `Ultra-high-definition macro craft-culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight f/2.4 depth of field, glistening translucent culinary glaze, vibrant high-density saturated product colors on ${heroTargetName} with appetizing glossy contrast (natural matte/grain realism on wooden boards and steel tools, never artificial plasticized cookware), bright 5600K high-key daylight studio illumination with even softbox fill, zero dark murky shadows, crystal-clear object separation, brisk 4X speed-ramped timelapse transitions across sequential action beats, high-speed robotic motion control cinematography (Bolt cinema arm / motorized linear rail slider), strictly linear constant-velocity tracking and probe push-ins, zero handheld camera shake`;
+    dynamicStyleDirective = `Ultra-high-definition macro craft-culinary cinema, 50mm/85mm probe macro lens optics, crisp daylight f/2.4 depth of field, razor-sharp wet glossy craving glaze and foaming golden oil shimmer (crystal-clear micro-detail with wispy subtle edge steam only—never cloudy smoke obscuring food or faces), vibrant high-density saturated product colors on ${heroTargetName} with colossal catering-scale abundance and 1:1 full-scale hero objects (never miniature dollhouse toy props on spoons or tiny bachelor cookware), natural matte/grain realism on wooden boards and steel tools, bright 5600K high-key daylight studio illumination with even softbox fill, brisk 4X speed-ramped timelapse transitions across sequential action beats, high-speed robotic motion control cinematography (Bolt cinema arm / motorized linear rail slider), strictly linear constant-velocity tracking and probe push-ins, zero handheld camera shake`;
     dynamicPeriodDirective = isLegacyRigidTarget
       ? `- Inedible Craft-Culinary Continuity: Maintain 100% physical material integrity of ${heroTargetName}. Components must retain their authentic material shape, contours, labels, and textures; strictly PROHIBIT dissolving into generic cubes or dice. Plated dish must be composed 80% of authentic components of ${heroTargetName}, strictly not disguised as wheat noodles or grocery food.${heroPropLock ? ` Locked Prop DNA: ${heroPropLock}.` : ""}`
       : `- Inedible Craft-Culinary Continuity (Stage-Aware Progressive Transformation): ${heroTargetName} remains physically recognizable during opening and dismantling, then undergoes tangible culinary-inspired preparation (chopped, crushed, shaved, seared, melted, tempered, caramelized, or whisked) into a unified conceptual creation without unrelated fresh grocery salads or generic restaurant plates.${heroPropLock ? ` Active Stage Focus: ${heroPropLock}.` : ""}`;
@@ -552,29 +552,63 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ? resolveBrightCulinaryEnvironment(locationDescription)
     : locationDescription;
 
-  const actionCleaned = normalizeBrightCulinaryAction(
-    sanitizeOnScreenText(
-      groundedActionText
-        .replace(/\((?:wearing|dressed in)[^)]*\)\s*/gi, "")
-        .replace(/\bthe shadow alchemist\b/gi, bracketedCharTag || "The Shadow Alchemist")
-        .replace(/\bthe alchemist\b/gi, bracketedCharTag || "The Shadow Alchemist")
-        .replace(/\s{2,}/g, " ")
-        .replace(/\.{2,}/g, ".")
-        .trim()
+  const anchorHandReferences = (text: string): string => {
+    if (!hasRealCharacter || !bracketedCharTag) return text;
+    const canonicalHand = `${bracketedCharTag}'s black textured grip-gloved hands`;
+    return text
+      .replace(
+        /\[@[A-Za-z0-9_-]+\]'s\s+(?:clean\s+)?(?:matte-black\s+)?(?:nitrile-?)?(?:black-?)?(?:textured\s+)?(?:grip-)?gloved\s+hands\b/gi,
+        "__CANONICAL_HAND__",
+      )
+      .replace(
+        /\b(?:two\s+)?(?:(?:black|matte-black|nitrile|clean|textured|grip)[-\s]+)*gloved\s+hands\b/gi,
+        canonicalHand,
+      )
+      .replace(/__CANONICAL_HAND__/g, canonicalHand);
+  };
+
+  const actionCleaned = anchorHandReferences(
+    normalizeBrightCulinaryAction(
+      sanitizeOnScreenText(
+        groundedActionText
+          .replace(/\((?:wearing|dressed in)[^)]*\)\s*/gi, "")
+          .replace(/\bthe shadow alchemist\b/gi, bracketedCharTag || "The Shadow Alchemist")
+          .replace(/\bthe alchemist\b/gi, bracketedCharTag || "The Shadow Alchemist")
+          .replace(/\s{2,}/g, " ")
+          .replace(/\.{2,}/g, ".")
+          .trim()
+      )
     )
   );
 
-  const resolvedCharacterDescription =
+  const cleanCommercialWardrobe = (text: string): string => {
+    if (!text || isVintage) return text;
+    return text
+      .replace(/\bdistressed\s+leather(?:\s+artisan|\s+commercial)?\s+apron\b/gi, "tailored brown leather chef apron with brass buckles")
+      .replace(/\bleather(?:\s+artisan|\s+commercial)?\s+apron\b/gi, "tailored brown leather chef apron with brass buckles")
+      .replace(/\bdistressed\s+leather\b/gi, "tailored brown leather")
+      .replace(/\b(?:vintage|polished\s+gleaming\s+gold-)?\s*brass\s+(?:dual-lens\s+)?tinker\s+goggles\b/gi, "polished brass dual-lens goggles")
+      .replace(/\btinker\s+goggles\b/gi, "brass dual-lens goggles")
+      .replace(/\bvintage\b\s*/gi, "")
+      .replace(/\bartisan\b\s*/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/,\s*,/g, ",")
+      .trim();
+  };
+
+  const resolvedCharacterDescription = cleanCommercialWardrobe(
     characterDescription ||
     (charName === "The Shadow Alchemist"
-      ? "an athletic male artisan culinary alchemist chef, handsome masculine facial structure, looking directly into the camera lens with intense, locked hazel eyes, dark wavy hair with vintage brass dual-lens tinker goggles resting on crown, wearing a sleek matte-black ergonomic tactical half-mask with vertical gold cheekline vents, dark rolled-sleeve work shirt, distressed leather artisan apron, and black textured grip gloves"
-      : "");
+      ? "an athletic male culinary alchemist chef, handsome crisp facial structure, looking directly into the camera lens with sharp hazel eyes, swept dark hair with polished brass dual-lens goggles resting on crown, wearing a sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, and black textured grip gloves"
+      : ""),
+  );
 
-  const resolvedWardrobeLock =
+  const resolvedWardrobeLock = cleanCommercialWardrobe(
     wardrobeLock ||
     (charName === "The Shadow Alchemist"
-      ? "sleek matte-black tactical half-mask with vertical gold cheekline vents, vintage brass dual-lens tinker goggles on forehead, dark rolled-sleeve work shirt, distressed leather apron, and black textured grip gloves"
-      : "");
+      ? "polished brass dual-lens goggles on forehead, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, black textured grip gloves"
+      : ""),
+  );
 
   let taggedAction = rawAction;
   if (hasRealCharacter && bracketedCharTag) {
@@ -958,6 +992,16 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       );
     }
 
+    // Mass catering scale & crystal-clear craving locks (never miniature toy props or foggy smoke blur)
+    negativeList.push(
+      "miniature toy props",
+      "dollhouse miniature bat on spoon",
+      "tiny bachelor pot",
+      "lonely single object",
+      "thick blurry smoke obscuring food",
+      "cloudy gray steam blocking chef face"
+    );
+
     // Character identity & anatomy locks
     negativeList.push(
       "different actor",
@@ -1328,11 +1372,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     .replace(/\s{2,}/g, " ")
     .replace(/\.{2,}/g, ".");
 
-  // 10. Build FLUX.1 Still Reference Prompt (Fast, clean 1080p, Period-Aware)
+  // 10. Build FLUX.1 / Google Flow Still Reference Prompt (8K Commercial HD — Pure Positive Studio Language)
   const fluxStillOpening = isInedibleCooking
-    ? `A breathtaking macro technical-culinary photography still, ${shotFraming}.`
+    ? `An ultra-sharp 8K commercial product-advertisement & Michelin culinary studio photograph (spotless glossy obsidian-black & white-marble studio aesthetic, factory-mint brand-new unblemished surfaces, vivid candy-saturated studio lighting), ${shotFraming}.`
     : isCulinary
-      ? `A breathtaking macro culinary food photography still, ${shotFraming}.`
+      ? `A breathtaking 8K macro culinary food photography still (commercial studio grade), ${shotFraming}.`
       : isVintage
         ? `An authentic 1900s vintage 35mm archival film still, ${shotFraming}.`
         : isGhibli
@@ -1363,8 +1407,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         : isStoneTarget
           ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on crystalline white quartz facet planes, rough granite textures, silky pure white mineral flour, and continuous translucent silica noodle threads, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
           : isDessertOrConfectionery
-            ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vibrant dismantling hardware grain transitioning into mirror-gloss tempered dark chocolate, cocoa powder micro-texture, caramel crisp shards, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
-            : `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on vibrant high-density hero material colors, machined contours, and glossy culinary glazes over clean natural workstation surfaces (never plasticized wood or dull muddy finishes), crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}${isElectronicsRosinTarget ? ", glistening translucent rosin flux glaze" : ""}.`
+            ? `Cinematography: Shot on Hasselblad / 85mm f/2.0 commercial macro lens, razor-sharp focus on mirror-gloss tempered dark chocolate, vibrant cocoa velvet, and caramelized crisp shards under spotless studio lighting, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}.`
+            : `Cinematography: Shot on 85mm f/1.8 macro probe lens with multi-point studio softbox key light + crisp white specular rim lighting delivering razor-sharp Apple/Michelin commercial product pop, immaculate factory-mint spotless mirror-smooth surfaces, clean sleek glossy modern studio tabletop, crisp vibrant candy-saturated colors, bright 5600K high-key commercial daylight studio lighting.`
     : isCulinary
       ? `Cinematography: Shot on 85mm f/1.8 macro probe lens, razor-sharp focus on active ingredient and cutting edge, crisp bright depth clarity, ${resolvedLighting || HIGH_VISIBILITY_CULINARY_LIGHTING}, appetizing natural food glistening.`
       : isVintage
@@ -1403,7 +1447,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         return brightLocationDesc || "Bright sunlit mountain rock quarry extraction bench in clear midday daylight with rugged granite walls, vibrating stainless steel chute, heavy steel anvil counter, and crisp natural high-visibility sunlight";
       }
       if (/\b(stadium|cricket\s+pitch|turf|pavilion|wickets?|kit\s*bag|hopper|bouncing)\b/i.test(actionCleaned)) {
-        return "Sunlit emerald-green cricket stadium pitch & antique teak pavilion locker alcove overflowing with overturned wooden ball crates cascading hundreds of glossy candy-crimson stitched cricket balls across crisp grass and wooden wickets under bright 5600K golden daylight, with natural f/2.0 stadium depth bokeh (no kitchen cutting board in Beat 1)";
+        return "Sunlit emerald-green pro cricket stadium pitch & modern luxury players' sideline bench overflowing with clear crystal ball crates cascading hundreds of mirror-gloss candy-crimson stitched cricket balls across crisp grass and gleaming stumps under bright 5600K studio-grade daylight, with creamy f/2.0 stadium depth bokeh";
       }
       if (brightLocationDesc) {
         const cleaned = brightLocationDesc
@@ -1486,7 +1530,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           : `${heroTargetName} in original crisp manufactured state`;
         return `Strict Aesthetics: Intact physical objects (${activeStartSubject}) with rich high-density color saturation and genuine leather, wood, glass, or metallic surface highlights; blockbuster Hollywood commercial craft photography, clean frame with no text or watermarks.`;
       }
-      return `Strict Aesthetics: Tactile ${heroTargetName} craft progression combining authentic hardware grain with active culinary textures under crisp 5600K daylight macro photography; clean frame with no text or watermarks.`;
+      return `Strict Aesthetics: Showroom-mint mirror-lacquered spotless surfaces on ${heroTargetName} with vivid candy-saturated colors, crystal-clear glass vessels, gleaming studio reflections, and appetizing glossy culinary textures under crisp 8K commercial softboxes; clean borderless frame.`;
     })()
     : isCulinary
       ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
@@ -1506,7 +1550,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const extractStillStartPose = (fullAction: string): string => {
     const cleaned = fullAction
-      .replace(/^\[?\d+:\d+(?:-\d+:\d+)?\]?\s*/i, "")
+      .replace(/^\[?\d+:\d+(?:\s*-\s*\d+:\d+)?\]?\s*/i, "")
       .trim();
     // If multi-beat video timing is present, isolate Beat 1 only so still image models never draw 3-4 hands/tools simultaneously
     const beat1Match = cleaned.match(/\bBeat\s*1\s*[:\-]\s*([\s\S]*?)(?=\bBeat\s*2\s*[:\-]|$)/i);
@@ -1548,33 +1592,49 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ) &&
     !/\b(thumbs-?up|portrait|looks? (?:straight )?into camera|tilts? up|smirk)\b/i.test(actionLower);
 
+  const isModernMarbleOrObsidianEnv = /\b(obsidian|marble|acrylic|8k commercial|studio slab)\b/i.test(
+    `${resolvedEnvironment || ""} ${actionLower}`,
+  ) && !/\b(oak|walnut|butcher\s*block|cutting\s*board)\b/i.test(actionLower);
+
   const topDownSurface =
     station === "PLATING_SERVE" || /\b(platter|thaal|thali|plinth|serving plate|handi)\b/i.test(actionLower)
-      ? "serving platter and workstation"
-      : "cutting board";
+      ? "serving platter and sleek studio countertop"
+      : isModernMarbleOrObsidianEnv
+        ? "sleek glossy obsidian & marble studio countertop"
+        : "cutting board";
+
+  const characterHandOwner =
+    hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s` : "two";
 
   const fluxCameraPositionLock = isCulinary
     ? isTopDownFraming
-      ? `Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the ${topDownSurface}; show ONLY two gloved hands and forearms entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down).`
+      ? `Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the ${topDownSurface}; show ONLY ${characterHandOwner} black textured grip-gloved hands, tattooed forearms, and dark rolled-sleeve shirt cuffs entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down).`
       : station === "OBJECT_SOURCING"
-        ? "Camera Position Lock: Dynamic Hollywood commercial macro-to-wide depth shot inside the sunlit origin location; crisp foreground subject separation (ONE hero object focus in Beat 1, abundant background/cascading props in shallow f/2.0 depth) with zero cramped kitchen cutting board in Beat 1."
+        ? "Camera Position Lock: Dynamic Hollywood commercial macro-to-wide depth shot inside the sunlit origin location; crisp foreground subject separation (ONE hero object focus in Beat 1, abundant background/cascading props in shallow f/2.0 depth across the open sunlit sideline)."
         : isHandsOnlyMacroStation
-          ? "Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on the two black-gloved hands, active tools, and transforming pieces (keep chef head and torso out of frame so micro-textures fill the frame)."
-          : "Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the bright natural oak counter toward the upright standing chef; consistent studio camera height and straight horizontal orientation."
+          ? `Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on ${characterHandOwner} black textured grip-gloved hands and tattooed forearms, dark rolled-sleeve cuffs, active studio tools, and hero items (chef head and torso out of frame).`
+          : `Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the ${isModernMarbleOrObsidianEnv ? "sleek spotless obsidian & marble studio countertop" : "bright natural oak counter"} toward the upright standing ${hasRealCharacter && bracketedCharTag ? bracketedCharTag : "chef"}; consistent studio camera height and straight horizontal orientation.`
     : null;
 
   const fluxTwoHandLock =
     hasRealCharacter || isCulinary
       ? station === "OBJECT_SOURCING"
-        ? "Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (catching/snatching from the abundant origin cascade — strictly NO knives, NO cleavers, and NO cutting tools in Beat 1)."
-        : "Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (left hand steadying naturally, right hand gripping one active tool cleanly)."
+        ? `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s hands only — ` : ""}catching/snatching from the abundant origin cascade — strictly NO knives, NO cleavers, and NO cutting tools in Beat 1).`
+        : `Anatomy & Two-Hand Lock: Single frozen keyframe moment depicting ONLY Beat 1. Strictly TWO human hands maximum in frame (${hasRealCharacter && bracketedCharTag ? `${bracketedCharTag}'s ` : ""}left hand steadying naturally, right hand gripping one active tool cleanly).`
       : null;
 
+  const cleanedCharDescForStill = (resolvedCharacterDescription || "authentic appearance")
+    .replace(new RegExp(`^${charName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[,:\\s-]+`, "i"), "")
+    .replace(/\.+$/, "")
+    .trim();
+
+  const isHandsOnlyFrame = isHandsOnlyMacroStation || (isCulinary && isTopDownFraming);
+
   const fluxStillPrompt = [
-    hasRealCharacter && bracketedCharTag && !(isCulinary && isTopDownFraming)
-      ? isHandsOnlyMacroStation
-        ? `Subject: ${bracketedCharTag} (${charName}) — two matte black-gloved hands only operating the tools in tight 90% macro view${resolvedWardrobeLock ? `, sleeves/gloves matching ${resolvedWardrobeLock}` : ""}.`
-        : `Subject: ${bracketedCharTag} (${charName}), ${(resolvedCharacterDescription || "authentic appearance").replace(/\.+$/, "")}${resolvedWardrobeLock ? `, strictly wearing ${resolvedWardrobeLock}` : ""}.`
+    hasRealCharacter && bracketedCharTag
+      ? isHandsOnlyFrame
+        ? `Subject: ${bracketedCharTag} (${charName}) — ${bracketedCharTag}'s two matte black-gloved hands only (textured leather grip gloves, tattooed forearms, and dark rolled-sleeve shirt cuffs; keep head and torso out of frame) in tight 90% macro focus.`
+        : `Subject: ${bracketedCharTag} (${charName}), ${cleanedCharDescForStill}${resolvedWardrobeLock ? `, strictly wearing ${resolvedWardrobeLock}` : ""}.`
       : null,
     fluxStillOpening,
     `Scene Action (Opening Start-Frame Pose Only): ${startFrameAction}.`,
@@ -1617,7 +1677,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                         ? `Create a stunning cinematic anime feature ${framingDesc} still.`
                         : `Create a highly detailed, photorealistic ${framingDesc} film still from a cinematic film.`,
     hasRealCharacter && charName
-      ? `Subject: ${bracketedCharTag} (${charName}), ${characterDescription || (isCulinary ? "skilled chef hands with rolled linen sleeves" : isAnimated ? "charming expressive animated features" : "authentic character")}. Wardrobe lock: strictly wearing ${wardrobeLock || (isCulinary ? "clean chef attire, rolled sleeves" : isVintage ? "authentic 1900s traditional unbleached khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
+      ? `Subject: ${bracketedCharTag} (${charName}), ${resolvedCharacterDescription || (isCulinary ? "skilled chef hands with dark rolled-sleeve shirt" : isAnimated ? "charming expressive animated features" : "authentic character")}. Wardrobe lock: strictly wearing ${resolvedWardrobeLock || (isCulinary ? "clean chef attire, dark rolled-sleeve shirt" : isVintage ? "authentic 1900s traditional unbleached khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
       : null,
     `Scene Action: ${actionCleaned}.`,
     `Environment: ${resolvedEnvironment}.`,
@@ -1680,7 +1740,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                         ? `Stunning cinematic anime feature ${framingDesc} still.`
                         : `Cinematic ${framingDesc} photorealistic film still.`,
     hasRealCharacter && charName
-      ? `Character: ${charName}, ${characterDescription || (isCulinary ? "chef hands with precise knife grip" : isAnimated ? "expressive animated features" : "authentic appearance")}. Attire: strictly wearing ${wardrobeLock || (isCulinary ? "clean chef attire, rolled sleeves" : isVintage ? "authentic 1900s traditional khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
+      ? `Character: ${charName}, ${resolvedCharacterDescription || (isCulinary ? "chef hands with precise knife grip" : isAnimated ? "expressive animated features" : "authentic appearance")}. Attire: strictly wearing ${resolvedWardrobeLock || (isCulinary ? "clean chef attire, dark rolled-sleeve shirt" : isVintage ? "authentic 1900s traditional khadi attire" : isAnimated ? "colorful animated attire" : "traditional clothing")}.`
       : null,
     `Visual Action: ${actionCleaned}.`,
     `Setting & Background: ${resolvedEnvironment}.`,
@@ -1939,7 +1999,7 @@ export function compileDualHookPrompts(params: {
     dishName = "Gourmet Dish",
     characterName = "TheShadowAlchemist",
     characterDescription,
-    wardrobeLock = "vintage brass tinker goggles resting on crown, sleek matte-black tactical half-mask with gold cheekline slit vents, charcoal leather artisan apron, matte black nitrile grip gloves",
+    wardrobeLock = "polished brass dual-lens goggles resting on crown, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, black textured grip gloves",
     locationDescription = HIGH_VISIBILITY_WORKSTATION_ENV,
     aspectRatio = "PORTRAIT_9_16",
     visualStyle = "CULINARY_MACRO_ASMR",
@@ -1954,8 +2014,11 @@ export function compileDualHookPrompts(params: {
   const bracketedTag = `[@${cleanCharName.replace(/[^a-zA-Z0-9]/g, "")}]`;
   const resolvedCharDesc =
     characterDescription?.trim() ||
-    "Athletic male artisan culinary alchemist with piercing hazel eyes and swept dark tousled hair";
+    "Athletic male commercial culinary alchemist chef with crisp handsome features, sharp hazel eyes, and swept dark hair";
   const brightBoardLoc = resolveBrightCulinaryEnvironment(locationDescription);
+  const hookStudioSurface = /\bdark\s+walnut\b/i.test(locationDescription)
+    ? brightBoardLoc
+    : "ultra-clean 8K commercial product photography studio countertop (sleek mirror-gloss jet-black obsidian slate beside pristine white marble, clear acrylic studio trays and crystal glass spice bowls illuminated by crisp multi-point 5600K commercial softbox lights)";
 
   const resolvedKit: DishEquipmentKit = {
     ...resolveDishEquipmentKit({ dishName, sourceIdea, heroObject }),
@@ -1990,12 +2053,17 @@ export function compileDualHookPrompts(params: {
 
   const optionA_strikeDetail = isTechSparkTarget
     ? "with a blinding burst of bright golden electrical sparks and scattering mechanical fragments (*CRACK-CLANG-SPARK*)"
-    : "with explosive high-impact material separation and crisp flying micro-fragments (*THUD-CRACK-SNAP*)";
+    : "carving straight through it cleanly like slicing tender prime butcher meat with crisp flying micro-fragments (*THWACK-SLICE-CRACK*)";
   const optionA_flashHint = climaxRawSnippet
-    ? ` Match-cut flash tease hints directly at ${dishName} climax (${climaxRawSnippet}).`
+    ? ` Match-cut flash tease hints at a colossal overflowing ${dishName} feast (${climaxRawSnippet}).`
     : "";
 
-  const optionA_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands violently slam the crisp vibrant unworked ${heroObject} directly onto the ${brightBoardLoc} with maximum acoustic force (*LOUD ACOUSTIC THUD*), filling 80% of the frame. Heavy Damascus steel kitchen cleaver strikes down cleanly through the ${heroObject} ${optionA_strikeDetail}, while ${bracketedTag} leans forward with piercing hazel eyes locked onto the camera. Rapid 4X speed-ramped timelapse whip cut.${optionA_flashHint}`;
+  const isCricketHook = /\b(cricket\s*bat|cricket\s*ball|willow|cricket)\b/i.test(`${heroObject} ${sourceIdea || ""}`);
+  const showroomHeroVisual = isCricketHook
+    ? "brand-new showroom-mint snow-ivory clearcoat-lacquered English willow cricket bats (mirror-gloss finish, bright neon-emerald grips, crisp scarlet-gold spine stripes) and glossy candy-apple crimson stitched cricket balls with crisp bright white seams"
+    : `factory-mint mirror-smooth ${heroObject} with vivid candy-saturated colors`;
+
+  const optionA_action = `[0:00 - 0:03] At exact second 0.0, over the ${hookStudioSurface} packed with spotless clear acrylic trays overflowing with dozens of ${showroomHeroVisual}, ${bracketedTag}'s black textured grip-gloved hands violently slam a gleaming pristine centerpiece (${showroomHeroVisual}) squarely onto the reflective black obsidian studio slab (*LOUD ACOUSTIC THUD*) while poised with a mirror-polished Damascus steel kitchen cleaver ${optionA_strikeDetail}, filling 80% of the frame in razor-sharp 8K commercial product-advertisement lighting. Rapid 4X speed-ramped timelapse whip cut.${optionA_flashHint}`;
 
   const optionA_compiled = compileCinematicPrompt({
     actionDescription: optionA_action,
@@ -2005,22 +2073,22 @@ export function compileDualHookPrompts(params: {
     characterName: cleanCharName,
     characterDescription: resolvedCharDesc,
     wardrobeLock,
-    locationDescription: brightBoardLoc,
+    locationDescription: hookStudioSurface,
     heroObject,
     visualStyle,
     genre,
     tone,
     aspectRatio,
     targetDurationSeconds: 3,
-    sourceIdea: sourceIdea || `3-second opening hook transforming ${heroObject} into ${dishName}`,
+    sourceIdea: sourceIdea || `3-second opening hook transforming bulk ${heroObject} into ${dishName}`,
     audioPrompt:
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive heavy slam (*LOUD ACOUSTIC THUD*), razor Damascus cleaver strike with crisp crack burst (*CRACK-CLANG-SNAP*), zero silence, zero fade-in.",
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive cascading crate slam (*LOUD ACOUSTIC THUD*), razor Damascus cleaver butcher-slice crack burst (*CRACK-CLANG-SNAP*), zero silence, zero fade-in.",
     dialogue: "PURE_ASMR_FOLEY",
   });
 
   // Derive Option B cooking vessel, utensils, and climax spectacle from the dish kit & scenes
-  const vesselLabel = resolvedKit.mainCookingVessel || resolvedKit.searingVessel || "heavy chef cookware";
-  const utensilLabel = resolvedKit.utensils || "culinary tongs";
+  const vesselLabel = resolvedKit.mainCookingVessel || resolvedKit.searingVessel || "colossal commercial catering cauldron";
+  const utensilLabel = resolvedKit.utensils || "wide catering ladle";
 
   let sizzleStation: string;
   let optionB_action: string;
@@ -2029,33 +2097,33 @@ export function compileDualHookPrompts(params: {
   let optionB_audio: string;
 
   if (isBiryani) {
-    sizzleStation = `Brightly lit airy culinary cook station featuring ${vesselLabel} over roaring flames under crisp 5600K high-visibility studio daylight`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands crack open a golden dough seal or cascade vibrant severed ${heroObject} pieces for ${dishName} straight into scorching saffron ghee inside the hammered brass biryani dum handi pot (*EXPLOSIVE GHEE TADKA SIZZLE TZZZZZ*), filling 80% of the frame. Using ${utensilLabel}, hands lift glowing saffron-glazed pieces and fragrant tri-color layers steaming rapidly into the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse whip transition${climaxRawSnippet ? ` pulling directly from the episode climax (${climaxRawSnippet})` : ""}.`;
-    optionB_title = "🔥 Hook Option 2: Brass Dum Handi Climax Teaser (0:00 - 0:03)";
+    sizzleStation = `Ultra-clean 8K commercial culinary banquet studio featuring ${vesselLabel} over roaring flames under crisp 5600K high-visibility studio softboxes, flanked left & right on a sleek mirror-gloss black obsidian culinary countertop by clear crystal acrylic display trays overflowing with dozens of factory-mint unblemished ${heroObject}`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands tip an overflowing clear acrylic studio crate cascading dozens of factory-mint unblemished vibrant ${heroObject} elements cleanly beside the scorching-hot colossal 4-foot hammered brass biryani dum handi pot (*THUNDER-POUR-SIZZLE TZZZZZ*) brimming edge-to-edge with a massive craving-worthy mountain of glowing fiery-orange & saffron-gold basmati biryani, packed densely with 25+ glossy crimson caramelized kofta spheres, golden crackling birista, and emerald mint leaves shimmering with crystal-clear foaming golden ghee bubbles. With ${utensilLabel}, ${bracketedTag}'s hands lift an overflowing dripping ladle of glistening saffron biryani & crimson kofta cleanly toward the razor-sharp 85mm commercial macro lens (ultra-clean 8K food photography shine, zero smoky blur blocking food or face, ZERO tiny dollhouse miniature toys sitting inside a spoon!) while ${bracketedTag} flashes a sharp gaze behind the feast. Rapid 4X timelapse tempo.`;
+    optionB_title = "🔥 Hook Option 2: Mass Brass Dum Handi Craving Feast (0:00 - 0:03)";
     optionB_desc =
-      "Scene-derived Biryani climax teaser: hammered brass dum handi ghee tadka burst, saffron steam release, and glowing macro glaze lift.";
+      "Village-Feast / Bayashi mass-cooking hook: colossal 4-foot brass dum handi brimming with glossy biryani, dozens of full-scale raw proof items on deck, and crystal-clear dripping ghee lift.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive ghee & whole-spice tadka sizzle (*LOUD TZZZZZ*), crisp brass handi lid & karchhi metallic ring (*CLANG*), rushing saffron steam hiss (*PSSSHHH*), zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive cascading crate clatter + ghee tadka roar (*LOUD TZZZZZ*), heavy brass ladle scoop ring (*CLANG*), rich foaming ghee bubble sizzle (*PSSSHHH*), zero silence, zero fade-in.";
   } else if (isDessert) {
-    sizzleStation = `Brightly lit high-key confectioner studio station featuring ${vesselLabel} under crisp 5600K studio daylight`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands pour mirror-gloss tempered molten ganache over sculpted ${heroObject} components for ${dishName} inside ${vesselLabel} (*SILKY GLOSSY POUR & TORCH CRACKLE*), filling 80% of the frame. Torch flame kisses caramel shards before ${utensilLabel} lifts a dripping jewel-like confection piece straight toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
-    optionB_title = "🍫 Hook Option 2: Mirror-Gloss Confection Teaser (0:00 - 0:03)";
+    sizzleStation = `Brightly lit high-key confectioner studio banquet station featuring ${vesselLabel} surrounded by overflowing raw ${heroObject} proof under crisp 5600K studio daylight`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands pour a wide waterfall of mirror-gloss tempered molten ganache across massive stacked ${heroObject} sculptures inside ${vesselLabel} (*SILKY GLOSSY POUR & TORCH CRACKLE*), filling 80% of the frame. Torch flame kisses caramel crisp before ${utensilLabel} lifts a colossal dripping jewel-like confection slice cleanly toward the crystal-clear 85mm macro lens (zero foggy blur, strictly 1:1 full-scale props) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_title = "🍫 Hook Option 2: Mass Mirror-Gloss Confection Teaser (0:00 - 0:03)";
     optionB_desc =
-      "Scene-derived confection climax teaser: copper kettle ganache ribbon pour, torch crackle, and gleaming macro lift.";
+      "Scene-derived mass confection climax teaser: heavy copper kettle ganache waterfall, torch crackle, and crystal-clear macro lift.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Torch flame whoosh (*FWOOSH*), crisp caramel shatter (*CRACK-SNAP*), thick velvety ganache ribbon splash, zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Torch flame whoosh (*FWOOSH*), crisp caramel shatter (*CRACK-SNAP*), thick velvety ganache waterfall splash, zero silence, zero fade-in.";
   } else if (isStreetTawa) {
     sizzleStation =
-      "Brightly lit airy culinary cook station with a scorching-hot, smoking seasoned black street tawa over roaring flames under crisp 5600K high-visibility studio daylight";
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands dump severed ${heroObject} components for ${dishName} onto the scorching-hot smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Using ${utensilLabel}, hands toss the searing cluster as dense white plumes of steam and bubbling golden oil droplets erupt, lifting a glistening steaming piece right toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
-    optionB_title = "🔥 Hook Option 2: Sizzling Tawa Climax Teaser (0:00 - 0:03)";
+      "Brightly lit airy culinary cook station with a colossal 4-foot smoking seasoned black street tawa heaped high over roaring flames under crisp 5600K high-visibility studio daylight";
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands dump overflowing crates of severed ${heroObject} components for ${dishName} onto the scorching-hot colossal smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands chop and toss a giant steaming feast mountain as bubbling golden oil shimmers crisp and bright, lifting a massive glistening cluster cleanly toward the crystal-clear 85mm macro lens (light wispy steam only, zero hazy fog, zero tiny toys) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_title = "🔥 Hook Option 2: Massive Street Tawa Feast Teaser (0:00 - 0:03)";
     optionB_desc =
-      "Immediate street-tawa climax sizzle derived from your scenes: oil flare, dual-blade toss, billowing steam, and macro pull.";
+      "Colossal street-tawa mass feast sizzle derived from your scenes: huge dual-blade mountain chop, oil sparkle, and crystal-clear macro pull.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive roaring tawa sizzle (*LOUD TZZZZZ*), metallic spatula clang (*LOUD CLANG-CLACK*), pressurized steam hiss (*LOUD PSSSHHH*), zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive roaring mega-tawa sizzle (*LOUD TZZZZZ*), rapid dual-spatula clang (*LOUD CLANG-CLACK*), crisp crackle, zero silence, zero fade-in.";
   } else {
-    sizzleStation = `Brightly lit airy culinary cook station featuring scorching-hot ${vesselLabel} under crisp 5600K high-visibility studio daylight`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black-gloved hands cascade crisp severed ${heroObject} components for ${dishName} directly into scorching-hot ${vesselLabel} (*EXPLOSIVE ACOUSTIC SIZZLE & STEAM BURST*), filling 80% of the screen. Using ${utensilLabel}, hands toss the glossy sizzling centerpiece as aromatic steam plumes erupt toward the 85mm macro lens while ${bracketedTag} watches intently. Rapid 4X timelapse tempo${climaxRawSnippet ? ` matching scene climax (${climaxRawSnippet})` : ""}.`;
+    sizzleStation = `Brightly lit airy culinary banquet station featuring scorching-hot ${vesselLabel} flanked by overflowing crates of intact raw ${heroObject} under crisp 5600K high-visibility studio daylight`;
+    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands pour overflowing batches of vibrant ${heroObject} components for ${dishName} straight into scorching-hot ${vesselLabel} (*EXPLOSIVE ACOUSTIC SIZZLE & BUBBLE ROAR*), brimming edge-to-edge across 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands lift a towering glistening serving drenched in crisp foaming golden glaze cleanly toward the razor-sharp 85mm macro lens (crystal-clear detail, zero cloudy smoke blur, strictly full-scale props) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo${climaxRawSnippet ? ` matching scene climax (${climaxRawSnippet})` : ""}.`;
     optionB_title = "🔥 Hook Option 2: Sizzling Pan Drop Teaser (0:00 - 0:03)";
     optionB_desc =
       `Scene-derived climax teaser inside ${vesselLabel}: high-impact glaze burst, billowing steam, and macro presentation pull.`;

@@ -289,4 +289,34 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(recompiled28?.videoPrompt).toContain("மச்சான், சீக்கிரம் ஓடு!");
     expect(recompiled28?.videoPrompt).toContain("[@Selvam]");
   });
+
+  it("compiles clean Google Flow I2V prompts without speaker contradictions or disclaimer leakage", async () => {
+    const { compileCinematicPrompt } = await import("@/lib/story/prompt-compiler");
+
+    const garudanOnly = compileCinematicPrompt({
+      actionDescription: "3.2 (Garudan Answers): Preserve its people. Stay on reverse angle. [Direction: Pause briefly.]",
+      cameraMovement: "Locked camera frame",
+      dialogue: 'Only Garudan, through its speaker, reassuring: "கவலைப்படாதீங்க. நான் வழியை வெளிச்சம் போட்டுக் காட்டுறேன்."',
+      characterName: "Woman",
+      storyLanguage: "Tamil",
+      channelName: "TVKadviser",
+      channelRules: 'Channel "TVKadviser" | Conclude with formal appeal to government authorities + AI conceptual disclaimer.',
+    });
+    expect(garudanOnly.videoMotionPrompt).toContain("keep their mouths calmly closed");
+    expect(garudanOnly.videoMotionPrompt).not.toContain("Woman moves lips");
+    expect(garudanOnly.videoMotionPrompt).not.toContain("AI conceptual disclaimer");
+    expect(garudanOnly.videoMotionPrompt).not.toContain("[Direction:");
+
+    const maniTurn = compileCinematicPrompt({
+      actionDescription: "2.6 (Registration mismatch): Beat 1 Garudan asks; Beat 2 only Mani replies.",
+      cameraMovement: "Locked camera frame",
+      dialogue: 'கருடன் (to Mani): "வண்டி குமார் பேர்ல இருக்கே?" Mani (to கருடன்): "ஃபிரண்ட் வண்டி சார்!"',
+      characterName: "Mani",
+      storyLanguage: "Tamil",
+      channelName: "TVKadviser",
+      channelRules: 'Channel "TVKadviser" | AI conceptual disclaimer.',
+    });
+    expect(maniTurn.videoMotionPrompt).toContain("Only Mani moves lips");
+    expect(maniTurn.videoMotionPrompt).not.toContain("AI conceptual disclaimer");
+  });
 });

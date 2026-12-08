@@ -921,12 +921,14 @@ export default function StoryboardPage() {
     }
   }
 
-  // Convert dialogue cleanly while keeping existing "Speaker (to Recipient):" formatting intact
+  // Convert dialogue cleanly while keeping existing "Speaker (to Recipient):" / "Only Garudan...:" formatting intact
   let formattedDialogue = selected?.dialogue || "";
   if (formattedDialogue) {
-    const alreadyIdentifiesKnownSpeaker = characterAssets.some((ca) =>
-      new RegExp(`\\b${ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(formattedDialogue),
-    );
+    const alreadyIdentifiesKnownSpeaker =
+      /^\s*(?:Only\b|[^:\n]{2,90}\s*(?:\([^)]+\))?\s*:)/i.test(formattedDialogue.trim()) ||
+      characterAssets.some((ca) =>
+        new RegExp(`\\b${ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(formattedDialogue),
+      );
     if (hasCharacter && bracketedCharTag && !alreadyIdentifiesKnownSpeaker && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
       formattedDialogue = `${bracketedCharTag} speaks: ${formattedDialogue}`;
     }

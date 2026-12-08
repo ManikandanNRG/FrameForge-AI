@@ -675,8 +675,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         .replace(new RegExp(`^${escapedChar}:`, "gi"), `${bracketedCharTag} speaks:`)
         .replace(new RegExp(`@${escapedChar}\\s+speaks:`, "gi"), `${bracketedCharTag} speaks:`);
       const speakerLead = formattedDialogue.split(/[:\u201C"]/)[0] || "";
-      const alreadyNamesSpeaker = new RegExp(`\\b${escapedChar}\\b`, "i").test(speakerLead);
-      if (!alreadyNamesSpeaker && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
+      const hasExplicitSpeakerClause =
+        /^\s*(?:Only\b|[^:\n]{2,90}\s*(?:\([^)]+\))?\s*:)/i.test(formattedDialogue.trim()) ||
+        new RegExp(`\\b${escapedChar}\\b`, "i").test(speakerLead);
+      if (!hasExplicitSpeakerClause && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
         formattedDialogue = `${bracketedCharTag} speaks: ${formattedDialogue}`;
       }
     }
@@ -1841,9 +1843,31 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     .join("\n\n");
 
   // 12. Video Motion & Script Display Cards (Universal Image-to-Video I2V for Google Flow, Kling, Runway, Luma, Wan 2.1)
+  const i2vActionText = actionCleaned
+    .replace(/\s*\[Direction:[^\]]*\]/gi, "")
+    .replace(/\s*\[Continuity:\s*([^\]]+)\]/gi, " Continuity: $1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  const speakerLead = (naturalDialogue || "").split(/[:“"]/)[0].trim();
+  const explicitlyOffScreenOnly =
+    /^\s*Only\b[^\n:]*\b(?:Garudan|கருடன்|off-?screen|narrator|radio|speaker|drone)\b/i.test(
+      speakerLead
+    ) ||
+    /\b(?:off-?screen|narrator|voiceover)\b/i.test(speakerLead);
+  const humanTurnMatch = (naturalDialogue || "").match(
+    /(?:^|["”]\s+)(?:Only\s+(?:the\s+)?)?(Commander|Female(?:\s+control-room)?\s+officer|Mani|Selvam|Woman|Presenter|Bystander|nearer\s+officer)\b/i
+  );
+
+  const isOffScreenAudioOnly =
+    hasDialogue && (explicitlyOffScreenOnly || !humanTurnMatch);
+
+  const activeSpeakerDisplay =
+    charName || (humanTurnMatch?.[1] ?? speakerLead.split(",")[0].trim()) || "the designated speaker";
+
   const videoMotionPrompt = [
-    hasRealCharacter && bracketedCharTag ? `Subject: ${bracketedCharTag}.` : null,
-    `Action & Dynamics: ${actionCleaned}.`,
+    isPureAsmr && hasRealCharacter && bracketedCharTag ? `Subject: ${bracketedCharTag}.` : null,
+    `Action & Dynamics: ${i2vActionText}.`,
     `Camera Movement: ${naturalCameraMotion}.`,
     isPureAsmr
       ? (() => {
@@ -1898,7 +1922,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         }
       })()
       : hasDialogue
-        ? `Facial & Dialogue Dynamics: ${charName} actively speaks dialogue with realistic, perfectly synchronized ${lang} lip movements and emotional expression.`
+        ? isOffScreenAudioOnly
+          ? `Facial & Lip Lock: All visible people on screen keep their mouths calmly closed while only the off-screen / speaker voice delivers the line cleanly.`
+          : `Facial & Dialogue Dynamics: Only ${activeSpeakerDisplay} moves lips with natural, realistic, synchronized ${lang} lip movements while any non-speaking people stay silent.`
         : null,
     isInedibleCooking
       ? (() => {
@@ -1959,13 +1985,11 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         })()
         : entities.vehicleType === "draft_cart"
           ? `Vehicular Invariant: Draft animals move strictly forward at the front yoke only.`
-          : !isInedibleCooking && channelRules?.trim()
-            ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
-            : null,
+          : null,
     isPureAsmr
       ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
       : hasDialogue
-        ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}. Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ONLY the active speaker moves lips while non-speaking characters keep mouths closed; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
+        ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}. Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ${isOffScreenAudioOnly ? "keep all visible on-screen mouths closed" : "ONLY the active speaker moves lips while non-speaking characters keep mouths closed"}; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
         : !hasDialogue && voiceover
           ? `Audio & Narration (${lang} Off-Screen): "${voiceover}" — speak verbatim once clearly with steady ${lang} pronunciation; NO on-screen lip movement, NO subtitles, NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
           : `Audio & Ambience: No speech or dialogue.${audioPrompt ? ` ${audioPrompt}.` : ""} No subtitles, no background music.`,

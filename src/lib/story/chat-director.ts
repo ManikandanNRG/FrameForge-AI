@@ -31,6 +31,7 @@ import {
 } from "@/lib/workflows/inedible/director-orchestrator";
 import { getTransformationArtifactState } from "@/lib/workflows/inedible/transformation-service";
 import { getWorkflowModule, recommendWorkflowModuleForIdea, resolveProjectCreativeProfile, type WorkflowModuleId } from "@/lib/workflows";
+import { isInedibleKitchenIdea } from "@/lib/workflows/modules/inedible-kitchen";
 import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 import { assessMediaGenerationCost, type PaidConfirmationSummary } from "@/lib/production/paid-gate";
 import { buildAnalyticsContextForDirector } from "@/lib/analytics/service";
@@ -263,7 +264,8 @@ function resolveChannelFromText<
       lower.includes(c.slug.toLowerCase()) ||
       (c.slug === "tvkadviser" && /\btvk\s*adviser\b|\bgarudan\b/i.test(lower)) ||
       (c.slug === "cinemascenescetch" && /\bcinema\s*scene\s*sc?etch\b|\bkids\s*danc/i.test(lower)) ||
-      (c.slug === "inedible-tech-asmr" && /\binedible\s*kitchen\b/i.test(lower))
+      (c.slug === "inedible-tech-asmr" &&
+        /\bthe\s*(?:in)?edible\s*kitchen\b|\btheediblekitchen\b|\binedible\s*kitchen\b|\btheinediblekitchen\b/i.test(lower))
   );
 }
 
@@ -391,10 +393,19 @@ async function createEpisodeFromDirectorAction({
 }): Promise<{ executedAction?: DirectorAction; createdEpisode?: CreatedEpisodeLink }> {
   if (!action.episodeIdea) return {};
 
-  let targetSeriesId = preferredSeriesId ?? null;
+  let targetSeriesId = action.seriesId ?? preferredSeriesId ?? null;
+  if (targetSeriesId) {
+    const checkSeries = await prisma.series.findUnique({
+      where: { id: targetSeriesId },
+      select: { id: true, workflowModule: true },
+    });
+    if (!checkSeries || checkSeries.workflowModule !== "inedible-kitchen") {
+      targetSeriesId = null;
+    }
+  }
   if (!targetSeriesId) {
     const existingSeries = await prisma.series.findFirst({
-      where: { ownerId },
+      where: { ownerId, workflowModule: "inedible-kitchen" },
       orderBy: { updatedAt: "desc" },
     });
     if (existingSeries) {
@@ -403,8 +414,9 @@ async function createEpisodeFromDirectorAction({
       const createdSeries = await prisma.series.create({
         data: {
           ownerId,
-          title: "The Shadow Alchemist — Inedible ASMR",
+          title: "theinediblekitchen",
           slug: `inedible-asmr-${Date.now()}`,
+          workflowModule: "inedible-kitchen",
           visualStyle: fallbackDefaults?.visualStyle || "CULINARY_MACRO_ASMR",
           genre: fallbackDefaults?.genre || "Culinary & Cooking ASMR",
           tone: fallbackDefaults?.tone || "Satisfying, Crisp & Hypnotic",
@@ -1532,7 +1544,7 @@ export async function handleDirectorChat({
     }
   }
 
-  // Resolve target project for scene inspection/auditing
+  // Resolve target project ONLY in PROJECT scope (never pollute STUDIO planning with whichever unrelated project was edited last!)
   let activeProject: any = null;
   if (resolvedScope === "PROJECT" && projectId) {
     activeProject = await prisma.project.findUnique({
@@ -1556,15 +1568,6 @@ export async function handleDirectorChat({
     if (!activeProject) {
       throw new Error(`Project ${projectId} not found.`);
     }
-  } else {
-    activeProject = await prisma.project.findFirst({
-      where: { ownerId },
-      orderBy: { updatedAt: "desc" },
-      include: {
-        scenes: { orderBy: { sceneNumber: "asc" } },
-        series: true,
-      },
-    });
   }
 
   const activeWorkflow = activeProject
@@ -1677,8 +1680,27 @@ export async function handleDirectorChat({
       }
       aiReply = `Approved! Updated **${impTitle}** cleanly with all storyboard beats, Tamil/English dialogue, and Video (I2V) prompts.`;
     } else if (
-      planToCreate.mode === "CREATE_PROJECT" ||
-      (planToCreate.workflowModule && planToCreate.workflowModule !== "inedible-kitchen")
+      (() => {
+        const planCh = planToCreate.seriesId
+          ? catalog.channels.find((c) => c.id === planToCreate.seriesId)
+          : planToCreate.channelTitle
+          ? resolveChannelFromText(planToCreate.channelTitle, catalog.channels)
+          : resolveChannelFromText(
+              `${planToCreate.title} ${planToCreate.sourceIdea} ${userMessage}`,
+              catalog.channels
+            );
+        const isInedibleApprovedPlan =
+          planCh?.workflowModule === "inedible-kitchen" ||
+          planToCreate.workflowModule === "inedible-kitchen" ||
+          Boolean(planToCreate.comparisonTable && planToCreate.comparisonTable.length > 0) ||
+          Boolean(planToCreate.equipmentPlan?.mainCookingVessel) ||
+          /\(\s*asmr\s*\)/i.test(planToCreate.title || "");
+        return (
+          !isInedibleApprovedPlan &&
+          (planToCreate.mode === "CREATE_PROJECT" ||
+            (planToCreate.workflowModule && planToCreate.workflowModule !== "inedible-kitchen"))
+        );
+      })()
     ) {
       const isReviseExistingCinema = Boolean(
         resolvedScope === "PROJECT" &&
@@ -1749,8 +1771,17 @@ export async function handleDirectorChat({
         });
         aiReply = `Approved! I updated **${planToCreate.title}** in-place (${planToCreate.sceneCount ? `${planToCreate.sceneCount} scenes · ` : ""}${planToCreate.targetRuntime}s · Dish: **${planToCreate.dishName}** · rebuilt scenes and recompiled prompts right on this Storyboard!).`;
       } else {
+        const inedibleChannel =
+          catalog.channels.find(
+            (c) =>
+              c.id === planToCreate.seriesId ||
+              (planToCreate.channelTitle &&
+                c.title.toLowerCase() === planToCreate.channelTitle.toLowerCase())
+          ) || catalog.channels.find((c) => c.workflowModule === "inedible-kitchen");
         proposedActions.push({
           type: "CREATE_EPISODE",
+          seriesId: inedibleChannel?.id,
+          channelTitle: inedibleChannel?.title || "theinediblekitchen",
           episodeTitle: planToCreate.title,
           episodeIdea: planToCreate.sourceIdea,
           dishName: planToCreate.dishName,
@@ -1761,7 +1792,7 @@ export async function handleDirectorChat({
           targetRuntime: planToCreate.targetRuntime,
           sceneCount: planToCreate.sceneCount,
         });
-        aiReply = `Approved! I created **${planToCreate.title}** (${planToCreate.targetRuntime}s Rapid ASMR · Dish: **${planToCreate.dishName}** · with dual 3-second opening hooks and high-gain -1dB Foley). Click below to open its Storyboard!`;
+        aiReply = `Approved! I created **${planToCreate.title}** on **${inedibleChannel?.title || "theinediblekitchen"}** (${planToCreate.targetRuntime}s Rapid ASMR · Dish: **${planToCreate.dishName}** · with [@TheShadowAlchemist], dual 3-second opening hooks, and high-gain -1dB Foley). Click below to open its Storyboard!`;
       }
     }
   } else if (
@@ -2233,33 +2264,33 @@ ${memoryBlock}${
 - Inspect every visual detail of the attached image(s) carefully: check hands/fingers, [@Character] mask & brass goggles consistency, inedible vs real-food texture, cookware continuity, UI layout/errors, or typography.
 - Explain clearly what you observe in the screenshot and how to fix it. If inside a project and the user wants a scene fixed based on the screenshot, propose exact scene updates ("UPDATE_SCENE") or a revised comparison table/process plan.\n\n`
                 : ""
-            }CRITICAL CONVERSATIONAL RULES:
+            }CRITICAL CONVERSATIONAL & MULTI-CHANNEL RULES:
 1. NEVER automatically create a project or mutate scenes when the user is pitching an idea, asking a question, complaining, or discussing options!
-2. Maintain seamless continuity with Long-Term Memory and Recent Chat History below. Do NOT anchor on an unrelated old episode unless the user explicitly asks to compare or revisit it.
-3. If the user pitches a new episode/object (e.g. "Episode ${defaultNextEpNum} cricket bat and ball" or "vintage typewriter chocolate dessert") OR asks to discuss food & comparison tables:
-   - PROTECT THE CORE INEDIBLE KITCHEN IDENTITY AUTOMATICALLY:
-     * Every episode MUST move through physical dismantling/extraction -> tactile culinary-inspired prep (chopping, slicing, dicing, crushing, grinding, milling, shaving, whisking) -> progressive culinary transformation inside real cookware/patisserie vessels (melting, tempering, searing, caramelizing, steaming, frying, glazing) -> sculpted assembly & dramatic macro reveal (cross-section slice / drizzle / crunch pull + thumbs-up).
-     * NEVER abandon dismantling or culinary prep to keep the hero object static/intact, NEVER replace culinary action with "magical transmutation", and NEVER output "None" or "N/A" for any vessel/equipment slot. Adapt tools & vessels to the dish (e.g. patisserie desserts use a copper tempering kettle, Carrara marble slab, pastry blowtorch & Damascus knife; street dishes use tawa/kadai/handi/steamer).
-   - Discuss the creative direction conversationally like a real filmmaker, making smart creative choices directly rather than repeatedly quizzing the user on routine steps (only ask about genuinely open creative trade-offs).
-   - Propose 1–2 fresh creative culinary dish concepts mapped to the inedible item (distinct from previous episodes in the Series catalog).
-   - Include a clear **Markdown Comparison Table** mapping: | Real Dish Element | Inedible Component | Culinary Prep & Cooking Method | Vessel / Equipment |.
-   - Plan & lock ONE consistent **Equipment & Vessel Kit** in "equipmentPlan" matching the cuisine (every field populated with real tools/vessels — zero "None").
-   - Recommend organic story-driven pacing and a 0.0s Kinetic Slam & Latch-Crack Hook.
-   - Ask briefly for approval or tweak requests BEFORE creating anything!
-   - Populate "proposedEpisodePlan" in the JSON (and keep "actions" empty — NEVER CREATE_EPISODE here!).
-4. If the user asks about earlier decisions or existing episodes ("what did we decide...", "history", "previous episodes"), answer accurately using Long-Term Memory, Recent Chat History, and Series Ground Truth.
+2. RESPECT WHICH YOUTUBE CHANNEL THE USER SELECTED ("YouTube Channels" list above):
+   - **If the user asks for 'theinediblekitchen' / Inedible Kitchen** (or pitches transforming a non-food object into a dish):
+     * ALWAYS set channelTitle: "theinediblekitchen" and workflowModule: "inedible-kitchen".
+     * NEVER use human cinema characters (like "Arumugam") or Tamil narration/dialogue — 'theinediblekitchen' STRICTLY uses [@TheShadowAlchemist] (CULINARY_MACRO_ASMR, PURE_ASMR_FOLEY, English, 9:16 vertical, zero dialogue).
+     * Move through physical dismantling/extraction -> tactile culinary prep -> cooking inside real cookware/patisserie vessels -> dramatic macro reveal. NEVER replace culinary action with "magical transmutation" in mid-air, and NEVER output "None" for equipment.
+     * Include the 4-column Markdown Comparison Table and populate "comparisonTable" and "equipmentPlan".
+   - **If the user asks for 'TVKadviser'**: set channelTitle: "TVKadviser", workflowModule: "general-cinema" (PHOTOREALISTIC_CINEMATIC, DIALOGUE, Tamil, 9:16 civic public-interest concept film, zero cooking tropes).
+   - **If the user asks for 'cinemascenescetch'**: set channelTitle: "cinemascenescetch", workflowModule: "general-cinema" (CARTOON_2D, HYBRID, Tamil, 16:9 hand-drawn 2D sketch & cheerful kids group dance choreography).
+3. Keep each channel 100% isolated — NEVER leak Garudan/Tamil rules into 'theinediblekitchen', and NEVER leak cooking/Alchemist into 'TVKadviser' or 'cinemascenescetch'.
+4. Ask briefly for approval BEFORE creating anything (populate "proposedEpisodePlan", keep "actions": []).
+5. If the user asks about earlier decisions or existing episodes ("what did we decide...", "history", "previous episodes"), answer accurately using Long-Term Memory, Recent Chat History, and Series Ground Truth.
 
 Recent Chat History (${recentMessages.length} turns):
 ${historySummary || "(none)"}
 
 Return valid JSON:
 {
-  "reply": "markdown response with discussion, 4-column comparison table including Vessel/Equipment, Equipment Kit summary, and clear question asking for approval",
+  "reply": "markdown response with channel-matched discussion (including 4-column comparison table & equipment kit when planning for theinediblekitchen) and clear question asking for approval",
   "proposedEpisodePlan": {
     "episodeNumber": number,
     "title": string,
     "sourceIdea": string,
     "dishName": string,
+    "channelTitle": "theinediblekitchen" | "TVKadviser" | "cinemascenescetch",
+    "workflowModule": "inedible-kitchen" | "general-cinema",
     "targetRuntime": number,
     "sceneCount": number,
     "comparisonTable": [{ "realElement": string, "inedibleCounterpart": string, "cookingMethod": string, "cookingVessel": string }],
@@ -2291,6 +2322,8 @@ Return valid JSON:
             title: z.string(),
             sourceIdea: z.string(),
             dishName: z.string(),
+            channelTitle: z.string().nullish().transform((v) => v ?? undefined),
+            workflowModule: z.string().nullish().transform((v) => v ?? undefined),
             targetRuntime: z.coerce.number().nullish().transform((v) => (v && v > 0 ? v : 20)),
             sceneCount: z.coerce
               .number()
@@ -2410,14 +2443,40 @@ Return valid JSON:
               }
             : undefined;
 
+          const recentUserContext = recentMessages
+            .slice(-4)
+            .map((m) => m.message)
+            .join(" ");
+          const matchedStudioChannel =
+            (res.data.proposedEpisodePlan.channelTitle
+              ? resolveChannelFromText(res.data.proposedEpisodePlan.channelTitle, catalog.channels)
+              : undefined) ||
+            resolveChannelFromText(
+              `${userMessage} ${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea} ${res.data.proposedEpisodePlan.dishName}`,
+              catalog.channels
+            ) ||
+            resolveChannelFromText(recentUserContext, catalog.channels);
+
+          const hasInedibleSignalsInPlan =
+            res.data.proposedEpisodePlan.workflowModule === "inedible-kitchen" ||
+            matchedStudioChannel?.workflowModule === "inedible-kitchen" ||
+            Boolean(res.data.proposedEpisodePlan.comparisonTable?.length) ||
+            Boolean(cleanedEquipmentPlan?.mainCookingVessel) ||
+            /\(\s*asmr\s*\)/i.test(res.data.proposedEpisodePlan.title) ||
+            isInedibleKitchenIdea(
+              `${userMessage} ${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea} ${res.data.proposedEpisodePlan.dishName}`
+            );
+
           const shouldApplyInedibleDesign =
             resolvedScope === "PROJECT" && activeProject
               ? activeWorkflowId === "inedible-kitchen"
-              : recommendWorkflowModuleForIdea(
-                  `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
-                ) === "inedible-kitchen";
+              : hasInedibleSignalsInPlan;
 
           if (shouldApplyInedibleDesign) {
+            const inedibleChannel =
+              (matchedStudioChannel?.workflowModule === "inedible-kitchen"
+                ? matchedStudioChannel
+                : catalog.channels.find((c) => c.workflowModule === "inedible-kitchen")) || undefined;
             const candidateDesign = discoverTransformationDesignDeterministic({
               title: res.data.proposedEpisodePlan.title,
               sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
@@ -2448,28 +2507,54 @@ Return valid JSON:
               ...res.data.proposedEpisodePlan,
               targetRuntime: adjustedRuntime,
               ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+              seriesId: inedibleChannel?.id,
+              channelTitle: inedibleChannel?.title || "theinediblekitchen",
               workflowModule: "inedible-kitchen",
+              visualStyle: inedibleChannel?.visualStyle || "CULINARY_MACRO_ASMR",
+              dialogueMode: inedibleChannel?.dialogueMode || "PURE_ASMR_FOLEY",
+              aspectRatio: inedibleChannel?.aspectRatio || "PORTRAIT_9_16",
+              storyLanguage: inedibleChannel?.storyLanguage || "English",
               equipmentPlan: validatedDesign.dish.equipmentKit,
               transformationDesign: validatedDesign,
               mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
               ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
             };
           } else {
+            const targetChannel =
+              resolvedScope === "PROJECT" && activeProject
+                ? catalog.channels.find((c) => c.id === activeProject.seriesId)
+                : matchedStudioChannel;
             const nonInedibleWf =
               resolvedScope === "PROJECT" && activeProject
                 ? activeWorkflowId
-                : recommendWorkflowModuleForIdea(
+                : targetChannel?.workflowModule ||
+                  res.data.proposedEpisodePlan.workflowModule ||
+                  recommendWorkflowModuleForIdea(
                     `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
                   );
+            const wfDefault = getWorkflowModule(nonInedibleWf as WorkflowModuleId)?.defaultProfile;
             proposedEpisodePlan = {
               ...res.data.proposedEpisodePlan,
               targetRuntime: adjustedRuntime,
               ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+              ...(targetChannel ? { seriesId: targetChannel.id, channelTitle: targetChannel.title } : {}),
               workflowModule: nonInedibleWf,
-              visualStyle: activeProject?.visualStyle,
-              dialogueMode: activeProject?.dialogueMode,
-              aspectRatio: activeProject?.aspectRatio,
-              storyLanguage: activeProject?.storyLanguage,
+              visualStyle:
+                resolvedScope === "PROJECT" && activeProject
+                  ? activeProject.visualStyle
+                  : targetChannel?.visualStyle || wfDefault?.visualStyle || "PHOTOREALISTIC_CINEMATIC",
+              dialogueMode:
+                resolvedScope === "PROJECT" && activeProject
+                  ? activeProject.dialogueMode
+                  : targetChannel?.dialogueMode || wfDefault?.legacyDialogueMode || "DIALOGUE",
+              aspectRatio:
+                resolvedScope === "PROJECT" && activeProject
+                  ? activeProject.aspectRatio
+                  : targetChannel?.aspectRatio || wfDefault?.platformAspectRatio || "LANDSCAPE_16_9",
+              storyLanguage:
+                resolvedScope === "PROJECT" && activeProject
+                  ? activeProject.storyLanguage
+                  : targetChannel?.storyLanguage || "English",
               comparisonTable: undefined,
               equipmentPlan: undefined,
               mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_PROJECT",
@@ -2533,14 +2618,19 @@ Return valid JSON:
         isIdeaOrPlanningMessage(userMessage) ||
         /\b(cricket|bat|ball|plan|dish|food|table|ghibli|documentary|wildlife|film|movie|story)\b/i.test(lowerMsg)
       ) {
+        const matchedChFallback = resolveChannelFromText(userMessage, catalog.channels);
         const inferredWf = recommendWorkflowModuleForIdea(userMessage);
         const explicitInedibleOrSeries =
-          /\b(episode|ep\s*\d+|cricket|bat|ball|dish|food|table|inedible|asmr|keyboard|nokia|game\s*boy|quartz|soap|bulb|bicycle)\b/i.test(
+          matchedChFallback?.workflowModule === "inedible-kitchen" ||
+          isInedibleKitchenIdea(userMessage) ||
+          (/\b(episode|ep\s*\d+|cricket|bat|ball|dish|food|table|inedible|asmr|keyboard|nokia|game\s*boy|quartz|soap|bulb|bicycle)\b/i.test(
             lowerMsg
-          ) || (resolvedScope === "PROJECT" && activeWorkflowId === "inedible-kitchen");
+          ) &&
+            matchedChFallback?.workflowModule !== "general-cinema") ||
+          (resolvedScope === "PROJECT" && activeWorkflowId === "inedible-kitchen");
 
         if (!explicitInedibleOrSeries && inferredWf !== "inedible-kitchen") {
-          const matchedCh = resolveChannelFromText(userMessage, catalog.channels);
+          const matchedCh = matchedChFallback;
           const { reply, proposal } = buildHeuristicProjectProposal(userMessage, inferredWf);
           if (matchedCh) {
             proposal.seriesId = matchedCh.id;
@@ -2560,6 +2650,9 @@ Return valid JSON:
           });
         } else {
           const { reply, proposal } = buildHeuristicEpisodeProposal(userMessage, defaultNextEpNum);
+          const inedibleCh =
+            (matchedChFallback?.workflowModule === "inedible-kitchen" ? matchedChFallback : undefined) ||
+            catalog.channels.find((c) => c.workflowModule === "inedible-kitchen");
           const isSameActiveEpisode = Boolean(
             resolvedScope === "PROJECT" &&
               activeProject &&
@@ -2569,6 +2662,12 @@ Return valid JSON:
           aiReply = reply;
           proposedEpisodePlan = {
             ...proposal,
+            workflowModule: "inedible-kitchen",
+            visualStyle: inedibleCh?.visualStyle || "CULINARY_MACRO_ASMR",
+            dialogueMode: inedibleCh?.dialogueMode || "PURE_ASMR_FOLEY",
+            aspectRatio: inedibleCh?.aspectRatio || "PORTRAIT_9_16",
+            storyLanguage: inedibleCh?.storyLanguage || "English",
+            ...(inedibleCh ? { seriesId: inedibleCh.id, channelTitle: inedibleCh.title } : {}),
             mode: isSameActiveEpisode ? "REVISE_CURRENT" : "CREATE_NEW",
             ...(isSameActiveEpisode && activeProject ? { targetProjectId: activeProject.id } : {}),
           };

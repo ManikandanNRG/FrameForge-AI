@@ -57,7 +57,7 @@ export interface ReviseSeriesEpisodeInput {
 }
 
 const DEFAULT_WARDROBE =
-  "vintage brass tinker goggles, sleek matte-black half-mask with gold cheekline slit vents, leather artisan apron, black grip gloves";
+  "polished brass dual-lens goggles resting on crown, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, black textured grip gloves";
 
 /**
  * Generates scenes, compiles cinematic prompts, writes Shot/Scene records,
@@ -373,7 +373,9 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
       targetRuntime,
       storyLanguage,
       studioEnvironment,
-      chefWardrobeOverride: input.chefWardrobeOverride,
+      chefWardrobeOverride: input.chefWardrobeOverride || series.defaultChefWardrobe || undefined,
+      workflowModule: series.workflowModule || "inedible-kitchen",
+      creativeProfileJson: series.creativeProfileJson || undefined,
       currentStage: "STORY",
       status: "ACTIVE",
     },
@@ -383,13 +385,17 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
     where: {
       project: { seriesId: series.id },
       assetType: "CHARACTER",
+      ...(series.workflowModule === "inedible-kitchen" ? { name: { contains: "Alchemist" } } : {}),
     },
     orderBy: { createdAt: "desc" },
   });
 
-  const leadCharName = existingChar?.name
-    ? existingChar.name.replace(/\s+Chef$/i, "")
-    : "The Shadow Alchemist";
+  const leadCharName =
+    series.workflowModule === "inedible-kitchen"
+      ? "The Shadow Alchemist"
+      : existingChar?.name
+        ? existingChar.name.replace(/\s+Chef$/i, "")
+        : "The Shadow Alchemist";
 
   const leadChar = await prisma.productionAsset.create({
     data: {
@@ -398,7 +404,7 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
       name: leadCharName,
       description:
         existingChar?.description ||
-        "An athletic male artisan culinary alchemist with intense hazel eyes, swept dark tousled hair, brass vintage tinker goggles with dark circular glass resting on forehead, and a bespoke aerodynamic matte-black tactical half-mask with vertical gold cheekline slit vents.",
+        "An athletic male artisan culinary alchemist with intense hazel eyes, swept dark tousled hair, polished brass dual-lens goggles resting on crown, a sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, and black textured grip gloves.",
       canonicalMediaId: existingChar?.canonicalMediaId || null,
       attributes: JSON.stringify({
         wardrobeLock: wardrobe,
@@ -406,7 +412,7 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
         channelId: series.id,
       }),
       continuityRules: JSON.stringify([
-        "Strictly wears vintage brass tinker goggles, sleek matte-black half-mask with gold cheekline slit vents, black grip gloves, leather apron.",
+        `Strictly wears ${wardrobe}.`,
         "Maintain 100% facial and wardrobe consistency across every scene.",
       ]),
       approvalStatus: "APPROVED",

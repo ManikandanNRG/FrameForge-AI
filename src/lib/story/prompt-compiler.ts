@@ -55,6 +55,9 @@ export interface CompiledPromptBundle {
   culinaryStation?: CulinaryStation;
 }
 
+export const GARUDAN_VOICE_SPEC =
+  "VOICE: GARUDAN's established human-like adult male Tamil robotic voice. Natural Tamil pronunciation with a clearly audible metallic electronic voice effect. Confident, authoritative and intelligent.";
+
 export const HIGH_VISIBILITY_CULINARY_LIGHTING =
   "Bright 5600K high-key daylight culinary studio lighting, powerful even overhead softbox key light paired with clean white bounce fill illumination, crisp daylight edge separation, vibrant true-to-life surface colors, zero dark room shadows, zero muddy tungsten cast, crystal-clear object visibility";
 
@@ -688,11 +691,18 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ? formattedDialogue.replace(/\[@([A-Za-z0-9_-]+)\]/g, "$1").replace(/@([A-Za-z0-9_-]+)/g, "$1").trim()
     : "";
 
+  const hasGarudanSpeaker =
+    /(?:^|[\s."”])(?:Only\s+)?(?:Garudan(?:-0?[12])?\b|Drone\b|கருடன்(?:\s*\([^)]+\))?)[^:\n"]{0,45}:/i.test(
+      naturalDialogue || ""
+    );
+
+  const garudanAudioDirective = hasGarudanSpeaker ? ` ${GARUDAN_VOICE_SPEC}` : "";
+
   const audioScriptLines: string[] = [];
   if (isPureAsmr) {
     audioScriptLines.push(`- Audio Atmosphere & Foley: Pure Binaural ASMR Culinary Foley — HIGH-VOLUME CLOSE-MIC AMPLIFIED AUDIO (peaking at -1dB). Mixed LOUD and prominent with maximum acoustic punch and high presence (loud crisp knife chops on end-grain wood, roaring high-decibel sizzling oil crackle, foaming butter, water pouring, violent steam hiss). Strictly zero quiet lull, zero muffled sound. Strictly ZERO spoken dialogue, ZERO voice-over narration, and ZERO background music.`);
   } else if (hasDialogue) {
-    audioScriptLines.push(`- Spoken Dialogue: ${formattedDialogue} (with natural ${lang} lip-synchronization)`);
+    audioScriptLines.push(`- Spoken Dialogue: ${formattedDialogue} (with natural ${lang} lip-synchronization)${garudanAudioDirective}`);
   } else if (voiceover && voiceover.trim().length > 0) {
     audioScriptLines.push(`- Voice-Over (Narrator): "${voiceover.trim()}"`);
   } else {
@@ -1695,7 +1705,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       ? `Prop Integrity: Handheld items must be firmly held by a single hand with fingers wrapped around the handle; no floating objects.`
       : null,
     !isInedibleCooking && channelRules?.trim()
-      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
+          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+          .replace(/\bA night briefing[^|.]*\./gi, "")
+          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+          .replace(/\bThe closing appeal[^|.]*\./gi, "")
+          .replace(/\s{2,}/g, " ")
+          .trim()}`
       : null,
   ]
     .filter(Boolean)
@@ -1761,7 +1778,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `Physical Invariants: Strict forward skeletal alignment; no backward head rotation; draft animals hitched exclusively at the front yoke of vehicles; no animals behind carts or on both ends.`
         : null,
     !isInedibleCooking && channelRules?.trim()
-      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
+          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+          .replace(/\bA night briefing[^|.]*\./gi, "")
+          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+          .replace(/\bThe closing appeal[^|.]*\./gi, "")
+          .replace(/\s{2,}/g, " ")
+          .trim()}`
       : null,
     `Negative Constraints: ${universalNegativePrompt}.`,
   ]
@@ -1836,7 +1860,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                   ? `Period Integrity: Authentic historical setting and wardrobe, no modern clothing or contemporary artifacts.`
                   : null,
     !isInedibleCooking && channelRules?.trim()
-      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules.trim()}`
+      ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
+          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+          .replace(/\bA night briefing[^|.]*\./gi, "")
+          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+          .replace(/\bThe closing appeal[^|.]*\./gi, "")
+          .replace(/\s{2,}/g, " ")
+          .trim()}`
       : null,
   ]
     .filter(Boolean)
@@ -1851,16 +1882,18 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const speakerLead = (naturalDialogue || "").split(/[:“"]/)[0].trim();
   const explicitlyOffScreenOnly =
-    /^\s*Only\b[^\n:]*\b(?:Garudan|கருடன்|off-?screen|narrator|radio|speaker|drone)\b/i.test(
+    /^\s*Only\b[^\n:]*\b(?:Garudan|off-?screen|narrator|radio|speaker|drone)\b/i.test(
       speakerLead
     ) ||
-    /\b(?:off-?screen|narrator|voiceover)\b/i.test(speakerLead);
+    /^\s*Only\b[^\n:]*கருடன்/i.test(speakerLead) ||
+    /\b(?:off-?screen|narrator|voiceover)\b/i.test(speakerLead) ||
+    /^\s*(?:Garudan(?:-0?[12])?\b|Drone\b|கருடன்)/i.test(speakerLead);
   const humanTurnMatch = (naturalDialogue || "").match(
-    /(?:^|["”]\s+)(?:Only\s+(?:the\s+)?)?(Commander|Female(?:\s+control-room)?\s+officer|Mani|Selvam|Woman|Presenter|Bystander|nearer\s+officer)\b/i
+    /(?:^|["”]\s+)(?:Only\s+(?:the\s+)?)?(Commander|Female(?:\s+control-room)?\s+officer|Mani|Selvam|Woman|Presenter|Bystander|nearer\s+officer|Officers)\b/i
   );
 
   const isOffScreenAudioOnly =
-    hasDialogue && (explicitlyOffScreenOnly || !humanTurnMatch);
+    hasDialogue && ((explicitlyOffScreenOnly && !humanTurnMatch) || !humanTurnMatch);
 
   const activeSpeakerDisplay =
     charName || (humanTurnMatch?.[1] ?? speakerLead.split(",")[0].trim()) || "the designated speaker";
@@ -1989,7 +2022,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isPureAsmr
       ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
       : hasDialogue
-        ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}. Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ${isOffScreenAudioOnly ? "keep all visible on-screen mouths closed" : "ONLY the active speaker moves lips while non-speaking characters keep mouths closed"}; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
+        ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}.${garudanAudioDirective} Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ${isOffScreenAudioOnly ? "keep all visible on-screen mouths closed" : "ONLY the active speaker moves lips while non-speaking characters keep mouths closed"}; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt.replace(/Garudan[’']s voice is[^.]*\./gi, "").trim()}.` : ""}`
         : !hasDialogue && voiceover
           ? `Audio & Narration (${lang} Off-Screen): "${voiceover}" — speak verbatim once clearly with steady ${lang} pronunciation; NO on-screen lip movement, NO subtitles, NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
           : `Audio & Ambience: No speech or dialogue.${audioPrompt ? ` ${audioPrompt}.` : ""} No subtitles, no background music.`,

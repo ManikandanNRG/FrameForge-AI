@@ -101,18 +101,27 @@ describe("AI Director Live Full Control (Long Docs, ZIP/DOCX, Clip Edits & Chann
   const testChannelId = "test-series-tvkadviser-ctrl";
   const testProjectId = "test-proj-dir-ctrl";
 
-  beforeEach(async () => {
+  async function cleanupTestOwner() {
+    const ownedIds = (
+      await prisma.project.findMany({ where: { ownerId: testOwnerId }, select: { id: true } })
+    ).map((p) => p.id);
     await prisma.directorMessage.deleteMany({ where: { thread: { ownerId: testOwnerId } } });
     await prisma.directorThread.deleteMany({ where: { ownerId: testOwnerId } });
     await prisma.projectChatMessage.deleteMany({ where: { project: { ownerId: testOwnerId } } });
-    await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: testProjectId } } });
-    await prisma.shot.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.scene.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.productionAsset.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.storyArtifact.deleteMany({ where: { projectId: testProjectId } });
+    if (ownedIds.length > 0) {
+      await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: { in: ownedIds } } } });
+      await prisma.shot.deleteMany({ where: { projectId: { in: ownedIds } } });
+      await prisma.scene.deleteMany({ where: { projectId: { in: ownedIds } } });
+      await prisma.productionAsset.deleteMany({ where: { projectId: { in: ownedIds } } });
+      await prisma.storyArtifact.deleteMany({ where: { projectId: { in: ownedIds } } });
+    }
     await prisma.project.deleteMany({ where: { ownerId: testOwnerId } });
     await prisma.series.deleteMany({ where: { ownerId: testOwnerId } });
     await prisma.user.deleteMany({ where: { id: testOwnerId } });
+  }
+
+  beforeEach(async () => {
+    await cleanupTestOwner();
 
     await prisma.user.create({
       data: { id: testOwnerId, email: "dir-ctrl@test.local", displayName: "Creator" },
@@ -148,17 +157,7 @@ describe("AI Director Live Full Control (Long Docs, ZIP/DOCX, Clip Edits & Chann
   });
 
   afterEach(async () => {
-    await prisma.directorMessage.deleteMany({ where: { thread: { ownerId: testOwnerId } } });
-    await prisma.directorThread.deleteMany({ where: { ownerId: testOwnerId } });
-    await prisma.projectChatMessage.deleteMany({ where: { project: { ownerId: testOwnerId } } });
-    await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: testProjectId } } });
-    await prisma.shot.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.scene.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.productionAsset.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.storyArtifact.deleteMany({ where: { projectId: testProjectId } });
-    await prisma.project.deleteMany({ where: { ownerId: testOwnerId } });
-    await prisma.series.deleteMany({ where: { ownerId: testOwnerId } });
-    await prisma.user.deleteMany({ where: { id: testOwnerId } });
+    await cleanupTestOwner();
   });
 
   it("allows pasting large storyboards (> 2,000 chars) in chatPostSchema", () => {
@@ -300,12 +299,25 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
       characterName: "Woman",
       storyLanguage: "Tamil",
       channelName: "TVKadviser",
-      channelRules: 'Channel "TVKadviser" | Conclude with formal appeal to government authorities + AI conceptual disclaimer.',
+      channelRules: 'Channel "TVKadviser" | Later episodes demonstrate assistance to a woman travelling at night. | Visual & Camera Rule: 35mm photorealistic cinematic film framing.',
     });
     expect(garudanOnly.videoMotionPrompt).toContain("keep their mouths calmly closed");
+    expect(garudanOnly.videoMotionPrompt).toContain("metallic electronic voice effect");
     expect(garudanOnly.videoMotionPrompt).not.toContain("Woman moves lips");
     expect(garudanOnly.videoMotionPrompt).not.toContain("AI conceptual disclaimer");
     expect(garudanOnly.videoMotionPrompt).not.toContain("[Direction:");
+
+    const tamilGarudanLine = compileCinematicPrompt({
+      actionDescription: "2.2 (Mysterious voice): Both men look down at bike.",
+      dialogue: 'கருடன் (to both): "தம்பி! என்ன பண்றீங்க?"',
+      characterName: "Mani",
+      storyLanguage: "Tamil",
+      channelName: "TVKadviser",
+      channelRules: 'Channel "TVKadviser" | Later episodes demonstrate assistance to a woman travelling at night. | Visual & Camera Rule: 35mm photorealistic cinematic film framing.',
+    });
+    expect(tamilGarudanLine.fluxStillPrompt).not.toContain("woman travelling at night");
+    expect(tamilGarudanLine.videoMotionPrompt).toContain("keep their mouths calmly closed");
+    expect(tamilGarudanLine.videoMotionPrompt).toContain("human-like adult male Tamil robotic voice");
 
     const maniTurn = compileCinematicPrompt({
       actionDescription: "2.6 (Registration mismatch): Beat 1 Garudan asks; Beat 2 only Mani replies.",
@@ -318,5 +330,60 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     });
     expect(maniTurn.videoMotionPrompt).toContain("Only Mani moves lips");
     expect(maniTurn.videoMotionPrompt).not.toContain("AI conceptual disclaimer");
+  });
+
+  it("isolates Studio channel selection so TVKadviser never poisons theinediblekitchen episodes (Film Projector regression)", async () => {
+    // Seed both channels AND touch TVKadviser most recently (simulating editing Garudan right before planning Episode 10)
+    await prisma.series.create({
+      data: {
+        id: "test-series-inedible-ctrl",
+        ownerId: testOwnerId,
+        title: "theinediblekitchen",
+        slug: "inedible-tech-asmr",
+        workflowModule: "inedible-kitchen",
+        visualStyle: "CULINARY_MACRO_ASMR",
+        genre: "Culinary & Cooking ASMR",
+        dialogueMode: "PURE_ASMR_FOLEY",
+        aspectRatio: "PORTRAIT_9_16",
+        storyLanguage: "English",
+      },
+    });
+    await prisma.project.update({
+      where: { id: testProjectId },
+      data: { seriesId: testChannelId, updatedAt: new Date(Date.now() + 5000) },
+    });
+
+    const pitch = await handleDirectorChat({
+      scope: "STUDIO",
+      ownerId: testOwnerId,
+      userMessage:
+        "Plan Episode 10: A vintage 35mm film projector transformed into Black Truffle Celluloid Tagliatelle & Gear Meatballs for theinediblekitchen channel",
+    });
+
+    expect(pitch.proposedEpisodePlan?.workflowModule).toBe("inedible-kitchen");
+    expect(pitch.proposedEpisodePlan?.visualStyle).toBe("CULINARY_MACRO_ASMR");
+    expect(pitch.proposedEpisodePlan?.dialogueMode).toBe("PURE_ASMR_FOLEY");
+    expect(pitch.proposedEpisodePlan?.storyLanguage).toBe("English");
+
+    const approved = await handleDirectorChat({
+      scope: "STUDIO",
+      threadId: pitch.threadId,
+      ownerId: testOwnerId,
+      userMessage: "Approved! Please create Episode 10 with this plan.",
+      approvePlan: pitch.proposedEpisodePlan,
+    });
+
+    expect(approved.createdEpisode).toBeDefined();
+    const createdEp = await prisma.project.findUnique({
+      where: { id: approved.createdEpisode!.id },
+      include: { series: true, productionAssets: true, scenes: { include: { shots: true } } },
+    });
+    expect(createdEp?.series?.title).toBe("theinediblekitchen");
+    expect(createdEp?.workflowModule).toBe("inedible-kitchen");
+    expect(createdEp?.visualStyle).toBe("CULINARY_MACRO_ASMR");
+    expect(createdEp?.dialogueMode).toBe("PURE_ASMR_FOLEY");
+    expect(createdEp?.storyLanguage).toBe("English");
+    expect(createdEp?.productionAssets.some((a) => a.name === "The Shadow Alchemist")).toBe(true);
+    expect(createdEp?.scenes[0]?.shots[0]?.imagePrompt).toContain("[@TheShadowAlchemist]");
   });
 });

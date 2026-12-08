@@ -1,10 +1,10 @@
 import type { CreativeProfile, WorkflowModule } from "../types";
 
 const INEDIBLE_DEFAULT_WARDROBE =
-  "vintage brass tinker goggles, sleek matte-black half-mask with gold cheekline slit vents, leather artisan apron, black grip gloves";
+  "polished brass dual-lens goggles resting on crown, sleek matte-black tactical half-mask with vertical gold cheekline slit vents, dark rolled-sleeve shirt, tailored brown leather chef apron with brass buckles, black textured grip gloves";
 
 const INEDIBLE_DEFAULT_ENVIRONMENT =
-  "Bright Sunlit Artisan Kitchen & Natural Light-Oak Butcher Block Workstation";
+  "Ultra-Clean 8K Commercial Culinary Studio (Sleek Mirror-Gloss Jet-Black Obsidian Countertop & Pristine White Marble, Clear Acrylic Display Trays, Crisp Multi-Point 5600K Softbox Studio Lighting)";
 
 const INEDIBLE_SAFETY_DISCLAIMER =
   "CONCEPTUAL ARTWORK & ASMR ENTERTAINMENT ONLY — INEDIBLE. DO NOT INGEST OR ATTEMPT AT HOME.";
@@ -15,12 +15,23 @@ const INEDIBLE_SAFETY_DISCLAIMER =
  */
 export function isInedibleKitchenIdea(text: string): boolean {
   const lower = text.toLowerCase();
+  const hasExplicitChannelOrObjectTransform =
+    /\b(?:the\s*(?:in)?edible\s*kitchen|theinediblekitchen|theediblekitchen)\b/i.test(lower) ||
+    /\b(?:transformed?|turning|turned|turns|convert(?:ed|s)?|into)\b[^.\n]{0,60}\b(?:feast|dish|pasta|tagliatelle|spaghetti|noodles|ramen|biryani|dessert|ganache|curry|pizza|burger|cake|tart|chocolate|dumpling|sushi|taco|samosa|idiyappam)\b/i.test(
+      lower,
+    ) ||
+    (/\(\s*asmr\s*\)/i.test(lower) &&
+      /\b(feast|dish|pasta|tagliatelle|biryani|dessert|noodles|ramen|chocolate|cake|curry|pizza)\b/i.test(
+        lower,
+      ));
+  if (hasExplicitChannelOrObjectTransform) return true;
+
   const hasRealFoodSignals =
     /\b(ribeye|steak|chicken|beef|pork|mutton|fish|salmon|shrimp|garlic butter|baby potatoes|rosemary|real food|edible recipe)\b/i.test(
       lower,
     );
   const hasExplicitInedibleObject =
-    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board|typewriters?|typebars?|platens?|chocolate\s+machine|gramophones?|pocket\s+compass|vintage\s+piano)\b/i.test(
+    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board|typewriters?|typebars?|platens?|chocolate\s+machine|gramophones?|pocket\s+compass|vintage\s+piano|film\s+projector|35mm\s+projector|celluloid\s+reels?)\b/i.test(
       lower,
     );
 

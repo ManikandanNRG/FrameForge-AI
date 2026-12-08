@@ -392,7 +392,7 @@ export function findPrimarySpeakingCharacter<
   }
 
   const lowerAll = `${dialogueText} ${visualText}`.toLowerCase();
-  if (/\b(?:female officer|control-?room officer)\b/i.test(lowerAll)) {
+  if (/\b(?:female officer|female control-?room officer|control-?room officer|woman officer)\b/i.test(lowerAll)) {
     const f = charAssets.find((c) => /female officer/i.test(c.name));
     if (f) return f;
   }
@@ -400,13 +400,21 @@ export function findPrimarySpeakingCharacter<
     const p = charAssets.find((c) => /presenter/i.test(c.name));
     if (p) return p;
   }
+  if (/\bbystander\b/i.test(lowerAll)) {
+    const b = charAssets.find((c) => /bystander/i.test(c.name));
+    if (b) return b;
+  }
   if (/\bwoman\b/i.test(lowerAll)) {
     const w = charAssets.find((c) => /\bwoman\b/i.test(c.name));
     if (w) return w;
   }
-  if (/\bofficer\b/i.test(lowerAll)) {
+  if (/\bcommander\b|\bnearer officer\b|\bofficer\b/i.test(lowerAll)) {
     const c = charAssets.find((a) => /commander|officer/i.test(a.name));
     if (c) return c;
+  }
+  if (/\bboth men\b|\btwo men\b/i.test(lowerAll)) {
+    const m = charAssets.find((c) => /^mani$/i.test(c.name));
+    if (m) return m;
   }
 
   return charAssets.find((c) => lowerAll.includes(c.name.toLowerCase()));

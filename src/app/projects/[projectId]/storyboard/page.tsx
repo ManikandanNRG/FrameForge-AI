@@ -790,18 +790,38 @@ export default function StoryboardPage() {
     .filter((x): x is { ca: typeof characterAssets[number]; index: number } => Boolean(x))
     .sort((a, b) => a.index - b.index)[0]?.ca;
 
-  const shotText = `${selected?.actionDescription || ""} ${selected?.videoPrompt || ""} ${selected?.dialogue || ""}`;
-  const matchedChar =
-    speakerMatchedChar ||
-    characterAssets.find(ca => {
+  // Never scan videoPrompt boilerplate (which includes Channel Rulebook story notes like "woman travelling at night")!
+  const actionAndDialogueText = `${selected?.actionDescription || ""} ${selected?.dialogue || ""}`.trim();
+  const textToSearch = actionAndDialogueText || (selected?.videoPrompt || "").replace(/Channel Rulebook[\s\S]*$/i, "");
+
+  const earliestActionChar = characterAssets
+    .map((ca) => {
       const bTag = `[@${ca.name.replace(/[^a-zA-Z0-9]/g, "")}]`;
       const regex = new RegExp(`\\b${ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-      return shotText.includes(bTag) || shotText.includes(`@${ca.name}`) || regex.test(shotText);
-    });
+      const tagIdx = textToSearch.indexOf(bTag);
+      const atIdx = textToSearch.indexOf(`@${ca.name}`);
+      const m = regex.exec(textToSearch);
+      const bestIdx = Math.min(
+        tagIdx >= 0 ? tagIdx : 99999,
+        atIdx >= 0 ? atIdx : 99999,
+        m ? m.index : 99999,
+      );
+      return bestIdx < 99999 ? { ca, index: bestIdx } : null;
+    })
+    .filter((x): x is { ca: typeof characterAssets[number]; index: number } => Boolean(x))
+    .sort((a, b) => a.index - b.index)[0]?.ca;
+
+  const shotLinkedChar = (selected as any)?.assetRefs
+    ?.map((r: any) => r?.asset)
+    .find((a: any) => a?.assetType === "CHARACTER");
+
+  const matchedChar = speakerMatchedChar || earliestActionChar || shotLinkedChar;
 
   const autoCharAsset = matchedChar || characterAssets.find(a =>
     (shotCharName && a.name.toLowerCase() === shotCharName.toLowerCase())
-  ) || (characterAssets.length === 1 && !shotCharName && !/wildlife|elephant|animal|forest|monument|statue|museum/i.test(shotText) ? characterAssets[0] : undefined);
+  ) || (characterAssets.length === 1 && !shotCharName && !/wildlife|elephant|animal|forest|monument|statue|museum/i.test(textToSearch) ? characterAssets[0] : undefined);
+
+  const shotText = actionAndDialogueText || textToSearch;
 
   const activeCharAsset = autoCharAsset;
 

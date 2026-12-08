@@ -13,7 +13,25 @@ import { CLIP_PLAN_TRACE_ARTIFACT_TYPE, type ClipPlanShotTrace } from "@/lib/pro
 export const GET = apiHandler(async (_req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: {
+      series: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          workflowModule: true,
+          visualStyle: true,
+          genre: true,
+          storyLanguage: true,
+          aspectRatio: true,
+          defaultStudioEnvironment: true,
+          creativeProfileJson: true,
+        },
+      },
+    },
+  });
   if (!project) throw notFound();
   if (project.ownerId !== ownerId) throw forbidden();
 
@@ -94,6 +112,12 @@ export const GET = apiHandler(async (_req, ctx) => {
       id: project.id,
       title: project.title,
       sourceIdea: project.sourceIdea,
+      episodeNumber: project.episodeNumber,
+      seriesId: project.seriesId,
+      series: project.series,
+      workflowModule: project.workflowModule,
+      creativeProfileJson: project.creativeProfileJson,
+      dialogueMode: project.dialogueMode,
       aspectRatio: project.aspectRatio,
       storyLanguage: project.storyLanguage,
       visualStyle: project.visualStyle,
@@ -112,7 +136,25 @@ const generateSchema = z.object({ modelId: z.string().optional(), useMock: z.boo
 export const POST = apiHandler(async (req, ctx) => {
   const ownerId = await requireUserId();
   const { projectId } = await ctx.params;
-  const project = await prisma.project.findUnique({ where: { id: projectId as string } });
+  const project = await prisma.project.findUnique({
+    where: { id: projectId as string },
+    include: {
+      series: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          workflowModule: true,
+          visualStyle: true,
+          genre: true,
+          storyLanguage: true,
+          aspectRatio: true,
+          defaultStudioEnvironment: true,
+          creativeProfileJson: true,
+        },
+      },
+    },
+  });
   if (!project) throw notFound();
   if (project.ownerId !== ownerId) throw forbidden();
 

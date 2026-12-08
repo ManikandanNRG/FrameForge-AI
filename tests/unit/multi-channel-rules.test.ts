@@ -103,6 +103,8 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     });
     expect(promptBundle.fluxStillPrompt).toContain("Channel Rulebook (TVKadviser)");
     expect(promptBundle.googleFlowPrompt).toContain("Channel Rulebook (TVKadviser)");
+    expect(promptBundle.videoMotionPrompt).toContain("Audio & Spoken Dialogue (Tamil)");
+    expect(promptBundle.videoMotionPrompt).toContain("தண்ணீர் வீணாகுது சார்!");
     expect(promptBundle.fluxStillPrompt).not.toContain("The Shadow Alchemist");
   });
 

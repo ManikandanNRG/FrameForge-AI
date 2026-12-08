@@ -330,12 +330,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isExplicitNonCulinaryStyle && !hasExplicitCulinaryGenre
       ? false
       : Boolean(entities.isInedibleCooking) ||
-        (isExplicitCookingGenreOrIdea && (
-      Boolean(heroObject) ||
-      Boolean(heroPropLock) ||
-      /\b(keyboard|keycaps?|cherry mx|switch(?:es)?|pcb|circuit board|motherboard|airbuds?|airpods?|earphones?|smartphones?|mobile phone|nokia|3310|1100|brick phone|battery|batteries|screws?|bolts?|copper wire|stones?|granite|rocks?|metal scrap|e-waste|hardware|tech scrap|non-food|inedible|wristwatches?|mechanical clock|sneakers?|light bulb|marbles?|soaps?|cleaning bars?|detergent bars?|typewriters?|chocolate machine|patisserie|gramophones?|pianos?)\b/i.test(ideaLower + " " + actionLower + " " + (genre || ""))
-        ));
-        // Close isExplicitCookingGenreOrIdea & ternary isExplicitNonCulinaryStyle above
+      (isExplicitCookingGenreOrIdea && (
+        Boolean(heroObject) ||
+        Boolean(heroPropLock) ||
+        /\b(keyboard|keycaps?|cherry mx|switch(?:es)?|pcb|circuit board|motherboard|airbuds?|airpods?|earphones?|smartphones?|mobile phone|nokia|3310|1100|brick phone|battery|batteries|screws?|bolts?|copper wire|stones?|granite|rocks?|metal scrap|e-waste|hardware|tech scrap|non-food|inedible|wristwatches?|mechanical clock|sneakers?|light bulb|marbles?|soaps?|cleaning bars?|detergent bars?|typewriters?|chocolate machine|patisserie|gramophones?|pianos?)\b/i.test(ideaLower + " " + actionLower + " " + (genre || ""))
+      ));
+  // Close isExplicitCookingGenreOrIdea & ternary isExplicitNonCulinaryStyle above
 
   const heroTargetName = (heroObject || entities.inedibleHeroObject || "Hero Object").replace(/^(the|a|an)\s+/i, "");
 
@@ -378,8 +378,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     isExplicitNonCulinaryStyle && !hasExplicitCulinaryGenre
       ? false
       : styleUpper === "CULINARY_MACRO_ASMR" ||
-        isInedibleCooking ||
-        (isCulinaryGenreOrIdea && entities.hasCulinaryAction);
+      isInedibleCooking ||
+      (isCulinaryGenreOrIdea && entities.hasCulinaryAction);
 
   const isPureAsmr =
     isInedibleCooking ||
@@ -669,8 +669,16 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   // 6. Dialogue vs Voiceover Mutual Exclusivity
   let formattedDialogue = dialogue ? dialogue.trim() : "";
   if (formattedDialogue) {
-    if (!formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
-      formattedDialogue = `${bracketedCharTag} speaks: ${formattedDialogue}`;
+    if (hasRealCharacter && charName && bracketedCharTag) {
+      const escapedChar = charName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      formattedDialogue = formattedDialogue
+        .replace(new RegExp(`^${escapedChar}:`, "gi"), `${bracketedCharTag} speaks:`)
+        .replace(new RegExp(`@${escapedChar}\\s+speaks:`, "gi"), `${bracketedCharTag} speaks:`);
+      const speakerLead = formattedDialogue.split(/[:\u201C"]/)[0] || "";
+      const alreadyNamesSpeaker = new RegExp(`\\b${escapedChar}\\b`, "i").test(speakerLead);
+      if (!alreadyNamesSpeaker && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
+        formattedDialogue = `${bracketedCharTag} speaks: ${formattedDialogue}`;
+      }
     }
   }
   const hasDialogue = Boolean(formattedDialogue && formattedDialogue.length > 0);
@@ -1415,21 +1423,21 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
             ? `A charming hand-drawn 2D sketch & pastel watercolor kids musical dance still, ${shotFraming}.`
             : isCartoon
               ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
-            : is3DAnim
-              ? `A stunning Pixar-quality 3D animated film still, ${shotFraming}.`
-              : isStopMotion
-                ? `A breathtaking handcrafted stop-motion clay animation still, ${shotFraming}.`
-                : isComic
-                  ? `A striking graphic novel comic-book illustration still, ${shotFraming}.`
-                  : isWatercolor
-                    ? `A delicate luminous hand-painted watercolor illustration still, ${shotFraming}.`
-                    : isFantasy
-                      ? `An epic cinematic fantasy concept art still, ${shotFraming}.`
-                      : isCommercial
-                        ? `A crisp high-end commercial advertising film still, ${shotFraming}.`
-                        : isAnime
-                          ? `A stunning cinematic anime film still, ${shotFraming}.`
-                          : `A breathtaking 1080p cinematic documentary film still, ${shotFraming}.`;
+              : is3DAnim
+                ? `A stunning Pixar-quality 3D animated film still, ${shotFraming}.`
+                : isStopMotion
+                  ? `A breathtaking handcrafted stop-motion clay animation still, ${shotFraming}.`
+                  : isComic
+                    ? `A striking graphic novel comic-book illustration still, ${shotFraming}.`
+                    : isWatercolor
+                      ? `A delicate luminous hand-painted watercolor illustration still, ${shotFraming}.`
+                      : isFantasy
+                        ? `An epic cinematic fantasy concept art still, ${shotFraming}.`
+                        : isCommercial
+                          ? `A crisp high-end commercial advertising film still, ${shotFraming}.`
+                          : isAnime
+                            ? `A stunning cinematic anime film still, ${shotFraming}.`
+                            : `A breathtaking 1080p cinematic documentary film still, ${shotFraming}.`;
 
   const fluxCinematography = isInedibleCooking
     ? isSoapTarget
@@ -1451,21 +1459,21 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
             ? `Art Direction: Expressive hand-drawn 2D ink-sketch lines with vibrant pastel watercolor washes, cheerful smiling animated kids in synchronized full-body dance poses, sunny festive Tamil Nadu musical background.`
             : isCartoon
               ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
-            : is3DAnim
-              ? `Art Direction: 3D feature animation render, soft ambient occlusion, warm golden sunlight, playful stylized character textures.`
-              : isStopMotion
-                ? `Art Direction: Handcrafted clay animation armature, subtle physical thumbprints and tactile clay textures, miniature studio spotlighting, shallow macro depth of field.`
-                : isComic
-                  ? `Art Direction: High-contrast ink line art, rich halftone dot printing patterns, dynamic dramatic cross-hatching, vibrant primary comic palette.`
-                  : isWatercolor
-                    ? `Art Direction: Luminous watercolor on cold-press textured cotton paper, soft bleeding washes, transparent pigment layers, delicate pencil outlines.`
-                    : isFantasy
-                      ? `Art Direction: Epic fantasy matte painting, sweeping volumetric atmospheric lighting, majestic scale, ethereal god-rays, mythical production design.`
-                      : isCommercial
-                        ? `Cinematography: Shot on Arri Alexa 65mm sensor, pristine studio lighting, vibrant commercial color grade, razor-sharp focus.`
-                        : hasRealCharacter
-                          ? `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, authentic human skin pores, Kodak Portra 400 film grain, 24fps motion blur, realistic cloth textile folds.`
-                          : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
+              : is3DAnim
+                ? `Art Direction: 3D feature animation render, soft ambient occlusion, warm golden sunlight, playful stylized character textures.`
+                : isStopMotion
+                  ? `Art Direction: Handcrafted clay animation armature, subtle physical thumbprints and tactile clay textures, miniature studio spotlighting, shallow macro depth of field.`
+                  : isComic
+                    ? `Art Direction: High-contrast ink line art, rich halftone dot printing patterns, dynamic dramatic cross-hatching, vibrant primary comic palette.`
+                    : isWatercolor
+                      ? `Art Direction: Luminous watercolor on cold-press textured cotton paper, soft bleeding washes, transparent pigment layers, delicate pencil outlines.`
+                      : isFantasy
+                        ? `Art Direction: Epic fantasy matte painting, sweeping volumetric atmospheric lighting, majestic scale, ethereal god-rays, mythical production design.`
+                        : isCommercial
+                          ? `Cinematography: Shot on Arri Alexa 65mm sensor, pristine studio lighting, vibrant commercial color grade, razor-sharp focus.`
+                          : hasRealCharacter
+                            ? `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, authentic human skin pores, Kodak Portra 400 film grain, 24fps motion blur, realistic cloth textile folds.`
+                            : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
 
   const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
 
@@ -1956,8 +1964,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
             : null,
     isPureAsmr
       ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
-      : null,
-    `Start Frame Consistency & Temporal Continuity: Animate directly from the uploaded reference start-frame image (Google Flow / Kling / Runway / Luma), preserving 100% of character appearance, workstation, lighting, and textures. The video motion MUST begin strictly from the visible state of the start-frame.`,
+      : hasDialogue
+        ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}. Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ONLY the active speaker moves lips while non-speaking characters keep mouths closed; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
+        : !hasDialogue && voiceover
+          ? `Audio & Narration (${lang} Off-Screen): "${voiceover}" — speak verbatim once clearly with steady ${lang} pronunciation; NO on-screen lip movement, NO subtitles, NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
+          : `Audio & Ambience: No speech or dialogue.${audioPrompt ? ` ${audioPrompt}.` : ""} No subtitles, no background music.`,
+    `Start Frame Consistency & Temporal Continuity: Animate directly from the uploaded reference start-frame image as Frame 1 (Google Flow / Veo / Kling), preserving 100% of people, faces, wardrobe, lights, framing, and scene layout without unintended camera cuts, identity changes, invented props, or subtitles. Motion MUST begin strictly from the visible state of the start-frame.`,
   ]
     .filter(Boolean)
     .join(" ")

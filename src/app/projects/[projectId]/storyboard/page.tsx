@@ -779,13 +779,25 @@ export default function StoryboardPage() {
     ((selected as any)?.characterTag ? (selected as any).characterTag.replace(/^@/, "") : "");
   const shotCharName = rawShotChar && rawShotChar.toLowerCase() !== "character" ? rawShotChar.trim() : "";
 
-  // Auto-detect which character is mentioned or featured in this specific shot
+  // Auto-detect which character is mentioned or speaking first in this specific shot
+  const dialogueLead = (selected?.dialogue || "").split(/[:\u201C"]/)[0] || "";
+  const speakerMatchedChar = characterAssets
+    .map((ca) => {
+      const escaped = ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = new RegExp(`\\b${escaped}\\b`, "i").exec(dialogueLead);
+      return m ? { ca, index: m.index } : null;
+    })
+    .filter((x): x is { ca: typeof characterAssets[number]; index: number } => Boolean(x))
+    .sort((a, b) => a.index - b.index)[0]?.ca;
+
   const shotText = `${selected?.actionDescription || ""} ${selected?.videoPrompt || ""} ${selected?.dialogue || ""}`;
-  const matchedChar = characterAssets.find(ca => {
-    const bTag = `[@${ca.name.replace(/[^a-zA-Z0-9]/g, "")}]`;
-    const regex = new RegExp(`\\b${ca.name}\\b`, "i");
-    return shotText.includes(bTag) || shotText.includes(`@${ca.name}`) || regex.test(shotText);
-  });
+  const matchedChar =
+    speakerMatchedChar ||
+    characterAssets.find(ca => {
+      const bTag = `[@${ca.name.replace(/[^a-zA-Z0-9]/g, "")}]`;
+      const regex = new RegExp(`\\b${ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+      return shotText.includes(bTag) || shotText.includes(`@${ca.name}`) || regex.test(shotText);
+    });
 
   const autoCharAsset = matchedChar || characterAssets.find(a =>
     (shotCharName && a.name.toLowerCase() === shotCharName.toLowerCase())
@@ -909,17 +921,13 @@ export default function StoryboardPage() {
     }
   }
 
-  // Convert dialogue to bracketed format: [@CharacterName] speaks: "..."
+  // Convert dialogue cleanly while keeping existing "Speaker (to Recipient):" formatting intact
   let formattedDialogue = selected?.dialogue || "";
   if (formattedDialogue) {
-    characterAssets.forEach(ca => {
-      const bTag = `[@${ca.name.replace(/[^a-zA-Z0-9]/g, "")}]`;
-      formattedDialogue = formattedDialogue
-        .replace(new RegExp(`^${ca.name}:`, "gi"), `${bTag} speaks:`)
-        .replace(new RegExp(`@${ca.name}\\s+speaks:`, "gi"), `${bTag} speaks:`)
-        .replace(new RegExp(`\\b${ca.name}:`, "gi"), `${bTag} speaks:`);
-    });
-    if (hasCharacter && bracketedCharTag && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
+    const alreadyIdentifiesKnownSpeaker = characterAssets.some((ca) =>
+      new RegExp(`\\b${ca.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(formattedDialogue),
+    );
+    if (hasCharacter && bracketedCharTag && !alreadyIdentifiesKnownSpeaker && !formattedDialogue.includes("[@") && !formattedDialogue.includes("@")) {
       formattedDialogue = `${bracketedCharTag} speaks: ${formattedDialogue}`;
     }
   }
@@ -2291,6 +2299,15 @@ export default function StoryboardPage() {
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditingShotScript()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 rounded-lg text-xs font-bold shadow-2xs transition"
+                          title="Edit this shot's visual action and speaking Tamil/English dialogue"
+                        >
+                          <MessageSquare className="h-3 w-3 text-sky-600" />
+                          <span>Edit Dialogue</span>
+                        </button>
                         {characterAssets.length > 0 && (
                           <button
                             type="button"

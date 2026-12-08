@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db/client";
+import { resolveProjectCreativeProfile } from "@/lib/workflows";
+import { formatChannelPromptRules } from "@/lib/series/channel-presets";
 import { compileCinematicPrompt } from "./prompt-compiler";
 
 export interface ParsedStoryboardCharacter {
@@ -419,9 +421,12 @@ export async function importMasterStoryboardToProject(params: {
 }> {
   const project = await prisma.project.findUnique({
     where: { id: params.projectId },
-    include: { productionAssets: true },
+    include: { productionAssets: true, series: true },
   });
   if (!project) throw new Error(`Project not found: ${params.projectId}`);
+
+  const resolvedChannel = resolveProjectCreativeProfile(project, project.series);
+  const channelRules = formatChannelPromptRules(resolvedChannel.profile, project.series?.title);
 
   const parsed = parseMasterStoryboardText(params.rawStoryboard, project.title);
   const effectiveTitle = params.overrideTitle || project.title || parsed.title;
@@ -551,6 +556,8 @@ export async function importMasterStoryboardToProject(params: {
         sourceIdea: parsed.overview || project.sourceIdea,
         genre: project.genre || "Public Safety Concept Film",
         tone: project.tone || "Authoritative & Photorealistic",
+        channelName: project.series?.title,
+        channelRules,
       });
 
       const dbShot = await prisma.shot.create({

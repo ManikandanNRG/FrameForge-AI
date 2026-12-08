@@ -44,6 +44,13 @@ import {
   importMasterStoryboardToProject,
   parseMasterStoryboardText,
 } from "./storyboard-importer";
+import {
+  findPrimarySpeakingCharacter,
+  hasClipPromptPackStructure,
+  mergeClipPromptPackIntoProject,
+  parseClipPromptPack,
+  type ParsedClipPromptEntry,
+} from "./document-extractor";
 import { resolveTextProvider } from "@/lib/providers/resolve";
 import { logger } from "@/lib/logger";
 import { z } from "zod";
@@ -57,11 +64,13 @@ import {
   saveDirectorChatAttachments,
   type ChatAttachmentMeta,
   type ChatAttachmentUpload,
+  type ExtractedDirectorDocument,
   type ThreadScope,
 } from "./director-memory";
 
 export type DirectorActionType =
   | "UPDATE_SCENE"
+  | "UPDATE_SHOT"
   | "RECOMPILE_PROMPTS"
   | "AUDIT_QC"
   | "ALIGN_PROP_CONTINUITY"
@@ -72,6 +81,8 @@ export type DirectorActionType =
   | "RESOLVE_TRANSFORMATION_CLARIFICATION"
   | "ORCHESTRATE_PRODUCTION"
   | "IMPORT_CINEMA_STORYBOARD"
+  | "IMPORT_CLIP_PROMPTS"
+  | "UPDATE_PROJECT_SETTINGS"
   | "PROPOSE_PAID_GENERATION"
   | "EXECUTE_PAID_GENERATION";
 
@@ -112,6 +123,8 @@ export interface ProposedEpisodePlan {
   sceneCount?: number;
   mode?: "CREATE_NEW" | "REVISE_CURRENT" | "CREATE_PROJECT";
   targetProjectId?: string;
+  seriesId?: string;
+  channelTitle?: string;
   workflowModule?: string;
   visualStyle?: string;
   dialogueMode?: string;
@@ -121,16 +134,26 @@ export interface ProposedEpisodePlan {
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
   rawStoryboard?: string;
+  rawClipPack?: string;
+  parsedClips?: ParsedClipPromptEntry[];
   paidConfirmationRequest?: PaidConfirmationProposal;
 }
 
 export interface DirectorAction {
   type: DirectorActionType;
   sceneNumber?: number;
+  shotNumber?: number;
+  beatCode?: string;
   sceneNumbers?: number[];
   actionDescription?: string;
   heading?: string;
   audioScript?: string;
+  dialogue?: string;
+  voiceover?: string;
+  shotSize?: string;
+  cameraMovement?: string;
+  lighting?: string;
+  targetDurationSeconds?: number;
   propDescription?: string;
   episodeTitle?: string;
   episodeIdea?: string;
@@ -138,6 +161,8 @@ export interface DirectorAction {
   targetRuntime?: number;
   sceneCount?: number;
   dishName?: string;
+  seriesId?: string;
+  channelTitle?: string;
   workflowModule?: WorkflowModuleId;
   visualStyle?: string;
   dialogueMode?: string;
@@ -147,6 +172,8 @@ export interface DirectorAction {
   equipmentPlan?: EquipmentPlan;
   transformationDesign?: TransformationDesign;
   rawStoryboard?: string;
+  rawClipPack?: string;
+  parsedClips?: ParsedClipPromptEntry[];
   targetProjectId?: string;
   proposedEpisodePlan?: ProposedEpisodePlan;
   paidKind?: "IMAGE_GENERATION" | "VIDEO_GENERATION";
@@ -204,6 +231,144 @@ function buildCompileContext(project: any) {
     channelName,
     channelRules,
   };
+}
+
+function parseShotNegativeMeta(raw: string | null | undefined): {
+  dialogue: string;
+  voiceover: string;
+  audioPrompt: string;
+} {
+  if (!raw) return { dialogue: "", voiceover: "", audioPrompt: "" };
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return {
+        dialogue: typeof parsed.dialogue === "string" ? parsed.dialogue : "",
+        voiceover: typeof parsed.voiceover === "string" ? parsed.voiceover : "",
+        audioPrompt: typeof parsed.audioPrompt === "string" ? parsed.audioPrompt : "",
+      };
+    }
+  } catch {}
+  return { dialogue: "", voiceover: "", audioPrompt: "" };
+}
+
+function resolveChannelFromText<
+  T extends { id: string; title: string; slug: string },
+>(text: string, channels: T[]): T | undefined {
+  const lower = (text || "").toLowerCase();
+  if (!lower) return undefined;
+  return channels.find(
+    (c) =>
+      lower.includes(c.title.toLowerCase()) ||
+      lower.includes(c.slug.toLowerCase()) ||
+      (c.slug === "tvkadviser" && /\btvk\s*adviser\b|\bgarudan\b/i.test(lower)) ||
+      (c.slug === "cinemascenescetch" && /\bcinema\s*scene\s*sc?etch\b|\bkids\s*danc/i.test(lower)) ||
+      (c.slug === "inedible-tech-asmr" && /\binedible\s*kitchen\b/i.test(lower))
+  );
+}
+
+async function recompileSingleShotWithChannelRules(params: {
+  shot: any;
+  scene: any;
+  project: any;
+  ctx: ReturnType<typeof buildCompileContext>;
+  overrides?: {
+    actionDescription?: string;
+    dialogue?: string;
+    voiceover?: string;
+    audioPrompt?: string;
+    shotSize?: string;
+    cameraMovement?: string;
+    lighting?: string;
+    targetDurationSeconds?: number;
+  };
+}) {
+  const { shot, scene, project, ctx, overrides } = params;
+  const existingMeta = parseShotNegativeMeta(shot.negativeConstraints);
+  const effectiveAction = overrides?.actionDescription ?? shot.actionDescription;
+  const effectiveDialogue =
+    overrides?.dialogue !== undefined ? overrides.dialogue : existingMeta.dialogue;
+  const effectiveVoiceover =
+    overrides?.voiceover !== undefined ? overrides.voiceover : existingMeta.voiceover;
+  const effectiveAudioPrompt =
+    overrides?.audioPrompt !== undefined ? overrides.audioPrompt : existingMeta.audioPrompt;
+  const effectiveShotSize = overrides?.shotSize ?? shot.shotSize;
+  const effectiveCameraMovement = overrides?.cameraMovement ?? shot.cameraMovement;
+  const effectiveLighting = overrides?.lighting ?? shot.lighting ?? ctx.lighting;
+  const effectiveDuration = overrides?.targetDurationSeconds ?? shot.targetDurationSeconds;
+
+  const isPureAsmr =
+    ctx.dialogue === "PURE_ASMR_FOLEY" && !effectiveDialogue && !effectiveVoiceover;
+
+  const allAssets = project.productionAssets || [];
+  const matchedChar = isPureAsmr
+    ? allAssets.find((a: any) => a.assetType === "CHARACTER")
+    : findPrimarySpeakingCharacter(allAssets, effectiveDialogue, effectiveAction);
+
+  let charWardrobe = ctx.wardrobeLock;
+  if (matchedChar?.attributes) {
+    try {
+      const attr = JSON.parse(matchedChar.attributes);
+      if (attr.wardrobeLock || attr.wardrobe) {
+        charWardrobe = attr.wardrobeLock || attr.wardrobe;
+      }
+    } catch {}
+  }
+
+  const compiled = compileCinematicPrompt({
+    actionDescription: effectiveAction,
+    shotSize: effectiveShotSize,
+    cameraMovement: effectiveCameraMovement,
+    lighting: effectiveLighting,
+    aspectRatio: project.aspectRatio,
+    visualStyle: project.visualStyle,
+    sourceIdea: project.sourceIdea,
+    genre: project.genre,
+    tone: project.tone,
+    storyLanguage: project.storyLanguage,
+    targetDurationSeconds: effectiveDuration,
+    locationDescription: scene?.location || ctx.locationDescription,
+    characterName: matchedChar?.name ?? ctx.characterName,
+    characterDescription: matchedChar?.description ?? ctx.characterDescription,
+    wardrobeLock: charWardrobe,
+    heroObject: ctx.heroObject,
+    dialogue: effectiveDialogue || (isPureAsmr ? "PURE_ASMR_FOLEY" : undefined),
+    voiceover: effectiveVoiceover || undefined,
+    audioPrompt: effectiveAudioPrompt || undefined,
+    channelName: ctx.channelName,
+    channelRules: ctx.channelRules,
+  });
+
+  const savedNegatives =
+    effectiveDialogue || effectiveVoiceover || effectiveAudioPrompt
+      ? JSON.stringify({
+          dialogue: effectiveDialogue,
+          voiceover: effectiveVoiceover,
+          audioPrompt: effectiveAudioPrompt,
+          universalNegativePrompt: compiled.universalNegativePrompt,
+        })
+      : compiled.universalNegativePrompt;
+
+  await prisma.shot.update({
+    where: { id: shot.id },
+    data: {
+      actionDescription: effectiveAction,
+      shotSize: effectiveShotSize,
+      cameraMovement: effectiveCameraMovement,
+      ...(effectiveLighting ? { lighting: effectiveLighting } : {}),
+      targetDurationSeconds: effectiveDuration,
+      imagePrompt: compiled.fluxStillPrompt,
+      videoPrompt: compiled.googleFlowPrompt,
+      negativeConstraints: savedNegatives,
+    },
+  });
+
+  if (matchedChar && !isPureAsmr) {
+    await prisma.shotAssetReference.deleteMany({ where: { shotId: shot.id } });
+    await prisma.shotAssetReference.create({
+      data: { shotId: shot.id, assetId: matchedChar.id, role: "FEATURED" },
+    });
+  }
 }
 
 async function createEpisodeFromDirectorAction({
@@ -328,14 +493,14 @@ export async function executeDirectorActions(
         where: { id: projectId },
         include: {
           scenes: {
-            include: { shots: true },
+            include: { shots: { orderBy: { shotNumber: "asc" } } },
             orderBy: { sceneNumber: "asc" },
           },
           storyArtifacts: {
             where: { artifactType: "SCREENPLAY" },
             include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
           },
-          productionAssets: { where: { assetType: "CHARACTER" } },
+          productionAssets: true,
           series: true,
         },
       })
@@ -403,6 +568,77 @@ export async function executeDirectorActions(
         type: "IMPORT_CINEMA_STORYBOARD",
         episodeTitle: imp.title,
         details: `Imported Master Storyboard onto "${imp.title}" (${imp.chaptersCount} scenes, ${imp.shotsCount} shots, ${imp.assetsCount} Continuity Bible assets)`,
+      });
+      continue;
+    }
+
+    if (act.type === "IMPORT_CLIP_PROMPTS") {
+      const targetProjId = act.targetProjectId || project?.id;
+      if (!targetProjId) continue;
+
+      const entries =
+        act.parsedClips && act.parsedClips.length > 0
+          ? act.parsedClips
+          : act.rawClipPack
+          ? parseClipPromptPack({ rawText: act.rawClipPack })
+          : [];
+
+      if (entries.length === 0) continue;
+
+      const merged = await mergeClipPromptPackIntoProject({
+        projectId: targetProjId,
+        entries,
+      });
+
+      executed.push({
+        type: "IMPORT_CLIP_PROMPTS",
+        details: `Merged ${merged.updatedCount + merged.createdCount} clip prompt(s) (${merged.matchedBeats.slice(0, 6).join(", ")}${merged.matchedBeats.length > 6 ? "..." : ""}) with full dialogue & Video I2V prompts`,
+      });
+      continue;
+    }
+
+    if (act.type === "UPDATE_PROJECT_SETTINGS") {
+      const targetProjId = act.targetProjectId || project?.id;
+      const effectiveOwnerId = ownerId || project?.ownerId;
+      if (!targetProjId || !effectiveOwnerId) continue;
+
+      let nextSeriesId = act.seriesId;
+      let resolvedSeriesTitle = act.channelTitle;
+      if (!nextSeriesId && act.channelTitle) {
+        const seriesList = await prisma.series.findMany({ where: { ownerId: effectiveOwnerId } });
+        const matched = resolveChannelFromText(act.channelTitle, seriesList);
+        if (matched) {
+          nextSeriesId = matched.id;
+          resolvedSeriesTitle = matched.title;
+        }
+      }
+
+      const seriesRecord = nextSeriesId
+        ? await prisma.series.findFirst({ where: { id: nextSeriesId, ownerId: effectiveOwnerId } })
+        : null;
+
+      await prisma.project.update({
+        where: { id: targetProjId },
+        data: {
+          ...(seriesRecord ? { seriesId: seriesRecord.id, workflowModule: seriesRecord.workflowModule || undefined, creativeProfileJson: seriesRecord.creativeProfileJson || undefined } : {}),
+          ...(act.episodeTitle ? { title: act.episodeTitle } : {}),
+          ...(typeof act.episodeNumber === "number" ? { episodeNumber: act.episodeNumber } : {}),
+          ...(act.aspectRatio ? { aspectRatio: act.aspectRatio as any } : {}),
+          ...(act.storyLanguage ? { storyLanguage: act.storyLanguage } : {}),
+          ...(act.visualStyle ? { visualStyle: act.visualStyle as any } : {}),
+          ...(act.dialogueMode ? { dialogueMode: act.dialogueMode as any } : {}),
+        },
+      });
+
+      executed.push({
+        type: "UPDATE_PROJECT_SETTINGS",
+        details: [
+          resolvedSeriesTitle ? `Channel: ${resolvedSeriesTitle}` : "",
+          act.episodeNumber ? `Ep #${act.episodeNumber}` : "",
+          act.episodeTitle ? `Title: "${act.episodeTitle}"` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || "Updated project channel & episode settings",
       });
       continue;
     }
@@ -503,6 +739,7 @@ export async function executeDirectorActions(
         title: act.episodeTitle || "New AI Film Project",
         sourceIdea: act.episodeIdea,
         workflowModuleId: act.workflowModule || "general-cinema",
+        seriesId: act.seriesId,
         visualStyle: act.visualStyle,
         dialogueMode: act.dialogueMode,
         aspectRatio: act.aspectRatio,
@@ -644,7 +881,69 @@ export async function executeDirectorActions(
 
     if (!project || !ctx) continue;
 
-    // 1. Process UPDATE_SCENE actions
+    // 1. Process UPDATE_SHOT actions (per-clip dialogue, prompt, camera & continuity edits)
+    if (act.type === "UPDATE_SHOT") {
+      let targetScene: any;
+      let targetShot: any;
+
+      if (act.beatCode) {
+        const prefixRe = new RegExp(`^\\s*${act.beatCode.replace(".", "\\.")}(?:\\s|\\(|$)`);
+        for (const sc of project.scenes) {
+          const found = sc.shots.find((sh: any) => prefixRe.test(sh.actionDescription));
+          if (found) {
+            targetScene = sc;
+            targetShot = found;
+            break;
+          }
+        }
+        if (!targetShot) {
+          const [scNumStr, shNumStr] = act.beatCode.split(".");
+          const scNum = parseInt(scNumStr, 10);
+          const shNum = parseInt(shNumStr, 10);
+          targetScene = project.scenes.find((s: any) => s.sceneNumber === scNum);
+          targetShot = targetScene?.shots.find((sh: any) => sh.shotNumber === shNum);
+        }
+      } else if (act.sceneNumber) {
+        targetScene = project.scenes.find((s: any) => s.sceneNumber === act.sceneNumber);
+        if (targetScene) {
+          targetShot =
+            targetScene.shots.find((sh: any) => sh.shotNumber === (act.shotNumber ?? 1)) ||
+            targetScene.shots[0];
+        }
+      }
+
+      if (targetShot && targetScene) {
+        await recompileSingleShotWithChannelRules({
+          shot: targetShot,
+          scene: targetScene,
+          project,
+          ctx,
+          overrides: {
+            ...(act.actionDescription !== undefined ? { actionDescription: act.actionDescription } : {}),
+            ...(act.dialogue !== undefined ? { dialogue: act.dialogue } : {}),
+            ...(act.voiceover !== undefined ? { voiceover: act.voiceover } : {}),
+            ...(act.audioScript !== undefined ? { audioPrompt: act.audioScript } : {}),
+            ...(act.shotSize !== undefined ? { shotSize: act.shotSize } : {}),
+            ...(act.cameraMovement !== undefined ? { cameraMovement: act.cameraMovement } : {}),
+            ...(act.lighting !== undefined ? { lighting: act.lighting } : {}),
+            ...(act.targetDurationSeconds !== undefined ? { targetDurationSeconds: act.targetDurationSeconds } : {}),
+          },
+        });
+
+        const label =
+          act.beatCode || `${targetScene.sceneNumber}.${targetShot.shotNumber}`;
+        executed.push({
+          type: "UPDATE_SHOT",
+          sceneNumber: targetScene.sceneNumber,
+          shotNumber: targetShot.shotNumber,
+          beatCode: label,
+          details: `Updated Clip ${label}${act.dialogue !== undefined ? ` dialogue` : ""} and recompiled still + Video (I2V) prompts`,
+        });
+      }
+      continue;
+    }
+
+    // 2. Process UPDATE_SCENE actions
     if (act.type === "UPDATE_SCENE" && act.sceneNumber) {
       const scene = project.scenes.find((s) => s.sceneNumber === act.sceneNumber);
       if (scene) {
@@ -660,27 +959,18 @@ export async function executeDirectorActions(
         });
 
         for (const shot of scene.shots) {
-          const compiled = compileCinematicPrompt({
-            actionDescription: newAction,
-            aspectRatio: project.aspectRatio,
-            visualStyle: project.visualStyle,
-            sourceIdea: project.sourceIdea,
-            genre: project.genre,
-            tone: project.tone,
-            storyLanguage: project.storyLanguage,
-            targetDurationSeconds: shot.targetDurationSeconds,
-            audioPrompt: act.audioScript,
-            ...ctx,
-          });
-
-          await prisma.shot.update({
-            where: { id: shot.id },
-            data: {
-              ...(ctx.lighting ? { lighting: ctx.lighting } : {}),
-              actionDescription: newAction,
-              imagePrompt: compiled.fluxStillPrompt,
-              videoPrompt: compiled.googleFlowPrompt,
-              negativeConstraints: compiled.universalNegativePrompt,
+          await recompileSingleShotWithChannelRules({
+            shot,
+            scene: { ...scene, heading: newHeading, actionSummary: newAction },
+            project,
+            ctx,
+            overrides: {
+              ...(act.actionDescription && scene.shots.length === 1
+                ? { actionDescription: act.actionDescription }
+                : {}),
+              ...(act.dialogue !== undefined ? { dialogue: act.dialogue } : {}),
+              ...(act.voiceover !== undefined ? { voiceover: act.voiceover } : {}),
+              ...(act.audioScript !== undefined ? { audioPrompt: act.audioScript } : {}),
             },
           });
         }
@@ -786,28 +1076,11 @@ export async function executeDirectorActions(
         }
 
         for (const shot of sc.shots) {
-          const compiled = compileCinematicPrompt({
-            actionDescription: shot.actionDescription,
-            shotSize: shot.shotSize,
-            cameraMovement: shot.cameraMovement,
-            aspectRatio: project.aspectRatio,
-            visualStyle: project.visualStyle,
-            sourceIdea: project.sourceIdea,
-            genre: project.genre,
-            tone: project.tone,
-            storyLanguage: project.storyLanguage,
-            targetDurationSeconds: shot.targetDurationSeconds,
-            ...ctx,
-          });
-
-          await prisma.shot.update({
-            where: { id: shot.id },
-            data: {
-              ...(ctx.lighting ? { lighting: ctx.lighting } : {}),
-              imagePrompt: compiled.fluxStillPrompt,
-              videoPrompt: compiled.googleFlowPrompt,
-              negativeConstraints: compiled.universalNegativePrompt,
-            },
+          await recompileSingleShotWithChannelRules({
+            shot,
+            scene: sc,
+            project,
+            ctx,
           });
         }
       }
@@ -1227,12 +1500,23 @@ export async function handleDirectorChat({
     getSeriesContextCatalog(ownerId),
   ]);
 
-  const { savedMeta: savedAttachments, providerInputs: providerAttachments } =
-    await saveDirectorChatAttachments({
-      threadId: thread.id,
-      attachments: attachments ?? [],
-    });
+  const {
+    savedMeta: savedAttachments,
+    providerInputs: providerAttachments,
+    extractedDocuments,
+  } = await saveDirectorChatAttachments({
+    threadId: thread.id,
+    attachments: attachments ?? [],
+  });
   const hasAttachments = providerAttachments.length > 0;
+  const hasDocuments = extractedDocuments.length > 0;
+  const allZipEntries = extractedDocuments.flatMap((d) => d.zipEntries);
+  const combinedDocumentText = extractedDocuments
+    .map((d) => `=== DOCUMENT: ${d.filename} ===\n${d.extractedText}`)
+    .join("\n\n");
+  const effectiveCombinedText = [userMessage, combinedDocumentText]
+    .filter(Boolean)
+    .join("\n\n");
 
   // Load recent messages from this persistent thread (rolling long-term memory is on thread.memorySummary)
   const allFormatted = await loadFormattedThreadMessages(thread.id);
@@ -1255,7 +1539,7 @@ export async function handleDirectorChat({
       where: { id: projectId },
       include: {
         scenes: {
-          include: { shots: true },
+          include: { shots: { orderBy: { shotNumber: "asc" } } },
           orderBy: { sceneNumber: "asc" },
         },
         series: {
@@ -1360,17 +1644,38 @@ export async function handleDirectorChat({
         aiReply = `Explicit confirmation is required before running **${reqPaid.providerLabel} (${reqPaid.modelId})** (${reqPaid.estimatedCostNote}). Click **Confirm Paid Generation** or reply **"Confirmed"** to proceed.`;
       }
     } else if (
-      planToCreate.rawStoryboard &&
+      (planToCreate.rawStoryboard || planToCreate.rawClipPack || (planToCreate.parsedClips && planToCreate.parsedClips.length > 0)) &&
       (planToCreate.targetProjectId || activeProject?.id)
     ) {
-      const impTitle = planToCreate.title || activeProject?.title || "Master Storyboard";
-      proposedActions.push({
-        type: "IMPORT_CINEMA_STORYBOARD",
-        targetProjectId: planToCreate.targetProjectId || activeProject?.id,
-        episodeTitle: impTitle,
-        rawStoryboard: planToCreate.rawStoryboard,
-      });
-      aiReply = `Approved! I imported your full Master Storyboard into **${impTitle}** (${planToCreate.sceneCount ?? ""} scenes, preserving every visual beat, Continuity Bible asset, and Tamil/English dialogue without altering your genre)!`;
+      const targetProjId = planToCreate.targetProjectId || activeProject?.id;
+      const impTitle = planToCreate.title || activeProject?.title || "Episode";
+      if (planToCreate.seriesId || planToCreate.channelTitle || planToCreate.episodeNumber) {
+        proposedActions.push({
+          type: "UPDATE_PROJECT_SETTINGS",
+          targetProjectId: targetProjId,
+          seriesId: planToCreate.seriesId,
+          channelTitle: planToCreate.channelTitle,
+          episodeTitle: impTitle,
+          episodeNumber: planToCreate.episodeNumber,
+        });
+      }
+      if (planToCreate.rawStoryboard) {
+        proposedActions.push({
+          type: "IMPORT_CINEMA_STORYBOARD",
+          targetProjectId: targetProjId,
+          episodeTitle: impTitle,
+          rawStoryboard: planToCreate.rawStoryboard,
+        });
+      }
+      if (planToCreate.rawClipPack || (planToCreate.parsedClips && planToCreate.parsedClips.length > 0)) {
+        proposedActions.push({
+          type: "IMPORT_CLIP_PROMPTS",
+          targetProjectId: targetProjId,
+          rawClipPack: planToCreate.rawClipPack,
+          parsedClips: planToCreate.parsedClips,
+        });
+      }
+      aiReply = `Approved! Updated **${impTitle}** cleanly with all storyboard beats, Tamil/English dialogue, and Video (I2V) prompts.`;
     } else if (
       planToCreate.mode === "CREATE_PROJECT" ||
       (planToCreate.workflowModule && planToCreate.workflowModule !== "inedible-kitchen")
@@ -1398,13 +1703,15 @@ export async function handleDirectorChat({
           episodeTitle: planToCreate.title,
           episodeIdea: planToCreate.sourceIdea,
           workflowModule: wfId,
+          seriesId: planToCreate.seriesId,
+          channelTitle: planToCreate.channelTitle,
           visualStyle: planToCreate.visualStyle,
           dialogueMode: planToCreate.dialogueMode,
           aspectRatio: planToCreate.aspectRatio,
           storyLanguage: planToCreate.storyLanguage,
           targetRuntime: planToCreate.targetRuntime,
         });
-        aiReply = `Approved! I created **${planToCreate.title}** on **${wfId}** and coordinated its screenplay, Production Bible, and Storyboard prompts. Click below to open it!`;
+        aiReply = `Approved! I created **${planToCreate.title}** on **${wfId}**${planToCreate.channelTitle ? ` under **${planToCreate.channelTitle}**` : ""} and coordinated its screenplay, Production Bible, and Storyboard prompts. Click below to open it!`;
       }
     } else if (resolvedScope === "PROJECT" && activeProject && activeWorkflowId !== "inedible-kitchen") {
       proposedActions.push({
@@ -1542,49 +1849,155 @@ export async function handleDirectorChat({
     resolvedScope === "PROJECT" &&
     activeProject &&
     activeWorkflowId !== "inedible-kitchen" &&
-    hasMasterStoryboardStructure(userMessage)
+    (hasMasterStoryboardStructure(effectiveCombinedText) ||
+      hasClipPromptPackStructure(effectiveCombinedText, allZipEntries))
   ) {
-    const parsedSb = parseMasterStoryboardText(userMessage, activeProject.title);
-    const totalBeats = parsedSb.chapters.reduce((sum, ch) => sum + ch.beats.length, 0);
-    const charList = parsedSb.assets.map((a) => `**${a.name}** (${a.assetType})`).join(", ");
-    const chapterSummary = parsedSb.chapters
-      .map((ch) => `- **Scene ${ch.chapterNumber} (${ch.title}):** ${ch.beats.length} shots (${ch.timeOfDay})`)
-      .join("\n");
+    const storyboardCandidate =
+      extractedDocuments.find((d) => hasMasterStoryboardStructure(d.extractedText))?.extractedText ||
+      (hasMasterStoryboardStructure(userMessage) ? userMessage : "");
+    const hasStoryboard = Boolean(storyboardCandidate);
+    const parsedSb = hasStoryboard
+      ? parseMasterStoryboardText(storyboardCandidate, activeProject.title)
+      : null;
 
-    const wantsImmediateApply = /\b(?:apply|import|use this|save|update storyboard)\b/i.test(lowerMsg) && !/\?$/.test(userMessage.trim());
+    const parsedClips = hasClipPromptPackStructure(effectiveCombinedText, allZipEntries)
+      ? parseClipPromptPack({ rawText: effectiveCombinedText, zipEntries: allZipEntries })
+      : [];
+    const hasClips = parsedClips.length > 0;
+
+    const matchedChannel = resolveChannelFromText(
+      `${userMessage} ${storyboardCandidate}`,
+      catalog.channels
+    );
+    const epMatch = userMessage.match(/\b(?:episode|ep)\s*#?\s*(\d+)\b/i);
+    const requestedEpNum = epMatch ? parseInt(epMatch[1], 10) : activeProject.episodeNumber ?? 1;
+
+    const totalBeats = parsedSb ? parsedSb.chapters.reduce((sum, ch) => sum + ch.beats.length, 0) : 0;
+    const charList = parsedSb ? parsedSb.assets.map((a) => `**${a.name}** (${a.assetType})`).join(", ") : "";
+    const chapterSummary = parsedSb
+      ? parsedSb.chapters
+          .map((ch) => `- **Scene ${ch.chapterNumber} (${ch.title}):** ${ch.beats.length} shots (${ch.timeOfDay})`)
+          .join("\n")
+      : "";
+
+    const wantsImmediateApply =
+      /\b(?:apply|import|use this|save|update storyboard|complete|finish|merge|load)\b/i.test(lowerMsg) &&
+      !/\?$/.test(userMessage.trim());
 
     if (wantsImmediateApply) {
-      proposedActions.push({
-        type: "IMPORT_CINEMA_STORYBOARD",
-        targetProjectId: activeProject.id,
-        episodeTitle: parsedSb.title || activeProject.title,
-        rawStoryboard: userMessage,
-      });
-      aiReply = `Imported your **${parsedSb.title || activeProject.title}** Master Storyboard cleanly on **${activeWorkflow?.module.displayName || "General Cinema"}** (${parsedSb.storyLanguage || activeProject.storyLanguage} · ${parsedSb.aspectRatio || activeProject.aspectRatio}):\n\n${chapterSummary}\n\n**Total:** ${parsedSb.chapters.length} Scenes · ${totalBeats} Shots · ${parsedSb.assets.length} Continuity Bible Assets (${charList}). Every beat, Tamil/English dialogue, and visual note is preserved with zero cooking/ASMR contamination!`;
+      if (matchedChannel || epMatch) {
+        proposedActions.push({
+          type: "UPDATE_PROJECT_SETTINGS",
+          targetProjectId: activeProject.id,
+          ...(matchedChannel ? { seriesId: matchedChannel.id, channelTitle: matchedChannel.title } : {}),
+          ...(epMatch ? { episodeNumber: requestedEpNum } : {}),
+          ...(parsedSb?.title ? { episodeTitle: `Episode ${requestedEpNum}: ${parsedSb.title}` } : {}),
+        });
+      }
+      if (hasStoryboard) {
+        proposedActions.push({
+          type: "IMPORT_CINEMA_STORYBOARD",
+          targetProjectId: activeProject.id,
+          episodeTitle: parsedSb?.title ? `Episode ${requestedEpNum}: ${parsedSb.title}` : activeProject.title,
+          rawStoryboard: storyboardCandidate,
+        });
+      }
+      if (hasClips) {
+        proposedActions.push({
+          type: "IMPORT_CLIP_PROMPTS",
+          targetProjectId: activeProject.id,
+          parsedClips,
+        });
+      }
+
+      const parts: string[] = [];
+      if (hasStoryboard && parsedSb) {
+        parts.push(
+          `**Storyboard Imported:** ${parsedSb.chapters.length} Scenes · ${totalBeats} Shots · ${parsedSb.assets.length} Continuity Bible Assets (${charList})\n\n${chapterSummary}`
+        );
+      }
+      if (hasClips) {
+        parts.push(
+          `**Clip Prompt Pack Merged:** ${parsedClips.length} finalized clips (${parsedClips.map((c) => c.beatCode).join(", ")}) with full Tamil spoken dialogue and Video (I2V) prompts.`
+        );
+      }
+      aiReply = `Done! Updated **${activeProject.title}** on **${matchedChannel?.title || activeWorkflow?.module.displayName || "General Cinema"}**:\n\n${parts.join("\n\n")}`;
     } else {
       proposedEpisodePlan = {
-        episodeNumber: activeProject.episodeNumber ?? 1,
-        title: parsedSb.title || activeProject.title,
-        sourceIdea: parsedSb.overview || activeProject.sourceIdea,
-        dishName: `${activeWorkflow?.module.displayName || "General Cinema"} (${parsedSb.chapters.length} Scenes · ${totalBeats} Shots)`,
-        targetRuntime: Math.max(8, totalBeats * 8),
-        sceneCount: parsedSb.chapters.length,
+        episodeNumber: requestedEpNum,
+        title: parsedSb?.title ? `Episode ${requestedEpNum}: ${parsedSb.title}` : activeProject.title,
+        sourceIdea: parsedSb?.overview || activeProject.sourceIdea,
+        dishName: [
+          parsedSb ? `${parsedSb.chapters.length} Scenes · ${totalBeats} Shots` : "",
+          hasClips ? `${parsedClips.length} Clip Prompts (${parsedClips[0].beatCode}–${parsedClips[parsedClips.length - 1].beatCode})` : "",
+        ]
+          .filter(Boolean)
+          .join(" + "),
+        targetRuntime: Math.max(8, (totalBeats || parsedClips.length) * 8),
+        sceneCount: parsedSb?.chapters.length || activeProject.scenes.length || 6,
         mode: "REVISE_CURRENT",
         targetProjectId: activeProject.id,
+        seriesId: matchedChannel?.id,
+        channelTitle: matchedChannel?.title,
         workflowModule: activeWorkflowId,
         visualStyle: activeProject.visualStyle,
         dialogueMode: "DIALOGUE",
-        aspectRatio: parsedSb.aspectRatio || activeProject.aspectRatio,
-        storyLanguage: parsedSb.storyLanguage || activeProject.storyLanguage,
-        rawStoryboard: userMessage,
+        aspectRatio: parsedSb?.aspectRatio || activeProject.aspectRatio,
+        storyLanguage: parsedSb?.storyLanguage || activeProject.storyLanguage,
+        ...(hasStoryboard ? { rawStoryboard: storyboardCandidate } : {}),
+        ...(hasClips ? { parsedClips } : {}),
       };
       proposedActions.push({
         type: "PROPOSE_EPISODE",
         proposedEpisodePlan,
-        details: `Ready to import Master Storyboard: ${parsedSb.chapters.length} scenes, ${totalBeats} shots, ${parsedSb.assets.length} Continuity Bible assets`,
+        details: `Ready to apply ${hasStoryboard ? `${totalBeats} storyboard beats` : ""}${hasStoryboard && hasClips ? " + " : ""}${hasClips ? `${parsedClips.length} clip prompts` : ""}`,
       });
-      aiReply = `I read your complete **${parsedSb.title || activeProject.title}** Master Storyboard (${parsedSb.storyLanguage || activeProject.storyLanguage} · ${activeWorkflow?.module.displayName || "General Cinema"}) — **zero cooking/ASMR templates will be used**:\n\n${chapterSummary}\n\n**Continuity Bible Extracted (${parsedSb.assets.length} assets):** ${charList}\n\nClick **Approve & Update** below (or reply **"Approved"**) to import all **${parsedSb.chapters.length} scenes and ${totalBeats} shots** with exact Tamil dialogue and photorealistic cinema prompts onto your Storyboard!`;
+      aiReply = `I extracted your upload (${[hasStoryboard ? `Master Storyboard: ${parsedSb?.chapters.length} scenes / ${totalBeats} shots` : "", hasClips ? `Prompt Pack: ${parsedClips.length} clips (${parsedClips[0].beatCode}..${parsedClips[parsedClips.length - 1].beatCode})` : ""].filter(Boolean).join(" & ")})${matchedChannel ? ` for channel **${matchedChannel.title}**` : ""}.\n\nClick **Approve & Update Storyboard** below (or reply **"Approved"**) to apply everything cleanly!`;
     }
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
+    activeWorkflowId !== "inedible-kitchen" &&
+    !isQuestionOrComplaint &&
+    /\b(?:clip|shot|beat)\s*(\d{1,2}\.\d{1,2})\b/i.test(userMessage) &&
+    /[“"][^"]{2,400}[”"]/.test(userMessage) &&
+    !hasDocuments
+  ) {
+    const clipMatch = userMessage.match(/\b(?:clip|shot|beat)\s*(\d{1,2}\.\d{1,2})\b/i);
+    const beatCode = clipMatch![1];
+    const quoteMatch = userMessage.replace(/[“”]/g, '"').match(/"([^"]{2,400})"/);
+    const speakerHintMatch = userMessage.match(/\b(?:for|by|speaker)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/);
+    const formattedNewDlg = speakerHintMatch
+      ? `${speakerHintMatch[1]}, on camera: "${quoteMatch![1]}"`
+      : quoteMatch![1];
+    proposedActions.push({
+      type: "UPDATE_SHOT",
+      beatCode,
+      dialogue: formattedNewDlg,
+    });
+    aiReply = `Updated **Clip ${beatCode}** spoken dialogue to \`${formattedNewDlg}\` and recompiled both Still and **2. Google Flow Video (I2V)** prompts cleanly.`;
+  } else if (
+    !hasAttachments &&
+    resolvedScope === "PROJECT" &&
+    activeProject &&
+    !isQuestionOrComplaint &&
+    /\b(?:link|assign|move|switch|connect|set)\b/i.test(lowerMsg) &&
+    Boolean(resolveChannelFromText(userMessage, catalog.channels)) &&
+    !hasDocuments
+  ) {
+    const matchedCh = resolveChannelFromText(userMessage, catalog.channels)!;
+    const epMatch = userMessage.match(/\b(?:episode|ep)\s*#?\s*(\d+)\b/i);
+    const nextEpNum = epMatch ? parseInt(epMatch[1], 10) : undefined;
+    proposedActions.push({
+      type: "UPDATE_PROJECT_SETTINGS",
+      targetProjectId: activeProject.id,
+      seriesId: matchedCh.id,
+      channelTitle: matchedCh.title,
+      ...(nextEpNum ? { episodeNumber: nextEpNum } : {}),
+    });
+    proposedActions.push({ type: "RECOMPILE_PROMPTS" });
+    aiReply = `Linked **${activeProject.title}** to YouTube channel **${matchedCh.title}**${nextEpNum ? ` (Episode ${nextEpNum})` : ""} and recompiled all prompts using its channel rules!`;
   } else if (
     !hasAttachments &&
     resolvedScope === "PROJECT" &&
@@ -1635,7 +2048,10 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
     /\bprompts?\b/i.test(lowerMsg)
   ) {
     proposedActions.push({ type: "RECOMPILE_PROMPTS" });
-    aiReply = `I recompiled all cinematic prompts across all ${activeProject.scenes.length} scenes of "${activeProject.title}" with high-gain -1dB ASMR audio directives.`;
+    aiReply =
+      activeWorkflowId === "inedible-kitchen"
+        ? `I recompiled all cinematic prompts across all ${activeProject.scenes.length} scenes of "${activeProject.title}" with high-gain -1dB ASMR audio directives.`
+        : `I recompiled all image and **2. Google Flow Video (I2V)** prompts across all ${activeProject.scenes.length} scenes of "${activeProject.title}" with your channel rules and spoken dialogue intact.`;
   } else if (
     !hasAttachments &&
     resolvedScope === "PROJECT" &&
@@ -1745,7 +2161,7 @@ IN-EPISODE EDITING RULE: You are INSIDE Episode ${
               }. If the user wants to alter ingredients, cooking steps, comparison table, or runtime for THIS episode, propose the revised table/dish in "proposedEpisodePlan" with episodeNumber: ${
                 activeProject.episodeNumber ?? 1
               } (it will update THIS episode in-place without creating a duplicate!), OR use UPDATE_SCENE actions for targeted single-scene changes.`
-            : `Active Cinema Project Focus: "${activeProject.title}"
+            : `Active Cinema Project Focus: "${activeProject.title}" (Episode ${activeProject.episodeNumber ?? 1}, Channel: ${activeProject.series?.title || "Unassigned"})
 Workflow: ${activeWorkflow?.module.displayName ?? "General Cinema"} (${activeWorkflowId})
 Visual Style: ${activeProject.visualStyle}
 Genre: ${activeProject.genre || "Cinematic Narrative"}
@@ -1754,28 +2170,39 @@ Dialogue Mode: ${activeProject.dialogueMode}
 Language: ${activeProject.storyLanguage}
 Aspect Ratio: ${activeProject.aspectRatio}
 Source Idea: ${activeProject.sourceIdea}
-Active Scenes:
+Available User Channels:
+${catalog.channels.map((c) => `- ${c.title} (${c.slug}): ${c.workflowModule}, ${c.visualStyle}, ${c.storyLanguage}, ${c.aspectRatio}`).join("\n") || "(none)"}
+Active Scenes & Clips:
 ${activeProject.scenes
-  .map((s: any) => `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 400)}`)
+  .map((s: any) => {
+    const clipLines = (s.shots || [])
+      .map((sh: any) => {
+        const meta = parseShotNegativeMeta(sh.negativeConstraints);
+        return `  * Shot ${s.sceneNumber}.${sh.shotNumber}: ${sh.actionDescription.slice(0, 120)}${meta.dialogue ? ` | Dialogue: ${meta.dialogue.slice(0, 120)}` : ""}`;
+      })
+      .join("\n");
+    return `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 200)}\n${clipLines}`;
+  })
   .join("\n") || "(none yet)"}`
           : `Scope: STUDIO PLANNING (Channel-wide brainstorming & new episode architecture — do NOT confuse past episodes with the new episode being planned!)`;
 
       const systemPrompt =
         resolvedScope === "PROJECT" && activeProject && !isInedibleProjectContext
-          ? `You are a collaborative, multi-genre AI Film Director Co-Pilot inside FrameForge Studio.
+          ? `You are a collaborative, multi-genre AI Film Director Co-Pilot inside FrameForge Studio with full live control over scenes, individual clips, spoken dialogue, and channel settings.
 ${projectContextBlock}
 
 ${memoryBlock}${
               hasAttachments
                 ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
 - Inspect every visual detail of the attached image(s) carefully (characters, framing, continuity, dialogue, lighting, UI layout/errors).
-- Explain clearly what you observe and propose targeted "UPDATE_SCENE" actions if edits are requested.\n\n`
+- Explain clearly what you observe and propose targeted "UPDATE_SHOT" or "UPDATE_SCENE" actions if edits are requested.\n\n`
                 : ""
             }CRITICAL RULES FOR NON-COOKING CINEMA PROJECTS:
-1. Respect this project's exact genre (${activeProject.genre || "Cinema"}), visualStyle (${activeProject.visualStyle}), language (${activeProject.storyLanguage}), and dialogueMode (${activeProject.dialogueMode}).
+1. Respect this project's exact channel (${activeProject.series?.title || "General"}), genre (${activeProject.genre || "Cinema"}), visualStyle (${activeProject.visualStyle}), language (${activeProject.storyLanguage}), and dialogueMode (${activeProject.dialogueMode}).
 2. STRICTLY NEVER inject cooking kitchens, cutting boards, cleavers, comparison tables, dishes, ASMR food tropes, or "The Shadow Alchemist" into this project.
-3. NEVER auto-create a project or mutate scenes without creator confirmation.
-4. For targeted changes on existing scenes, return "UPDATE_SCENE" actions matching the scene numbers cleanly, preserving authentic dialogue and languages (including Tamil if present).
+3. For individual clip requests (dialogue change, camera/motion change, shot size, or beat adjustment), ALWAYS use "UPDATE_SHOT" with exact "beatCode" (e.g. "2.8", "6.2") or "sceneNumber" + "shotNumber" so only that clip changes without overwriting sibling clips! Preserve exact Tamil dialogue and explicit speaker labels (e.g. 'Selvam, on camera: "..."').
+4. For channel linking, episode title, or episode number requests, return "UPDATE_PROJECT_SETTINGS".
+5. NEVER auto-create a new project without creator confirmation.
 
 Recent Chat History (${recentMessages.length} turns):
 ${historySummary || "(none)"}
@@ -1791,7 +2218,7 @@ Return valid JSON:
     "targetRuntime": number,
     "sceneCount": number
   } | null,
-  "actions": [{ "type": "UPDATE_SCENE" | "RECOMPILE_PROMPTS", "sceneNumber": number, "heading": string, "actionDescription": string, "audioScript": string }]
+  "actions": [{ "type": "UPDATE_SHOT" | "UPDATE_SCENE" | "RECOMPILE_PROMPTS" | "UPDATE_PROJECT_SETTINGS", "beatCode": string, "sceneNumber": number, "shotNumber": number, "heading": string, "actionDescription": string, "dialogue": string, "voiceover": string, "audioScript": string, "shotSize": string, "cameraMovement": string, "channelTitle": string, "episodeTitle": string, "episodeNumber": number }]
 }`
           : `You are a collaborative, creative AI Film Director Co-Pilot inside FrameForge Studio.
 ${projectContextBlock}
@@ -1878,7 +2305,12 @@ Return valid JSON:
           .array(
             z.object({
               type: z.string(),
+              beatCode: z.string().nullish().transform((v) => v ?? undefined),
               sceneNumber: z.coerce
+                .number()
+                .nullish()
+                .transform((v) => (v && v > 0 ? v : undefined)),
+              shotNumber: z.coerce
                 .number()
                 .nullish()
                 .transform((v) => (v && v > 0 ? v : undefined)),
@@ -1888,7 +2320,18 @@ Return valid JSON:
                 .transform((v) => v ?? undefined),
               actionDescription: z.string().nullish().transform((v) => v ?? undefined),
               heading: z.string().nullish().transform((v) => v ?? undefined),
+              dialogue: z.string().nullish().transform((v) => v ?? undefined),
+              voiceover: z.string().nullish().transform((v) => v ?? undefined),
               audioScript: z.string().nullish().transform((v) => v ?? undefined),
+              shotSize: z.string().nullish().transform((v) => v ?? undefined),
+              cameraMovement: z.string().nullish().transform((v) => v ?? undefined),
+              lighting: z.string().nullish().transform((v) => v ?? undefined),
+              channelTitle: z.string().nullish().transform((v) => v ?? undefined),
+              episodeTitle: z.string().nullish().transform((v) => v ?? undefined),
+              episodeNumber: z.coerce
+                .number()
+                .nullish()
+                .transform((v) => (v && v > 0 ? v : undefined)),
               propDescription: z.string().nullish().transform((v) => v ?? undefined),
             })
           )
@@ -1901,7 +2344,9 @@ Return valid JSON:
       const res = await Promise.race([
         provider.generateStructured({
           systemPrompt,
-          userPrompt: userMessage,
+          userPrompt: combinedDocumentText
+            ? `${userMessage}\n\n[Attached Documents Content (Excerpt)]:\n${combinedDocumentText.slice(0, 24000)}`
+            : userMessage,
           schema: ResponseSchema,
           modelId,
           attachments: hasAttachments ? providerAttachments : undefined,
@@ -1918,8 +2363,10 @@ Return valid JSON:
 
       if (res?.data) {
         const VALID_INLINE_ACTIONS = new Set([
+          "UPDATE_SHOT",
           "UPDATE_SCENE",
           "RECOMPILE_PROMPTS",
+          "UPDATE_PROJECT_SETTINGS",
           "AUDIT_QC",
           "ALIGN_PROP_CONTINUITY",
         ]);
@@ -2093,7 +2540,17 @@ Return valid JSON:
           ) || (resolvedScope === "PROJECT" && activeWorkflowId === "inedible-kitchen");
 
         if (!explicitInedibleOrSeries && inferredWf !== "inedible-kitchen") {
+          const matchedCh = resolveChannelFromText(userMessage, catalog.channels);
           const { reply, proposal } = buildHeuristicProjectProposal(userMessage, inferredWf);
+          if (matchedCh) {
+            proposal.seriesId = matchedCh.id;
+            proposal.channelTitle = matchedCh.title;
+            proposal.workflowModule = matchedCh.workflowModule || proposal.workflowModule;
+            proposal.visualStyle = matchedCh.visualStyle || proposal.visualStyle;
+            proposal.dialogueMode = matchedCh.dialogueMode || proposal.dialogueMode;
+            proposal.aspectRatio = matchedCh.aspectRatio || proposal.aspectRatio;
+            proposal.storyLanguage = matchedCh.storyLanguage || proposal.storyLanguage;
+          }
           aiReply = reply;
           proposedEpisodePlan = proposal;
           proposedActions.push({

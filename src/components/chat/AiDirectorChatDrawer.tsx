@@ -19,6 +19,7 @@ import {
   History,
   Trash2,
   Paperclip,
+  FileText,
 } from "lucide-react";
 import { FormattedChatContent } from "./FormattedChatContent";
 
@@ -28,6 +29,7 @@ interface ChatAttachment {
   filename: string;
   base64Data?: string;
   previewUrl?: string;
+  kind?: "IMAGE" | "DOCUMENT";
 }
 
 interface ThreadSummary {
@@ -163,41 +165,63 @@ export function AiDirectorChatDrawer({
   const threadStorageKey = `ai-director-thread:${projectId || "studio"}`;
   const chatEndpointBase = projectId ? `/api/projects/${projectId}/chat` : "/api/chat";
 
-  const addImageFiles = useCallback(async (files: FileList | File[]) => {
-    const fileArr = Array.from(files).filter((f) =>
-      ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"].includes(
-        f.type.toLowerCase()
-      )
-    );
+  const addAttachmentFiles = useCallback(async (files: FileList | File[]) => {
+    const allowedDocExts = [".docx", ".zip", ".txt", ".md", ".csv", ".json"];
+    const allowedImageMimes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];
+
+    const fileArr = Array.from(files).filter((f) => {
+      const lowerName = (f.name || "").toLowerCase();
+      const lowerType = (f.type || "").toLowerCase();
+      return (
+        allowedImageMimes.includes(lowerType) ||
+        allowedDocExts.some((ext) => lowerName.endsWith(ext)) ||
+        lowerType.includes("wordprocessingml") ||
+        lowerType.includes("zip") ||
+        lowerType.startsWith("text/")
+      );
+    });
     if (fileArr.length === 0) {
-      setError("Please attach a valid image file (PNG, JPEG, WEBP, or GIF).");
+      setError("Please attach a valid image (PNG/JPEG/WEBP/GIF) or script file (.docx, .zip, .txt, .md).");
       return;
     }
 
     const prepared: ChatAttachment[] = [];
-    for (const file of fileArr.slice(0, 3)) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError(`"${file.name}" is larger than 5 MB. Please resize or compress it.`);
+    for (const file of fileArr.slice(0, 5)) {
+      const lowerName = (file.name || "").toLowerCase();
+      const lowerType = (file.type || "").toLowerCase();
+      const isImg = allowedImageMimes.includes(lowerType);
+      const maxSize = isImg ? 5 * 1024 * 1024 : 15 * 1024 * 1024;
+
+      if (file.size > maxSize) {
+        setError(`"${file.name}" exceeds the ${isImg ? "5 MB" : "15 MB"} limit. Please upload a smaller file.`);
         continue;
       }
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("Failed to read attached image"));
+        reader.onerror = () => reject(new Error("Failed to read attached file"));
         reader.readAsDataURL(file);
       });
-      const base64Data = dataUrl.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "");
+      const base64Data = dataUrl.replace(/^data:[^;]*;base64,/i, "");
+      const inferredMime =
+        file.type ||
+        (lowerName.endsWith(".docx")
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : lowerName.endsWith(".zip")
+          ? "application/zip"
+          : "text/plain");
       prepared.push({
-        filename: file.name || "screenshot.png",
-        mimeType: file.type === "image/jpg" ? "image/jpeg" : file.type,
+        filename: file.name || (isImg ? "screenshot.png" : "document.txt"),
+        mimeType: inferredMime === "image/jpg" ? "image/jpeg" : inferredMime,
         base64Data,
-        previewUrl: dataUrl,
+        previewUrl: isImg ? dataUrl : undefined,
+        kind: isImg ? "IMAGE" : "DOCUMENT",
       });
     }
 
     if (prepared.length > 0) {
       setError(null);
-      setPendingAttachments((prev) => [...prev, ...prepared].slice(0, 3));
+      setPendingAttachments((prev) => [...prev, ...prepared].slice(0, 5));
     }
   }, []);
 
@@ -216,12 +240,12 @@ export function AiDirectorChatDrawer({
       }
       if (imageFiles.length > 0) {
         e.preventDefault();
-        void addImageFiles(imageFiles);
+        void addAttachmentFiles(imageFiles);
       }
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [isOpen, addImageFiles]);
+  }, [isOpen, addAttachmentFiles]);
 
   const clampWidth = useCallback((w: number) => {
     const maxAllowed = typeof window !== "undefined" ? Math.max(540, window.innerWidth - 32) : 1280;
@@ -462,8 +486,12 @@ export function AiDirectorChatDrawer({
     const rawText = (textToSend || inputText).trim();
     if ((!rawText && attachmentsToSend.length === 0) || loading) return;
 
+    const hasAttachedDocs = attachmentsToSend.some((a) => a.kind === "DOCUMENT");
     const text =
-      rawText || "Please inspect this attached screenshot and advise how to fix it.";
+      rawText ||
+      (hasAttachedDocs
+        ? "Apply this attached storyboard / prompt pack to this project cleanly."
+        : "Please inspect this attached screenshot and advise how to fix it.");
 
     if (!textToSend) {
       setInputText("");
@@ -482,7 +510,7 @@ export function AiDirectorChatDrawer({
     setLoading(true);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55_000);
+    const timeoutId = setTimeout(() => controller.abort(), 90_000);
 
     try {
       const res = await fetch(chatEndpointBase, {
@@ -527,7 +555,14 @@ export function AiDirectorChatDrawer({
       const actionsTaken: ActionItem[] = Array.isArray(payload.actionsTaken) ? payload.actionsTaken : [];
 
       const wasApproved = Boolean(
-        payload.createdEpisode || actionsTaken.some((a) => a.type === "REVISE_EPISODE")
+        payload.createdEpisode ||
+          actionsTaken.some(
+            (a) =>
+              a.type === "REVISE_EPISODE" ||
+              a.type === "IMPORT_CINEMA_STORYBOARD" ||
+              a.type === "IMPORT_CLIP_PROMPTS" ||
+              a.type === "ORCHESTRATE_PRODUCTION"
+          )
       );
 
       const aiMsg: ChatMessage = {
@@ -570,9 +605,14 @@ export function AiDirectorChatDrawer({
       const mutatedCurrentProject = actionsTaken.some(
         (a) =>
           a.type === "UPDATE_SCENE" ||
+          a.type === "UPDATE_SHOT" ||
           a.type === "RECOMPILE_PROMPTS" ||
           a.type === "ALIGN_PROP_CONTINUITY" ||
-          a.type === "REVISE_EPISODE"
+          a.type === "REVISE_EPISODE" ||
+          a.type === "IMPORT_CINEMA_STORYBOARD" ||
+          a.type === "IMPORT_CLIP_PROMPTS" ||
+          a.type === "UPDATE_PROJECT_SETTINGS" ||
+          a.type === "ORCHESTRATE_PRODUCTION"
       );
       if (mutatedCurrentProject && typeof window !== "undefined") {
         window.dispatchEvent(
@@ -584,7 +624,7 @@ export function AiDirectorChatDrawer({
       }
     } catch (err: any) {
       if (err?.name === "AbortError") {
-        setError("AI Director timed out after 55s while waiting on the model provider. Please send again.");
+        setError("AI Director timed out after 90s while waiting on the model provider. Please send again.");
       } else {
         setError(err?.message || "Failed to get response");
       }
@@ -611,7 +651,7 @@ export function AiDirectorChatDrawer({
           e.preventDefault();
           setIsDraggingFile(false);
           if (e.dataTransfer?.files?.length) {
-            void addImageFiles(e.dataTransfer.files);
+            void addAttachmentFiles(e.dataTransfer.files);
           }
         }}
         className={`relative bg-slate-900 border-l ${
@@ -769,7 +809,7 @@ export function AiDirectorChatDrawer({
               <h4 className="font-semibold text-sm text-slate-200">Your In-App AI Director is Ready</h4>
               <p className="text-xs text-slate-400 leading-relaxed">
                 {projectId && !isInedibleWorkflow
-                  ? "Ask for screenplay edits, character or visual continuity fixes, prompt compilation, or click Orchestrate Story, Bible & Storyboard."
+                  ? "Paste a full Master Storyboard, attach .docx / .zip prompt files, ask to edit any Clip (e.g. 'Clip 2.8 dialogue'), or link a YouTube Channel."
                   : "Ask for script edits, prop continuity fixes, ASMR QC hook audits, or pitch a new episode or film idea."}
               </p>
             </div>
@@ -795,6 +835,22 @@ export function AiDirectorChatDrawer({
                   {m.attachments && m.attachments.length > 0 && (
                     <div className="mb-2 flex flex-wrap gap-2">
                       {m.attachments.map((att, attIdx) => {
+                        const isDoc =
+                          att.kind === "DOCUMENT" ||
+                          /\.(docx|zip|txt|md|csv|json)$/i.test(att.filename || "") ||
+                          (att.mimeType && !att.mimeType.startsWith("image/"));
+                        if (isDoc) {
+                          return (
+                            <span
+                              key={attIdx}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/30 border border-black/20 text-[11px] font-medium"
+                              title={att.filename}
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate max-w-[180px]">{att.filename}</span>
+                            </span>
+                          );
+                        }
                         const imgSrc = att.url || att.previewUrl;
                         if (!imgSrc) return null;
                         return (
@@ -1060,18 +1116,25 @@ export function AiDirectorChatDrawer({
                   key={idx}
                   className="relative group rounded-lg overflow-hidden border border-amber-500/40 bg-slate-900 p-0.5"
                 >
-                  <img
-                    src={att.previewUrl || att.url}
-                    alt={att.filename}
-                    className="h-14 w-14 object-cover rounded-md"
-                  />
+                  {att.kind === "DOCUMENT" || !att.previewUrl ? (
+                    <div className="h-14 px-3 flex items-center gap-2 text-xs text-amber-200 max-w-[200px]">
+                      <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="truncate">{att.filename}</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={att.previewUrl || att.url}
+                      alt={att.filename}
+                      className="h-14 w-14 object-cover rounded-md"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() =>
                       setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
                     }
                     className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center text-[10px] shadow-md hover:bg-rose-500"
-                    title="Remove screenshot"
+                    title="Remove attachment"
                   >
                     <X className="w-2.5 h-2.5" />
                   </button>
@@ -1083,12 +1146,12 @@ export function AiDirectorChatDrawer({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
+            accept="image/png,image/jpeg,image/webp,image/gif,.docx,.zip,.txt,.md"
             multiple
             className="hidden"
             onChange={(e) => {
               if (e.target.files?.length) {
-                void addImageFiles(e.target.files);
+                void addAttachmentFiles(e.target.files);
               }
               e.target.value = "";
             }}
@@ -1099,29 +1162,35 @@ export function AiDirectorChatDrawer({
               e.preventDefault();
               handleSendMessage();
             }}
-            className="flex items-center gap-2"
+            className="flex items-end gap-2"
           >
             <button
               type="button"
               disabled={loading}
               onClick={() => fileInputRef.current?.click()}
-              title="Attach screenshot or reference image (or press Ctrl+V / drag & drop)"
+              title="Attach image, Word .docx storyboard, or .zip prompt pack (or drag & drop)"
               className="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-amber-300 border border-slate-700/80 disabled:opacity-40 transition shrink-0"
             >
               <Paperclip className="w-4 h-4" />
             </button>
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Ask, paste screenshot (Ctrl+V), or attach image..."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendMessage();
+                }
+              }}
+              placeholder="Paste storyboard/script, edit Clip 2.8 dialogue, or attach .docx / .zip / screenshot..."
               disabled={loading}
-              className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition"
+              className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition resize-none max-h-36 overflow-y-auto"
             />
             <button
               type="submit"
               disabled={loading || (!inputText.trim() && pendingAttachments.length === 0)}
-              className="p-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition font-bold shadow-md shadow-amber-500/10"
+              className="p-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition font-bold shadow-md shadow-amber-500/10 shrink-0"
               title="Send Message"
             >
               <Send className="w-4 h-4" />

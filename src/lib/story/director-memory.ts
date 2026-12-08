@@ -11,6 +11,10 @@ import type {
   ProposedEpisodePlan,
 } from "./chat-director";
 import { TransformationDesignSchema } from "@/lib/workflows/inedible/transformation-graph";
+import {
+  extractTextDocumentFromUpload,
+  type ExtractedZipEntry,
+} from "./document-extractor";
 
 export type ThreadScope = "STUDIO" | "PROJECT";
 
@@ -24,13 +28,24 @@ const ALLOWED_IMAGE_MIMES: Record<string, string> = {
   "image/gif": "gif",
 };
 
+const DOCUMENT_EXTENSIONS = [".docx", ".zip", ".txt", ".md", ".csv", ".json"] as const;
+
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
 
 export interface ChatAttachmentMeta {
   url: string;
   storagePath: string;
   mimeType: string;
   filename: string;
+  kind?: "IMAGE" | "DOCUMENT";
+}
+
+export interface ExtractedDirectorDocument {
+  filename: string;
+  mimeType: string;
+  extractedText: string;
+  zipEntries: ExtractedZipEntry[];
 }
 
 export interface ChatAttachmentUpload {
@@ -54,11 +69,28 @@ export const chatApprovePlanSchema = z.object({
   sceneCount: z.coerce.number().optional(),
   mode: z.enum(["CREATE_NEW", "REVISE_CURRENT", "CREATE_PROJECT"]).optional(),
   targetProjectId: z.string().optional(),
+  seriesId: z.string().optional(),
+  channelTitle: z.string().optional(),
   workflowModule: z.string().optional(),
   visualStyle: z.string().optional(),
   dialogueMode: z.string().optional(),
   aspectRatio: z.string().optional(),
   storyLanguage: z.string().optional(),
+  rawStoryboard: z.string().optional(),
+  rawClipPack: z.string().optional(),
+  parsedClips: z
+    .array(
+      z.object({
+        beatCode: z.string(),
+        title: z.string().optional(),
+        visualMotion: z.string(),
+        spokenDialogue: z.string().optional(),
+        audioFoley: z.string().optional(),
+        continuityRules: z.string().optional(),
+        speakerName: z.string().optional(),
+      })
+    )
+    .optional(),
   comparisonTable: z
     .array(
       z.object({
@@ -99,8 +131,8 @@ export const chatPostSchema = z.object({
   action: z.enum(["message", "create_thread", "delete_thread"]).optional(),
   threadId: z.string().optional(),
   title: z.string().max(120).optional(),
-  message: z.string().max(2000, "Message too long").optional(),
-  attachments: z.array(chatAttachmentUploadSchema).max(3).optional(),
+  message: z.string().max(120_000, "Message exceeds 120,000 character limit").optional(),
+  attachments: z.array(chatAttachmentUploadSchema).max(5).optional(),
   approvePlan: chatApprovePlanSchema.optional(),
   confirmPaidGeneration: z.boolean().optional(),
   useMock: z.boolean().optional(),
@@ -214,9 +246,10 @@ export async function saveDirectorChatAttachments({
 }): Promise<{
   savedMeta: ChatAttachmentMeta[];
   providerInputs: TextAttachmentInput[];
+  extractedDocuments: ExtractedDirectorDocument[];
 }> {
   if (!attachments || attachments.length === 0) {
-    return { savedMeta: [], providerInputs: [] };
+    return { savedMeta: [], providerInputs: [], extractedDocuments: [] };
   }
 
   const safeThreadId = threadId.replace(/[^a-zA-Z0-9_-]/g, "") || "default";
@@ -225,27 +258,75 @@ export async function saveDirectorChatAttachments({
 
   const savedMeta: ChatAttachmentMeta[] = [];
   const providerInputs: TextAttachmentInput[] = [];
+  const extractedDocuments: ExtractedDirectorDocument[] = [];
 
   for (let i = 0; i < attachments.length; i++) {
     const rawAtt = attachments[i];
     const normalizedMime = rawAtt.mimeType.trim().toLowerCase();
-    const ext = ALLOWED_IMAGE_MIMES[normalizedMime];
-    if (!ext) {
+    const rawFilename = (rawAtt.filename || "").trim();
+    const lowerFilename = rawFilename.toLowerCase();
+    const imageExt = ALLOWED_IMAGE_MIMES[normalizedMime];
+    const isDocument =
+      !imageExt &&
+      (DOCUMENT_EXTENSIONS.some((ext) => lowerFilename.endsWith(ext)) ||
+        normalizedMime.includes("wordprocessingml") ||
+        normalizedMime.includes("zip") ||
+        normalizedMime.startsWith("text/") ||
+        normalizedMime === "application/json");
+
+    if (!imageExt && !isDocument) {
       throw new Error(
-        `Unsupported image format "${rawAtt.mimeType}". Please upload PNG, JPEG, WEBP, or GIF screenshots.`
+        `Unsupported file format "${rawAtt.mimeType || rawAtt.filename}". Upload PNG/JPEG/WEBP/GIF images or DOCX/ZIP/TXT/MD storyboard files.`
       );
     }
 
-    const rawBase64 = rawAtt.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "").trim();
+    const rawBase64 = rawAtt.base64Data
+      .replace(/^data:[^;]+;base64,/i, "")
+      .trim();
     const buffer = Buffer.from(rawBase64, "base64");
     if (buffer.length === 0) {
-      throw new Error("Attached image was empty.");
+      throw new Error(`Attached file "${rawFilename || "file"}" was empty.`);
     }
+
+    if (isDocument) {
+      if (buffer.length > MAX_DOCUMENT_BYTES) {
+        throw new Error("Attached document exceeds 15 MB limit. Please upload a smaller file.");
+      }
+      const baseName = (rawFilename ? path.basename(rawFilename) : "document.txt")
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 100);
+      const uniqueName = `${Date.now()}_${i}_${baseName}`;
+      const storagePath = path.join(targetDir, uniqueName);
+      await writeFile(storagePath, buffer);
+
+      const extracted = extractTextDocumentFromUpload({
+        filename: rawFilename || baseName,
+        mimeType: normalizedMime,
+        buffer,
+      });
+
+      savedMeta.push({
+        url: `/api/media/file?path=${encodeURIComponent(storagePath)}`,
+        storagePath,
+        mimeType: normalizedMime || "application/octet-stream",
+        filename: baseName,
+        kind: "DOCUMENT",
+      });
+
+      extractedDocuments.push({
+        filename: rawFilename || baseName,
+        mimeType: normalizedMime,
+        extractedText: extracted.extractedText,
+        zipEntries: extracted.zipEntries,
+      });
+      continue;
+    }
+
     if (buffer.length > MAX_ATTACHMENT_BYTES) {
       throw new Error("Attached screenshot exceeds 5 MB limit. Please upload a smaller image.");
     }
 
-    const baseName = (rawAtt.filename ? path.basename(rawAtt.filename) : `screenshot.${ext}`)
+    const baseName = (rawFilename ? path.basename(rawFilename) : `screenshot.${imageExt}`)
       .replace(/[^a-zA-Z0-9._-]/g, "_")
       .slice(0, 80);
     const uniqueName = `${Date.now()}_${i}_${baseName}`;
@@ -257,6 +338,7 @@ export async function saveDirectorChatAttachments({
       storagePath,
       mimeType: normalizedMime === "image/jpg" ? "image/jpeg" : normalizedMime,
       filename: baseName,
+      kind: "IMAGE",
     });
 
     providerInputs.push({
@@ -266,7 +348,7 @@ export async function saveDirectorChatAttachments({
     });
   }
 
-  return { savedMeta, providerInputs };
+  return { savedMeta, providerInputs, extractedDocuments };
 }
 
 /**
@@ -763,6 +845,16 @@ export async function getSeriesContextCatalog(ownerId: string): Promise<{
   seriesSummary: string;
   nextEpisodeNumber: number;
   latestSeriesId?: string;
+  channels: Array<{
+    id: string;
+    title: string;
+    slug: string;
+    workflowModule: string | null;
+    visualStyle: string;
+    dialogueMode: string;
+    aspectRatio: string;
+    storyLanguage: string;
+  }>;
 }> {
   const [seriesList, projects] = await Promise.all([
     prisma.series.findMany({
@@ -771,7 +863,12 @@ export async function getSeriesContextCatalog(ownerId: string): Promise<{
       select: {
         id: true,
         title: true,
+        slug: true,
+        workflowModule: true,
         visualStyle: true,
+        dialogueMode: true,
+        aspectRatio: true,
+        storyLanguage: true,
         targetRuntime: true,
       },
     }),
@@ -795,22 +892,42 @@ export async function getSeriesContextCatalog(ownerId: string): Promise<{
     0
   );
 
+  const channelMap = new Map(seriesList.map((s) => [s.id, s.title]));
+  const channelSummaryLines = seriesList.map(
+    (s) =>
+      `- Channel "${s.title}" (${s.slug}) | workflow: ${s.workflowModule || "general-cinema"} | style: ${s.visualStyle} | audio: ${s.dialogueMode} | language: ${s.storyLanguage} | ratio: ${s.aspectRatio}`
+  );
+
   const lines = projects.map((p) => {
+    const chTag = p.seriesId && channelMap.has(p.seriesId) ? `[${channelMap.get(p.seriesId)}] ` : "";
     const epTag = p.episodeNumber ? `Ep ${p.episodeNumber}` : "Standalone";
     const ideaSnippet = (p.sourceIdea || "").replace(/\s+/g, " ").slice(0, 120);
-    return `- ${epTag}: "${p.title}" (${p.targetRuntime}s, stage: ${p.currentStage}) — ${ideaSnippet}`;
+    return `- ${chTag}${epTag}: "${p.title}" (${p.targetRuntime}s, stage: ${p.currentStage}) — ${ideaSnippet}`;
   });
 
-  const seriesTitle = seriesList[0]?.title || "Default Series";
-  const seriesSummary =
+  const seriesSummary = [
+    channelSummaryLines.length > 0
+      ? `YouTube Channels (${channelSummaryLines.length}):\n${channelSummaryLines.join("\n")}`
+      : "No channels created yet.",
     lines.length > 0
-      ? `Series: ${seriesTitle}\nExisting Episodes (${lines.length}):\n${lines.join("\n")}`
-      : "No episodes created yet.";
+      ? `Existing Projects & Episodes (${lines.length}):\n${lines.join("\n")}`
+      : "No episodes created yet.",
+  ].join("\n\n");
 
   return {
     seriesSummary,
     nextEpisodeNumber: maxEpNum + 1,
     latestSeriesId: seriesList[0]?.id,
+    channels: seriesList.map((s) => ({
+      id: s.id,
+      title: s.title,
+      slug: s.slug,
+      workflowModule: s.workflowModule,
+      visualStyle: s.visualStyle,
+      dialogueMode: s.dialogueMode,
+      aspectRatio: s.aspectRatio,
+      storyLanguage: s.storyLanguage,
+    })),
   };
 }
 

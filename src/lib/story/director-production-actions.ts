@@ -16,28 +16,42 @@ export async function createStandaloneProjectFromDirector(params: {
   title: string;
   sourceIdea: string;
   workflowModuleId: WorkflowModuleId;
+  seriesId?: string;
   visualStyle?: string;
   dialogueMode?: string;
   aspectRatio?: string;
   storyLanguage?: string;
   targetRuntime?: number;
 }) {
-  const mod = getWorkflowModule(params.workflowModuleId);
+  const series = params.seriesId
+    ? await prisma.series.findFirst({ where: { id: params.seriesId, ownerId: params.ownerId } })
+    : null;
+  const effectiveWorkflow = (series?.workflowModule || params.workflowModuleId) as WorkflowModuleId;
+  const mod = getWorkflowModule(effectiveWorkflow);
   const defaults = mod?.defaultProfile;
 
   const project = await prisma.project.create({
     data: {
       ownerId: params.ownerId,
+      ...(series ? { seriesId: series.id } : {}),
       title: params.title,
       sourceIdea: params.sourceIdea,
-      genre: defaults?.genre,
-      visualStyle: params.visualStyle ?? defaults?.visualStyle ?? "PHOTOREALISTIC_CINEMATIC",
-      dialogueMode: (params.dialogueMode ?? defaults?.legacyDialogueMode ?? "DIALOGUE") as any,
-      aspectRatio: params.aspectRatio ?? defaults?.platformAspectRatio ?? "LANDSCAPE_16_9",
-      storyLanguage: params.storyLanguage || "English",
-      targetRuntime: params.targetRuntime ?? defaults?.durationPolicy.defaultEpisodeSeconds ?? 60,
+      genre: series?.genre || defaults?.genre,
+      tone: series?.tone || undefined,
+      visualStyle:
+        (params.visualStyle ?? series?.visualStyle ?? defaults?.visualStyle ?? "PHOTOREALISTIC_CINEMATIC") as any,
+      dialogueMode:
+        (params.dialogueMode ?? series?.dialogueMode ?? defaults?.legacyDialogueMode ?? "DIALOGUE") as any,
+      aspectRatio:
+        (params.aspectRatio ?? series?.aspectRatio ?? defaults?.platformAspectRatio ?? "LANDSCAPE_16_9") as any,
+      storyLanguage: params.storyLanguage || series?.storyLanguage || "English",
+      targetRuntime:
+        params.targetRuntime ?? series?.targetRuntime ?? defaults?.durationPolicy.defaultEpisodeSeconds ?? 60,
+      studioEnvironment: series?.defaultStudioEnvironment || undefined,
+      chefWardrobeOverride: series?.defaultChefWardrobe || undefined,
+      creativeProfileJson: series?.creativeProfileJson || undefined,
       audience: defaults?.targetAudience,
-      workflowModule: params.workflowModuleId,
+      workflowModule: effectiveWorkflow,
     },
   });
 

@@ -1,0 +1,292 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { deflateRawSync } from "node:zlib";
+import { prisma } from "@/lib/db/client";
+import {
+  extractTextDocumentFromUpload,
+  hasClipPromptPackStructure,
+  parseClipPromptPack,
+} from "@/lib/story/document-extractor";
+import { chatPostSchema } from "@/lib/story/director-memory";
+import { handleDirectorChat } from "@/lib/story/chat-director";
+
+/**
+ * Builds a minimal valid Stored/Deflated ZIP buffer for testing both .zip prompt packs and .docx files.
+ */
+function buildTestZip(entries: Array<{ name: string; data: Buffer; compress?: boolean }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const method = entry.compress ? 8 : 0;
+    const payload = entry.compress ? deflateRawSync(entry.data) : entry.data;
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(payload.length, 18);
+    local.writeUInt32LE(entry.data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBuf.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(entry.data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+
+    localParts.push(local, payload);
+    centralParts.push(central);
+    offset += local.length + payload.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+const SAMPLE_DOCX_PARAGRAPHS = [
+  "TVKadviser / GARUDAN FORCE / MASTER STORYBOARD",
+  "GARUDAN FORCE",
+  "Story overview",
+  "A night briefing introduces human patrol teams and an autonomous aerial fleet in Pudukkottai.",
+  "Continuity bible",
+  "GARUDAN: approved navy and silver TNPD-N1 patrol drone.",
+  "Mani: checked shirt, brown trousers, left of frame. Selvam: dark charcoal T-shirt, dark trousers, right of frame. Commander: khaki uniform.",
+  "Format: vertical 9:16, photorealistic Tamil Nadu.",
+  "01 / Headquarters — Night deployment",
+  "1.1 | Human parade",
+  "VISUAL / ACTION: Night headquarters courtyard. Officers stand at attention.",
+  "Commander → officers: அட்டென்ஷன்! நைட் பேட்ரோலுக்கு எல்லாரும் ரெடியா?",
+  "02 / Motorcycle mystery — Discovery & pursuit",
+  "2.7 | Control room alert",
+  "VISUAL / ACTION: Female officer checks monitor match.",
+  "Female officer → கருடன்: கருடன் ஒன், செல்வத்தோட பழைய கேஸ் ரெக்கார்டு மேட்ச் ஆகுது.",
+  "2.8 | Truth Revealed",
+  "VISUAL / ACTION: Selvam turns toward Mani beside motorcycle.",
+  "Selvam → Mani: ஐயய்யோ… மச்சான், ஓட்றா!",
+  "2.9 | Night Street Chase",
+  "VISUAL / ACTION: Both run away as Garudan spotlight tracks.",
+  "கருடன் → both: தம்பிகளா, ஓடாதீங்க!",
+];
+
+function buildTestDocx(paragraphs: string[]): Buffer {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${paragraphs.map((p) => `<w:p><w:r><w:t>${p.replace(/&/g, "&amp;")}</w:t></w:r></w:p>`).join("\n")}
+  </w:body>
+</w:document>`;
+  return buildTestZip([{ name: "word/document.xml", data: Buffer.from(xml, "utf8"), compress: true }]);
+}
+
+describe("AI Director Live Full Control (Long Docs, ZIP/DOCX, Clip Edits & Channel Rules)", () => {
+  const testOwnerId = "test-owner-dir-ctrl";
+  const testChannelId = "test-series-tvkadviser-ctrl";
+  const testProjectId = "test-proj-dir-ctrl";
+
+  beforeEach(async () => {
+    await prisma.directorMessage.deleteMany({ where: { thread: { ownerId: testOwnerId } } });
+    await prisma.directorThread.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.projectChatMessage.deleteMany({ where: { project: { ownerId: testOwnerId } } });
+    await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: testProjectId } } });
+    await prisma.shot.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.scene.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.productionAsset.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.storyArtifact.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.project.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.series.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.user.deleteMany({ where: { id: testOwnerId } });
+
+    await prisma.user.create({
+      data: { id: testOwnerId, email: "dir-ctrl@test.local", displayName: "Creator" },
+    });
+    await prisma.series.create({
+      data: {
+        id: testChannelId,
+        ownerId: testOwnerId,
+        title: "TVKadviser",
+        slug: "tvkadviser",
+        workflowModule: "general-cinema",
+        visualStyle: "PHOTOREALISTIC_CINEMATIC",
+        genre: "Civic & Public Grievance Cinema",
+        dialogueMode: "DIALOGUE",
+        aspectRatio: "PORTRAIT_9_16",
+        storyLanguage: "Tamil",
+      },
+    });
+    await prisma.project.create({
+      data: {
+        id: testProjectId,
+        ownerId: testOwnerId,
+        title: "Garudan Force Draft",
+        sourceIdea: "Public safety concept film",
+        visualStyle: "PHOTOREALISTIC_CINEMATIC",
+        genre: "Civic & Public Grievance Cinema",
+        dialogueMode: "DIALOGUE",
+        workflowModule: "general-cinema",
+        aspectRatio: "PORTRAIT_9_16",
+        storyLanguage: "Tamil",
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await prisma.directorMessage.deleteMany({ where: { thread: { ownerId: testOwnerId } } });
+    await prisma.directorThread.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.projectChatMessage.deleteMany({ where: { project: { ownerId: testOwnerId } } });
+    await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: testProjectId } } });
+    await prisma.shot.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.scene.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.productionAsset.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.storyArtifact.deleteMany({ where: { projectId: testProjectId } });
+    await prisma.project.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.series.deleteMany({ where: { ownerId: testOwnerId } });
+    await prisma.user.deleteMany({ where: { id: testOwnerId } });
+  });
+
+  it("allows pasting large storyboards (> 2,000 chars) in chatPostSchema", () => {
+    const longMessage = "VISUAL / ACTION: Tamil script beat.\n".repeat(300);
+    expect(longMessage.length).toBeGreaterThan(10000);
+    const parsed = chatPostSchema.safeParse({ message: longMessage });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("extracts text cleanly from .docx and .zip clip prompt packs", () => {
+    const docxBuf = buildTestDocx(SAMPLE_DOCX_PARAGRAPHS);
+    const docxOut = extractTextDocumentFromUpload({
+      filename: "GARUDAN_FORCE_Master_Storyboard.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: docxBuf,
+    });
+    expect(docxOut.extractedText).toContain("02 / Motorcycle mystery");
+    expect(docxOut.extractedText).toContain("Selvam → Mani");
+
+    const clip28Txt = `Use the uploaded image as frame 1 of one continuous portrait 9:16 video. Lock the camera. Only Selvam's lips move.
+
+Audio: Selvam, on camera, addressing Mani, urgent: “ஐயய்யோ… மச்சான், ஓட்றா!” Night ambience, sandal scuff.
+
+Continuity: Keep Garudan's exact silhouette.`;
+    const clip29Txt = `Use the uploaded image as frame 1 of one continuous portrait 9:16 video. Both men start running.
+
+Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகளா, ஓடாதீங்க!”`;
+
+    const zipBuf = buildTestZip([
+      { name: "01_Clip_2.8_Truth_Revealed.txt", data: Buffer.from(clip28Txt, "utf8"), compress: true },
+      { name: "02_Clip_2.9_Night_Street_Chase.txt", data: Buffer.from(clip29Txt, "utf8"), compress: true },
+    ]);
+    const zipOut = extractTextDocumentFromUpload({
+      filename: "GARUDAN_Prompts.zip",
+      mimeType: "application/zip",
+      buffer: zipBuf,
+    });
+    expect(hasClipPromptPackStructure(zipOut.extractedText, zipOut.zipEntries)).toBe(true);
+    const parsedClips = parseClipPromptPack({ zipEntries: zipOut.zipEntries });
+    expect(parsedClips).toHaveLength(2);
+    expect(parsedClips[0].beatCode).toBe("2.8");
+    expect(parsedClips[0].spokenDialogue).toContain("ஐயய்யோ… மச்சான், ஓட்றா!");
+    expect(parsedClips[1].beatCode).toBe("2.9");
+  });
+
+  it("handles full episode setup (.docx + .zip), per-clip dialogue UPDATE_SHOT, and dialogue-safe RECOMPILE_PROMPTS directly via AI Director", async () => {
+    const docxBuf = buildTestDocx(SAMPLE_DOCX_PARAGRAPHS);
+    const clip28Txt = `Use the uploaded image as frame 1 of one continuous portrait 9:16 video. Lock the camera. Only Selvam's lips move.
+
+Audio: Selvam, on camera, addressing Mani, urgent: “ஐயய்யோ… மச்சான், ஓட்றா!” Night ambience, sandal scuff.
+
+Continuity: Keep Garudan's exact silhouette.`;
+    const clip29Txt = `Use the uploaded image as frame 1 of one continuous portrait 9:16 video. Both men start running.
+
+Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகளா, ஓடாதீங்க!”`;
+    const zipBuf = buildTestZip([
+      { name: "01_Clip_2.8_Truth_Revealed.txt", data: Buffer.from(clip28Txt, "utf8"), compress: true },
+      { name: "02_Clip_2.9_Night_Street_Chase.txt", data: Buffer.from(clip29Txt, "utf8"), compress: true },
+    ]);
+
+    // 1. User attaches both .docx storyboard + .zip prompts in AI Director and says apply
+    const importRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "Apply this storyboard and prompt pack to Episode 1 under TVKadviser channel.",
+      attachments: [
+        {
+          filename: "Master_Storyboard.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          base64Data: docxBuf.toString("base64"),
+        },
+        {
+          filename: "Copy_Ready_Prompts.zip",
+          mimeType: "application/zip",
+          base64Data: zipBuf.toString("base64"),
+        },
+      ],
+    });
+
+    expect(importRes.actionsTaken.some((a) => a.type === "UPDATE_PROJECT_SETTINGS")).toBe(true);
+    expect(importRes.actionsTaken.some((a) => a.type === "IMPORT_CINEMA_STORYBOARD")).toBe(true);
+    expect(importRes.actionsTaken.some((a) => a.type === "IMPORT_CLIP_PROMPTS")).toBe(true);
+
+    const afterImportProj = await prisma.project.findUnique({
+      where: { id: testProjectId },
+      include: { scenes: { include: { shots: { include: { assetRefs: { include: { asset: true } } } } } } },
+    });
+    expect(afterImportProj?.seriesId).toBe(testChannelId);
+    expect(afterImportProj?.episodeNumber).toBe(1);
+
+    const shot28 = afterImportProj?.scenes
+      .flatMap((s) => s.shots)
+      .find((sh) => sh.actionDescription.startsWith("2.8"));
+    expect(shot28).toBeDefined();
+    expect(shot28?.videoPrompt).toContain("[@Selvam]");
+    expect(shot28?.videoPrompt).toContain("ஐயய்யோ… மச்சான், ஓட்றா!");
+    expect(shot28?.assetRefs[0]?.asset?.name).toBe("Selvam");
+
+    // 2. Edit a single clip dialogue via AI Director without touching sibling Clip 2.9
+    const editRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: 'Update Clip 2.8 dialogue for Selvam to "மச்சான், சீக்கிரம் ஓடு!"',
+    });
+    expect(editRes.actionsTaken.some((a) => a.type === "UPDATE_SHOT")).toBe(true);
+
+    const afterEditShots = await prisma.shot.findMany({ where: { projectId: testProjectId } });
+    const updated28 = afterEditShots.find((sh) => sh.actionDescription.startsWith("2.8"));
+    const intact29 = afterEditShots.find((sh) => sh.actionDescription.startsWith("2.9"));
+    expect(updated28?.videoPrompt).toContain("மச்சான், சீக்கிரம் ஓடு!");
+    expect(updated28?.videoPrompt).toContain("[@Selvam]");
+    expect(intact29?.videoPrompt).toContain("தம்பிகளா, ஓடாதீங்க!");
+
+    // 3. Recompile all prompts via AI Director preserves custom Tamil dialogue & speaker lock
+    const recompileRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "Recompile all prompts.",
+    });
+    expect(recompileRes.actionsTaken.some((a) => a.type === "RECOMPILE_PROMPTS")).toBe(true);
+    expect(recompileRes.reply).not.toContain("-1dB ASMR");
+
+    const afterRecompileShots = await prisma.shot.findMany({ where: { projectId: testProjectId } });
+    const recompiled28 = afterRecompileShots.find((sh) => sh.actionDescription.startsWith("2.8"));
+    expect(recompiled28?.videoPrompt).toContain("மச்சான், சீக்கிரம் ஓடு!");
+    expect(recompiled28?.videoPrompt).toContain("[@Selvam]");
+  });
+});

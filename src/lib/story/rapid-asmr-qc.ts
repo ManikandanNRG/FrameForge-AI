@@ -467,7 +467,7 @@ export function auditRapidAsmrProject(
 
   // ── CHECK 9: Hero Prop Viral Nostalgia Rating (Manufactured Tech vs. Raw Nature) ──
   const isHighNostalgiaGadget =
-    /\b(nokia|3310|phone|keyboard|keycap|cherry mx|game boy|gameboy|pokemon|bulb|bulbs|light|lamp|fairy|bicycle|bike|camera|dslr|lens|drone|quadcopter|rolex|watch|headphone|earbud|controller|walkman|ipod|radio|cassette|motor|engine|gadget)\b/i.test(
+    /\b(nokia|3310|phone|keyboard|keycap|cherry mx|game boy|gameboy|pokemon|bulb|bulbs|light|lamp|fairy|bicycle|bike|camera|dslr|lens|drone|quadcopter|rolex|watch|headphone|earbud|controller|walkman|ipod|radio|cassette|motor|engine|gadget|typewriter|projector)\b/i.test(
       metaText + " " + fullScript
     );
   const isRawEarthOrConsumable =

@@ -48,6 +48,60 @@ export interface ObjectCategorySpec {
 
 export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
   {
+    category: "VINTAGE_MECHANICAL_TYPEWRITER",
+    detectRegex:
+      /\b(typewriter|type\s*writer|mechanical\s*typewriter|vintage\s*typewriter|bakelite\s*typewriter|olympia|hermes|royal\s*typewriter|remington\s*typewriter|underwood\s*typewriter|olivetti)\b/i,
+    canonicalHeroName: "Vintage Mechanical Typewriter",
+    nativeOriginHabitat:
+      "Antique writer's study or vintage office workshop with rows of black Bakelite typewriters on heavy oak desks, dusty typeset drawers, and stacks of yellowed manuscript paper under warm tungsten desk lamps",
+    harvestMethod:
+      "Lifting from heavy wooden antique writing desk or prying from locked display-cabinet glass case",
+    defaultVessel: "heavy vintage cast-iron typographer's composing stone slab (dark slate display platform)",
+    vesselNegatives: ["modern kitchen counter", "small cutting board", "domestic frying pan"],
+    subComponents: [
+      {
+        matchRegex:
+          /\b(keys?|keycaps?|key\s*caps?|typebars?|type\s*bars?|letter\s*keys?|circular\s*keys?|glass\s*keys?|chrome\s*stem)\b/i,
+        canonicalName: "Glass-topped circular letter key caps with chrome stems",
+        dimensionalAnchor:
+          "vintage 18mm circular glass-topped mechanical letter key caps with polished chrome cylindrical stems and embossed inked letter legends",
+        negativeScaleTokens: [
+          "modern flat keyboard keycaps",
+          "piano keys",
+          "rubber silicone buttons",
+          "modern membrane keys",
+        ],
+        extractionTools: ["flathead screwdriver", "precision spudger", "steel key-cap extraction pick"],
+      },
+      {
+        matchRegex:
+          /\b(typebars?|type\s*bars?|hammers?|striking\s*hammers?|metal\s*arms?|cast\s*arms?|typeslug)\b/i,
+        canonicalName: "Cast-metal typebar levers and striking hammers",
+        dimensionalAnchor:
+          "slender cast nickel-steel typebar levers (12cm arched arms) with engraved type-slug faces, fanned in a radial basket arrangement",
+        negativeScaleTokens: ["heavy industrial hammers", "construction tools", "car connecting rods"],
+        extractionTools: ["needle-nose pliers", "3mm hex wrench", "typist's typebar alignment tool"],
+      },
+      {
+        matchRegex: /\b(ribbon|ink\s*ribbon|fabric\s*ribbon|ribbon\s*spool|inked\s*fabric|spool)\b/i,
+        canonicalName: "Inked fabric typewriter ribbon spools",
+        dimensionalAnchor:
+          "slender 13mm-wide continuous inked two-tone red-and-black fabric ribbon wound on compact chromed steel spools",
+        negativeScaleTokens: ["wide camera film reel", "thick magnetic tape reel", "electrical cable spool"],
+        extractionTools: ["tweezers", "small flathead screwdriver"],
+      },
+      {
+        matchRegex:
+          /\b(platen|roller|rubber\s*roller|rubber\s*cylinder|paper\s*roller|carriage\s*roller)\b/i,
+        canonicalName: "Rubber platen roller cylinder",
+        dimensionalAnchor:
+          "dense smooth black vulcanized rubber cylindrical platen roller (28cm long, 3cm diameter) with chromed steel core shaft and paper bail wire",
+        negativeScaleTokens: ["car tire", "thick rubber tube", "garden hose", "rolling pin"],
+        extractionTools: ["flathead screwdriver", "platen knob remover", "precision spanner"],
+      },
+    ],
+  },
+  {
     category: "SOAP_AND_CLEANING_BARS",
     detectRegex: /\b(soap|soaps|washing soap|laundry bar|bath soap|glycerine soap|carbolic soap|detergent bar|loofah)\b/i,
     canonicalHeroName: "Unbranded Tamil Market Laundry & Bath Soaps",
@@ -555,66 +609,12 @@ export const OBJECT_COMPONENT_REGISTRY: ObjectCategorySpec[] = [
       },
     ],
   },
-  {
-    category: "VINTAGE_MECHANICAL_TYPEWRITER",
-    detectRegex:
-      /\b(typewriter|type\s*writer|mechanical\s*typewriter|vintage\s*typewriter|bakelite\s*typewriter|olympia|hermes|royal\s*typewriter|remington\s*typewriter|underwood\s*typewriter|olivetti)\b/i,
-    canonicalHeroName: "Vintage Mechanical Typewriter",
-    nativeOriginHabitat:
-      "Antique writer's study or vintage office workshop with rows of black Bakelite typewriters on heavy oak desks, dusty typeset drawers, and stacks of yellowed manuscript paper under warm tungsten desk lamps",
-    harvestMethod:
-      "Lifting from heavy wooden antique writing desk or prying from locked display-cabinet glass case",
-    defaultVessel: "heavy vintage cast-iron typographer's composing stone slab (dark slate display platform)",
-    vesselNegatives: ["modern kitchen counter", "small cutting board", "domestic frying pan"],
-    subComponents: [
-      {
-        matchRegex:
-          /\b(keys?|keycaps?|key\s*caps?|typebars?|type\s*bars?|letter\s*keys?|circular\s*keys?|glass\s*keys?|chrome\s*stem)\b/i,
-        canonicalName: "Glass-topped circular letter key caps with chrome stems",
-        dimensionalAnchor:
-          "vintage 18mm circular glass-topped mechanical letter key caps with polished chrome cylindrical stems and embossed inked letter legends",
-        negativeScaleTokens: [
-          "modern flat keyboard keycaps",
-          "piano keys",
-          "rubber silicone buttons",
-          "modern membrane keys",
-        ],
-        extractionTools: ["flathead screwdriver", "precision spudger", "steel key-cap extraction pick"],
-      },
-      {
-        matchRegex:
-          /\b(typebars?|type\s*bars?|hammers?|striking\s*hammers?|metal\s*arms?|cast\s*arms?|typeslug)\b/i,
-        canonicalName: "Cast-metal typebar levers and striking hammers",
-        dimensionalAnchor:
-          "slender cast nickel-steel typebar levers (12cm arched arms) with engraved type-slug faces, fanned in a radial basket arrangement",
-        negativeScaleTokens: ["heavy industrial hammers", "construction tools", "car connecting rods"],
-        extractionTools: ["needle-nose pliers", "3mm hex wrench", "typist's typebar alignment tool"],
-      },
-      {
-        matchRegex: /\b(ribbon|ink\s*ribbon|fabric\s*ribbon|ribbon\s*spool|inked\s*fabric|spool)\b/i,
-        canonicalName: "Inked fabric typewriter ribbon spools",
-        dimensionalAnchor:
-          "slender 13mm-wide continuous inked two-tone red-and-black fabric ribbon wound on compact chromed steel spools",
-        negativeScaleTokens: ["wide camera film reel", "thick magnetic tape reel", "electrical cable spool"],
-        extractionTools: ["tweezers", "small flathead screwdriver"],
-      },
-      {
-        matchRegex:
-          /\b(platen|roller|rubber\s*roller|rubber\s*cylinder|paper\s*roller|carriage\s*roller)\b/i,
-        canonicalName: "Rubber platen roller cylinder",
-        dimensionalAnchor:
-          "dense smooth black vulcanized rubber cylindrical platen roller (28cm long, 3cm diameter) with chromed steel core shaft and paper bail wire",
-        negativeScaleTokens: ["car tire", "thick rubber tube", "garden hose", "rolling pin"],
-        extractionTools: ["flathead screwdriver", "platen knob remover", "precision spanner"],
-      },
-    ],
-  },
 ];
 
 function stripCulinaryToolTerms(text: string): string {
   return text
-    .replace(/\b(?:granite\s+)?stone\s+(?:mortar(?:\s+and\s+pestle)?|pestle|grinder|mill)\b/gi, "")
-    .replace(/\bgranite\s+(?:mortar|pestle|roller|mill)\b/gi, "")
+    .replace(/\b(?:granite\s+)?stone\s+(?:mortar(?:\s+and\s+pestle)?|pestle|grinder|mill|cylinder|drum|slab|surface)\b/gi, "")
+    .replace(/\b(?:chilled\s+|dark\s+|frosted\s+|honed\s+)?granite\s+(?:mortar|pestle|roller|mill|conche(?:\s+rollers?)?|cylinders?|drums?|slab|block|surface)\b/gi, "")
     .replace(/\bmortar\s+and\s+pestle\b|\bwhetstone\b|\bgrinding\s+stone\b|\bgarlic\s+bulbs?\b/gi, "");
 }
 

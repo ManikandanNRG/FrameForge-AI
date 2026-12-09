@@ -344,9 +344,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const stripToolPhrasesForArchetype = (txt: string) =>
     txt
-      .replace(/\b(?:granite\s+)?stone\s+(?:mortar(?:\s+and\s+pestle)?|pestle|grinder|mill)\b/gi, "")
-      .replace(/\bgranite\s+(?:mortar|pestle|roller|mill)\b/gi, "")
-      .replace(/\bmortar\s+and\s+pestle\b|\bwhetstone\b|\bgrinding\s+stone\b|\bgarlic\s+bulbs?\b/gi, "");
+      .replace(/\b(?:granite\s+)?stone\s+(?:mortar(?:\s+and\s+pestle)?|pestle|grinder|mill|cylinder|drum|slab|surface)\b/gi, "")
+      .replace(/\b(?:chilled\s+|dark\s+|frosted\s+|honed\s+)?granite\s+(?:mortar|pestle|roller|mill|conche(?:\s+rollers?)?|cylinders?|drums?|slab|block|surface)\b/gi, "")
+      .replace(/\bon\s+stone\b|\bmortar\s+and\s+pestle\b|\bwhetstone\b|\bgrinding\s+stone\b|\bgarlic\s+bulbs?\b/gi, "");
 
   const explicitHeroScope = stripToolPhrasesForArchetype(
     `${heroObject || ""} ${entities.inedibleHeroObject || ""} ${sourceIdea || ""}`
@@ -1572,7 +1572,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       if (station === "PLATING_SERVE" || station === "HERO_REACTION") {
         return isLegacyRigidTarget
           ? `Strict Aesthetics: Authentic physical components of ${heroTargetName} preserving genuine contours, surface grain, and material textures. Plated dish shows 80% authentic transformed pieces of ${heroTargetName} glistening with rich culinary glaze on a high-contrast serving platter; photorealistic editorial craft photography, clean frame with no text or watermarks.`
-          : `Strict Aesthetics: Unified surreal culinary showcase crafted progressively from ${heroTargetName} — cohesive sculpted edible-style textures${isDessertOrConfectionery ? " (tempered dark chocolate gloss, crisp wafer ribs, caramelized nibs)" : " (glistening seared glaze and rich roasted crunch)"} arranged with a small intact raw proof piece of ${heroTargetName} alongside for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
+          : `Strict Aesthetics: Unified surreal culinary showcase crafted from ${heroTargetName} — authentic gourmet plated culinary portions${isDessertOrConfectionery ? " (glossy dark chocolate ganache bars, crisp rolled cigar chocolate wafers, translucent amber sugar crystal shards, 24K gold leaf dust — strictly plated dessert portions, NEVER molded as a miniature machine or typewriter-shaped cake)" : " (glistening seared glaze and rich roasted crunch)"} arranged with small loose intact raw disassembled components (e.g. letter keys, springs, metal brackets — never a shrunk miniature toy appliance) alongside in the foreground for contrast; photorealistic macro editorial photography, clean frame with no text or watermarks.`;
       }
       if (station === "OBJECT_SOURCING") {
         const beat1Slice = (actionCleaned.match(/\bBeat\s*1\s*[:\-]\s*([\s\S]*?)(?=\bBeat\s*2\s*[:\-]|$)/i)?.[1] || actionCleaned).toLowerCase();

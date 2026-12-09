@@ -9,6 +9,8 @@ import {
 } from "@/lib/story/document-extractor";
 import { chatPostSchema } from "@/lib/story/director-memory";
 import { handleDirectorChat } from "@/lib/story/chat-director";
+import { detectPhysicalEntities } from "@/lib/story/world-engine";
+import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 
 /**
  * Builds a minimal valid Stored/Deflated ZIP buffer for testing both .zip prompt packs and .docx files.
@@ -509,5 +511,26 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("never misclassifies Vintage Mechanical Typewriter Chocolate Dessert as Quartz Idiyappam stones even when tool names mention granite", () => {
+    const idea =
+      "A 1940s Royal cast-iron mechanical typewriter transformed using chilled granite conche rollers into Obsidian Typewriter Chocolate Ganache & Crystal Shards dessert.";
+    const entities = detectPhysicalEntities("Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)", idea);
+    expect(entities.inedibleHeroObject).toBe("Vintage Mechanical Typewriter");
+
+    const bundle = compileCinematicPrompt({
+      actionDescription:
+        "Beat 1 (0-2s): Hot mirror-gloss obsidian Rich Dark Chocolate Ganache pours cleanly into twin chilled steel casting rollers.",
+      heroObject: entities.inedibleHeroObject,
+      sourceIdea: idea,
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("noodle");
+    expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("banana leaf");
+    expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("extruder");
   });
 });

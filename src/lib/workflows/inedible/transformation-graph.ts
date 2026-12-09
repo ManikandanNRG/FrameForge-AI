@@ -909,11 +909,16 @@ export function extractCleanHeroObjectName(params: {
   detectedHeroObject?: string | null;
 }): string {
   const detected = params.detectedHeroObject?.trim();
-  if (detected && !/^artisan mechanical hardware$/i.test(detected) && !/^gourmet subject$/i.test(detected)) {
+  const isGenericDetectedFallback =
+    !detected ||
+    /^(?:artisan mechanical hardware|gourmet subject|crystal glass|unspecified physical object)$/i.test(
+      detected,
+    );
+  if (detected && !isGenericDetectedFallback) {
     return detected;
   }
 
-  const rawIdea = (params.sourceIdea || "").trim();
+  const rawIdea = (params.sourceIdea || "").trim().split(/\r?\n/)[0] || "";
   const rawTitle = (params.title || "").trim();
 
   // Prefer "X into Y" / "Transform X into Y" patterns from sourceIdea or title

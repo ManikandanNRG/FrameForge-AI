@@ -63,7 +63,7 @@ export function isAsmrInedibleCookingProject(meta: RapidAsmrProjectMeta): boolea
   ].join(" ").toLowerCase();
 
   const isCulinaryStyle = (meta.visualStyle || "").toUpperCase().includes("CULINARY");
-  const hasInedibleTarget = /\b(inedible|non-food|soap|kothu|parotta|keyboard|game boy|gameboy|nokia|bicycle|bike|hardware|tech|scrap|alchemist|bulb|bulbs|serial|fairy|light|lamp|samosa|stone|mineral|drill|motor|lens|camera|sneaker|shoe|typewriter|chocolate machine|gramophone|piano|compass)\b/i.test(combined);
+  const hasInedibleTarget = /\b(inedible|non-food|soap|kothu|parotta|keyboard|game boy|gameboy|nokia|bicycle|bike|hardware|tech|scrap|alchemist|bulb|bulbs|serial|fairy|light|lamp|samosa|stone|mineral|drill|motor|lens|camera|sneaker|shoe|typewriter|chocolate machine|gramophone|piano|compass|conch|seashell|barnacle|driftwood|knitted|t-?shirt|tshirt|garment|fabric|textile)\b/i.test(combined);
   const isSeriesMatch = (meta.seriesSlug || "").includes("inedible");
 
   return (isCulinaryStyle && hasInedibleTarget) || isSeriesMatch;

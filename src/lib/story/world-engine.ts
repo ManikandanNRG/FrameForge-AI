@@ -1037,11 +1037,11 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
   // Universal Inedible / Non-Food Object Discovery:
   const isCookingContext =
     hasCulinaryAction ||
-    /\b(chef|chefs|cooks?|cooked|cooking|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|wok|woks|skillet|skillets|frying pan|saucepan|grill pan|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab|biryani|dum handi)\b/i.test(combined);
+    /\b(chef|chefs|cooks?|cooked|cooking|culinary|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|wok|woks|skillet|skillets|frying pan|saucepan|grill pan|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab|biryani|dum handi|torte|crepe|lasagna|kunafa|appam)\b/i.test(combined);
 
   const hasExplicitNonFood =
     /\b(inedible|non-food|hardware|scrap|e-waste|tech|gadget|odd object|unimaginable|mechanical)\b/i.test(combined) ||
-    /\b(bicycles?|bycycles?|cycles?|bikes?|motorcycles?|scooters?|skateboards?|chains?|tires?|tyres?|tiers?|sponge|sponch|wheels?|pedals?|spokes?|saddles?|seats?|handlebars?)\b/i.test(combined) ||
+    /\b(bicycles?|bycycles?|cycles?|bikes?|motorcycles?|scooters?|skateboards?|chains?|tires?|tyres?|tiers?|sponge|sponch|wheels?|pedals?|spokes?|saddles?|seats?|handlebars?|knitted|t-?shirts?|garments?|fabrics?|textiles?|conch|seashells?|barnacles?|driftwood)\b/i.test(combined) ||
     /\b(typewriters?|typebars?|platens?|gramophones?|pianos?|walkman|cassette(?:s)?|cassette player|tape player|game\s*boy|gameboy|nintendo|cartridges?|pokemon|keyboards?|keycaps?|cherry mx|switch(?:es)?|pcb|circuit boards?|motherboards?|resistors?|capacitors?|airbuds?|airpods?|earphones?|headphones?|smartphones?|mobile phones?|cellphones?|nokia|3310|1100|batter(?:y|ies)|screws?|bolts?|copper wire|wires?|cables?|stones?|granite|rocks?|pebbles?|glass|marbles?|crystals?|gems?|diamonds?|watch(?:es)?|clock|gears?|bearings?|spark plugs?|engines?|motors?|sneakers?|shoes?|boots?|rubber|leather|chess|violins?|guitars?|cameras?|lens(?:es)?|light bulbs?|coins?|cards?|billiards?|drones?|tools?|cricket(?:\s+bat|\s+ball)?|baseball bat|tennis racket)\b/i.test(combined);
 
   const isInedibleCooking = isCookingContext && hasExplicitNonFood;
@@ -1084,7 +1084,15 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
     // 3. Fallback to specialized keyword detector (scan sourceIdea before falling back to action tools)
     const fallbackText = cleanSourceIdea || cleanCombined;
     if (!inedibleHeroObject) {
-      if (/\b(bicycles?|bycycles?|cycles?|bikes?)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Bicycle";
+      const arrowLine = (fallbackText.split(/\r?\n/)[0] || fallbackText)
+        .replace(/^episode\s*\d+\s*:\s*/i, "")
+        .trim();
+      const explicitIntoObj = arrowLine.match(
+        /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?([^.?!\n]{3,90}?)\s+(?:->|→)\s+.+$/i,
+      );
+      if (explicitIntoObj?.[1]?.trim()) {
+        inedibleHeroObject = explicitIntoObj[1].trim();
+      } else if (/\b(bicycles?|bycycles?|cycles?|bikes?)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Bicycle";
       else if (/\b(game\s*boy|gameboy|nintendo|cartridge|pokemon)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Game Boy Color";
       else if (/\b(keyboard|keycaps?)\b/i.test(fallbackText)) inedibleHeroObject = "Mechanical Keyboard";
       else if (/\b(walkman|cassette player)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Sony Walkman";
@@ -1098,7 +1106,9 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
       else if (/\b(circuit board|pcb)\b/i.test(fallbackText)) inedibleHeroObject = "Circuit Board";
       else if (/\b(dslr|vintage camera|35mm camera|camera body)\b/i.test(fallbackText)) inedibleHeroObject = "Camera";
       else if (/\b(violin|guitar)\b/i.test(fallbackText)) inedibleHeroObject = "Musical Instrument";
-      else if (/\b(glass|marbles?|crystals?)\b/i.test(fallbackText)) inedibleHeroObject = "Crystal Glass";
+      else if (/\b(knitted|t-?shirt|garment\s+lay|fabric\s+lay|fabric\s+stack)\b/i.test(fallbackText)) inedibleHeroObject = "Multicolor Knitted T-Shirt Fabric Lays";
+      else if (/\b(conch|seashells?)\b/i.test(fallbackText)) inedibleHeroObject = "Giant Striped Conch Seashells";
+      else if (/\b(glass|marbles?|crystals?)\b/i.test(fallbackText.replace(/\b(?:glass\s+(?:centrifuge|beaker|jar|bowl|vessel|siphon|chamber)|borosilicate\s+glass)\b/gi, ""))) inedibleHeroObject = "Crystal Glass";
       else inedibleHeroObject = "Artisan Mechanical Hardware";
     }
   }

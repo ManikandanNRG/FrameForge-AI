@@ -11,6 +11,7 @@ import { chatPostSchema } from "@/lib/story/director-memory";
 import { handleDirectorChat } from "@/lib/story/chat-director";
 import { detectPhysicalEntities } from "@/lib/story/world-engine";
 import { buildBinauralAsmrSoundDirective, compileCinematicPrompt } from "@/lib/story/prompt-compiler";
+import { generateInediblePipelineScenes } from "@/lib/story/inedible-pipeline";
 import { discoverTransformationDesignDeterministic } from "@/lib/workflows/inedible/transformation-graph";
 
 /**
@@ -585,5 +586,66 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(industrialBundle.videoMotionPrompt).toContain("HYPER-CLOSE BINAURAL ASMR FOLEY");
     expect(industrialBundle.videoMotionPrompt).not.toContain("Indian kitchen mixie");
     expect(industrialBundle.fluxStillPrompt).toContain("Bronze-Roller Jaw Crusher");
+
+    // Non-Indian-street industrial comparison table preserves custom industrial vessels across all 8 scenes
+    // and never leaks Indian kitchen mixie / box grater / brass dum handi or typewriter chocolate plating text
+    const seashellPipeline = generateInediblePipelineScenes({
+      heroObject: "Giant Striped Pink-Ivory Conch Seashells",
+      sourceIdea: "Giant Conch Seashells transformed into Saffron Appam Lace Bowl",
+      studioEnvironment: "Luxury Obsidian Engineering Studio",
+      targetRuntime: 60,
+      dishName: "Iridescent Pearl-Lace Saffron Appam Bowl",
+      sceneCount: 8,
+      comparisonTable: [
+        {
+          inedibleCounterpart: "Iridescent Pink-Ivory Conch Shell",
+          realElement: "Pearlescent crispy rice-coconut lace appam bowl",
+          cookingMethod: "Diamond core-drilling and compression steaming",
+          cookingVessel: "Rotary Diamond Core-Drill & Cast-Iron Domed Compression Press",
+        },
+        {
+          inedibleCounterpart: "Crusted White Barnacles",
+          realElement: "Smoked turquoise sea-salt brittle",
+          cookingMethod: "Hydraulic jaw-crushing and torch glazing",
+          cookingVessel: "Cast-Steel Hydraulic Jaw-Crusher & Culinary Brass Blowtorch",
+        },
+        {
+          inedibleCounterpart: "Sun-Bleached Ocean Driftwood",
+          realElement: "Caramelized amber wafer curls",
+          cookingMethod: "Industrial micro-planing and drum crisping",
+          cookingVessel: "Industrial Woodworking Micro-Planer",
+        },
+        {
+          inedibleCounterpart: "Trapped Ocean Brine",
+          realElement: "Luminous crimson-gold saffron reduction glaze",
+          cookingMethod: "Centrifugal separation & copper-coil vacuum boiling",
+          cookingVessel: "Glass Benchtop Lab Centrifuge & Borosilicate Vacuum Siphon",
+        },
+      ],
+    });
+    expect(seashellPipeline.scenes).toHaveLength(8);
+    const allSeashellActions = seashellPipeline.scenes.map((s) => `${s.heading} ${s.action}`).join(" ");
+    expect(allSeashellActions).toContain("Cast-Steel Hydraulic Jaw-Crusher");
+    expect(allSeashellActions).toContain("Glass Benchtop Lab Centrifuge");
+    expect(allSeashellActions).not.toMatch(/indian kitchen mixie|box grater|brass dum handi birista/i);
+
+    const nonChocPlatingBundle = compileCinematicPrompt({
+      actionDescription: seashellPipeline.scenes[6].action,
+      shotSize: "Top-Down Flat Lay",
+      heroObject: "Giant Striped Pink-Ivory Conch Seashells",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "PURE_ASMR_FOLEY",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(nonChocPlatingBundle.fluxStillPrompt).not.toMatch(/chocolate ganache bars|typewriter/i);
+
+    // "Glass Benchtop Centrifuge" or arrow titles never hijack heroObject as "Crystal Glass"
+    const garmentIdea =
+      "50-Layer High-Density Rainbow Tiruppur Knitted T-Shirt Fabric Lay Stack -> Rainbow 20-Layer Mille-Crepe Torte.\nCulinary transformation processed with Glass Benchtop Dye-Extractor Centrifuge.";
+    const garmentEntities = detectPhysicalEntities("Episode 11: Rainbow Knitted T-Shirt Lays", garmentIdea);
+    expect(garmentEntities.inedibleHeroObject).toBe(
+      "50-Layer High-Density Rainbow Tiruppur Knitted T-Shirt Fabric Lay Stack",
+    );
   });
 });

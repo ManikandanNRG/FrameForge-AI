@@ -820,14 +820,120 @@ export function generateInediblePipelineScenes(params: {
     const row3 = comparisonTable[3] ?? comparisonTable[comparisonTable.length - 1];
     const targetDish = dishName?.trim() || `${heroObject} Signature Feast`;
     const isBiryani = /biryani|dum|handi|pulao/i.test(`${targetDish} ${sourceIdea}`);
+    const isIndianStreetDish =
+      isBiryani ||
+      /\b(kothu|parotta|dosa|idli|samosa|idiyappam|masala\s+thali)\b/i.test(`${targetDish} ${sourceIdea}`);
+    const allCustomVesselText = [
+      kit.prepTools,
+      kit.searingVessel,
+      kit.mainCookingVessel,
+      ...comparisonTable.map((r) => `${r.cookingVessel || ""} ${r.cookingMethod || ""}`),
+    ].join(" ");
+    const hasIndustrialCustomKit =
+      !isIndianStreetDish &&
+      /\b(lathe|drill|jaw-?crusher|crusher|planer|centrifuge|siphon|vacuum|press|forge|torch|roller|kiln|extruder|copper coil|ball-?mill|tempering|marble|obsidian|basalt)\b/i.test(
+        allCustomVesselText,
+      );
     const vesselForDish = kit.mainCookingVessel;
     const searingVessel = kit.searingVessel;
     const utensilDesc = kit.utensils;
     const servingPlatter = kit.servingPlatter;
+    const shortStationEnv =
+      studioEnvironment.length > 72 ? "Luxury Obsidian Engineering Studio" : studioEnvironment;
 
     for (let i = 0; i < totalScenes; i++) {
       const tc = timecodeFor(i);
       const sceneNum = i + 1;
+
+      if (hasIndustrialCustomKit) {
+        const vessel0 = row0.cookingVessel?.trim() || kit.prepTools;
+        const vessel1 = row1.cookingVessel?.trim() || searingVessel;
+        const vessel2 = row2.cookingVessel?.trim() || kit.prepTools;
+        const vessel3 = row3.cookingVessel?.trim() || vesselForDish;
+
+        if (sceneNum === 1) {
+          scenes.push({
+            num: 1,
+            heading: `INT. ${shortStationEnv.toUpperCase()} - 0.0S ${heroObject.toUpperCase()} SLAM HOOK & INDUSTRIAL EXTRACTION ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Black-gloved hands slam vibrant intact ${heroObject} onto the polished obsidian studio slab (*LOUD ACOUSTIC THUD-CRACK*, 85% screen fill). Beat 2: Precision ${kit.prepTools.split(",")[0]?.trim() || vessel0} slices and separates ${row0.inedibleCounterpart} in a dramatic cascade (*SNAP-SLICE*). Beat 3: Tactile mechanical sorting isolates ${row1.inedibleCounterpart} and ${row2.inedibleCounterpart} under vivid high-contrast studio light (*CLINK-CLATTER*). Beat 4: Every richly colored raw component lands cleanly in gleaming brushed-steel & copper lab trays. Ultra-high-saturation macro 2X tempo, zero dull kitchen look.`,
+            shotSize: "Extreme Close-Up",
+            cameraMovement: "Rapid Top-Down Macro Snap",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Heavy raw-material slam on obsidian slab (*THUD-CRACK*), precision industrial cut & snap (*SNAP-SLICE*), crisp steel tray chimes. Pure binaural Foley.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === 2 && totalScenes >= 7) {
+          scenes.push({
+            num: 2,
+            heading: `INT. EXTRACTION LAB - ${vessel3.toUpperCase()} (${row3.realElement.toUpperCase()}) ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Gloved hands feed ${row3.inedibleCounterpart} directly into the ${vessel3} under high-contrast studio rim light. Beat 2: High-speed rotation & glowing copper-coil heat drives ${row3.cookingMethod} into luminous jewel-colored elixir (*WHIRR-BUBBLE*). Beat 3: Vivid saturated culinary glaze surges cleanly up the borosilicate chambers in 2X timelapse (*WHOOSH-HISS*). Beat 4: Mirror-bright ${row3.realElement} decants smoothly into a gleaming copper beaker with razor-sharp specular highlights.`,
+            shotSize: "Extreme Close-Up Macro",
+            cameraMovement: "Macro Tracking Orbit",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): High-torque centrifuge hum (*WHIRR*), intense vacuum-boiling glass bubble (*BLOOP-HISS*), crisp crystal siphon surge.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === 2 || (sceneNum === 3 && totalScenes >= 7)) {
+          scenes.push({
+            num: sceneNum,
+            heading: `INT. PRECISION SCULPTING BAY - ${vessel0.toUpperCase()} (${row0.realElement.toUpperCase()}) ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Inside the luxury obsidian studio, ${vessel0} clamps squarely onto ${row0.inedibleCounterpart} (*CLICK-LOCK*). Beat 2: Precision rollers and heated die execute ${row0.cookingMethod}, flash-steaming vibrant textured layers into ${row0.realElement} (*SHHHK-STEAM*). Beat 3: Rapid 2X compression lifts ultra-crisp glowing sculpted sheets off the dark heated die (*CRACKLE-PEEL*). Beat 4: Vivid multicolored layered sheets stack onto a gleaming stainless display grid filling 90% of the frame.`,
+            shotSize: "Macro Close-Up 45-Degree",
+            cameraMovement: "Dynamic Macro Glide",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Precision motorized shear & roller whirr (*ZZZT-SHHHK*), tight steam release hiss (*PSSSHT*), crisp sheet peel crackle.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === 4 && totalScenes >= 7) {
+          scenes.push({
+            num: 4,
+            heading: `INT. PRECISION PROCESSING BAY - ${vessel2.toUpperCase()} (${row2.realElement.toUpperCase()}) ${tc.label}`,
+            action: `[${tc.start}] Beat 1: ${vessel2} drives high-speed preparation on ${row2.inedibleCounterpart} via ${row2.cookingMethod} at 2X tempo (*SHHHK-CURL-CURL*). Beat 2: Delicate textured ribbons tumble into foaming aromatic spiced oil inside the gleaming perforated brass drum (*TZZZZ*). Beat 3: Drum rotates briskly under dramatic studio key lighting until every strand blisters into vivid high-color ${row2.realElement} (*RATTLE-CRISP*). Beat 4: Long surgical titanium tweezers arrange the vibrant crisp garnishes on a mirrored steel rack.`,
+            shotSize: "Macro Close-Up 45-Degree",
+            cameraMovement: "Dynamic Macro Glide",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Continuous high-speed rotary spinning & slicing (*SHHHK*), crisp heated drum oil-crackle (*TZZZZ*), delicate dry crunch rattle.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === 5 && totalScenes >= 8) {
+          scenes.push({
+            num: 5,
+            heading: `INT. HYDRAULIC CRUSH & TORCH BAY - ${vessel1.toUpperCase()} (${row1.realElement.toUpperCase()}) ${tc.label}`,
+            action: `[${tc.start}] Beat 1: ${vessel1} clamps down cleanly onto ${row1.inedibleCounterpart} under crisp 5600K studio lights (*CRACK-CRUSH*). Beat 2: High-torque jaws & press execute ${row1.cookingMethod}, shattering dense components into vivid crystalline & roasted granules (*CRUNCH-SHATTER*). Beat 3: Blue culinary micro-torch flame sweeps across the chilled steel tray, searing & caramelizing edges into glossy ${row1.realElement} (*WHOOSH-CRACKLE*). Beat 4: Surgical metal pick fractures the cooling golden sheet into crisp translucent shards.`,
+            shotSize: "Macro Close-Up 45-Degree",
+            cameraMovement: "Low Angle Push",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Heavy hydraulic press shatter (*CRACK-CRUNCH*), fierce blue blowtorch roar (*WHOOOOSH*), crisp caramelized brittle snap (*TINK-CRACK*).`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === totalScenes - 2) {
+          scenes.push({
+            num: sceneNum,
+            heading: `INT. THERMAL INFUSION BAY - ${vesselForDish.toUpperCase()} HIGH-COLOR REDUCTION ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Inside the gleaming ${vesselForDish}, rich jewel-toned sauce boils and shimmers with copper-coil thermal precision (*BUBBLE-HISS*). Beat 2: Gloved chef pours luminous emerald herb oil & velvety cream, swirling intense marbleized saffron, crimson, and emerald eddies (*SWISH-SWIRL*). Beat 3: Gently simmering aromatic steam curls across sculpted ${row0.realElement} layers held in gleaming titanium tongs (*TZZZZ*). Beat 4: Velvety glossy ${row3.realElement} coats every layer in mirror-like 8K color saturation.`,
+            shotSize: "Macro Close-Up 45-Degree",
+            cameraMovement: "Low Angle Surface Push",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Rich bubbling reduction shimmer (*BLOOP-HISS*), crisp steam hiss (*SSSSHT*), velvety ladle cascade.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === totalScenes - 1) {
+          scenes.push({
+            num: sceneNum,
+            heading: `INT. ARCHITECTURAL PLATING STUDIO - HIGH-CONTRAST GOURMET ASSEMBLY ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Over ${servingPlatter}, ${utensilDesc} position the steaming sculpted ${row0.realElement} centerpiece under high-contrast studio light. Beat 2: Surgical tweezers crown the centerpiece with vibrant ${row2.realElement} and glittering ${row1.realElement} (*TINK-PLACE*). Beat 3: Glowing ${row3.realElement} streams in slow-motion laminar ribbons around the base (*DRIZZLE-SHIMMER*). Beat 4: Fine micro-mist and jewel-tone color contrast sparkle cleanly across the dark luxury platter — pure fine-dining sculpture, zero messy slop.`,
+            shotSize: "Top-Down Flat Lay to 45-Degree",
+            cameraMovement: "Surgical Macro Plating Glide",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Crisp platter settle (*TINK*), surgical tweezers click, silky high-gloss glaze drizzle.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum === totalScenes) {
+          scenes.push({
+            num: sceneNum,
+            heading: `INT. HERO SHOWCASE - ${targetDish.toUpperCase()} MACRO REVEAL & CHEF THUMBS-UP ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Ultra-high-saturation hero showcase on ${servingPlatter} showing only the vibrant finished gourmet ${targetDish} alongside 2 clean empty raw dissected samples of ${heroObject} for visual proof (never a whole intact object inside the food). Beat 2: Surgical blade slices cleanly across the crisp ${row0.realElement} & crunchy ${row1.realElement} crust (*CRUNCH-SNAP*), revealing vibrant layered interior textures with wispy edge steam. Beat 3: Camera tilts up smoothly to [@TheShadowAlchemist] in gleaming brass goggles and matte-black tactical mask. Beat 4: Chef gives a calm nod and sharp thumbs-up into the lens! Conceptual ASMR art only — zero tasting or eating.`,
+            shotSize: "Extreme Close-Up to Medium Up-Tilt",
+            cameraMovement: "Macro Pull and Slow Tilt Up",
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Loud razor-crisp cross-section crust crunch (*CRUNCH-SNAP*), tender steam whisper, soft mask-vent exhale. Clean loop end.`,
+            estimatedDurationSeconds: tc.duration,
+          });
+        }
+        continue;
+      }
 
       if (sceneNum === 1) {
         scenes.push({

@@ -206,7 +206,7 @@ function buildCompileContext(project: any) {
   try {
     const attr = JSON.parse(leadChar?.attributes || "{}");
     wardrobeLock = attr.wardrobeLock || attr.wardrobe || "";
-  } catch {}
+  } catch { }
   const resolvedWf = resolveProjectCreativeProfile(project, project.series);
   const isInedibleWorkflow = resolvedWf.module.id === "inedible-kitchen";
   const detected = isInedibleWorkflow
@@ -249,7 +249,7 @@ function parseShotNegativeMeta(raw: string | null | undefined): {
         audioPrompt: typeof parsed.audioPrompt === "string" ? parsed.audioPrompt : "",
       };
     }
-  } catch {}
+  } catch { }
   return { dialogue: "", voiceover: "", audioPrompt: "" };
 }
 
@@ -314,7 +314,7 @@ async function recompileSingleShotWithChannelRules(params: {
       if (attr.wardrobeLock || attr.wardrobe) {
         charWardrobe = attr.wardrobeLock || attr.wardrobe;
       }
-    } catch {}
+    } catch { }
   }
 
   const compiled = compileCinematicPrompt({
@@ -344,11 +344,11 @@ async function recompileSingleShotWithChannelRules(params: {
   const savedNegatives =
     effectiveDialogue || effectiveVoiceover || effectiveAudioPrompt
       ? JSON.stringify({
-          dialogue: effectiveDialogue,
-          voiceover: effectiveVoiceover,
-          audioPrompt: effectiveAudioPrompt,
-          universalNegativePrompt: compiled.universalNegativePrompt,
-        })
+        dialogue: effectiveDialogue,
+        voiceover: effectiveVoiceover,
+        audioPrompt: effectiveAudioPrompt,
+        universalNegativePrompt: compiled.universalNegativePrompt,
+      })
       : compiled.universalNegativePrompt;
 
   await prisma.shot.update({
@@ -502,20 +502,20 @@ export async function executeDirectorActions(
 
   const project = projectId
     ? await prisma.project.findUnique({
-        where: { id: projectId },
-        include: {
-          scenes: {
-            include: { shots: { orderBy: { shotNumber: "asc" } } },
-            orderBy: { sceneNumber: "asc" },
-          },
-          storyArtifacts: {
-            where: { artifactType: "SCREENPLAY" },
-            include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
-          },
-          productionAssets: true,
-          series: true,
+      where: { id: projectId },
+      include: {
+        scenes: {
+          include: { shots: { orderBy: { shotNumber: "asc" } } },
+          orderBy: { sceneNumber: "asc" },
         },
-      })
+        storyArtifacts: {
+          where: { artifactType: "SCREENPLAY" },
+          include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+        },
+        productionAssets: true,
+        series: true,
+      },
+    })
     : null;
 
   if (projectId && !project) {
@@ -546,13 +546,13 @@ export async function executeDirectorActions(
         action: act,
         fallbackDefaults: project
           ? {
-              visualStyle: project.visualStyle,
-              genre: project.genre,
-              tone: project.tone,
-              dialogueMode: project.dialogueMode,
-              aspectRatio: project.aspectRatio,
-              storyLanguage: project.storyLanguage,
-            }
+            visualStyle: project.visualStyle,
+            genre: project.genre,
+            tone: project.tone,
+            dialogueMode: project.dialogueMode,
+            aspectRatio: project.aspectRatio,
+            storyLanguage: project.storyLanguage,
+          }
           : undefined,
       });
 
@@ -592,8 +592,8 @@ export async function executeDirectorActions(
         act.parsedClips && act.parsedClips.length > 0
           ? act.parsedClips
           : act.rawClipPack
-          ? parseClipPromptPack({ rawText: act.rawClipPack })
-          : [];
+            ? parseClipPromptPack({ rawText: act.rawClipPack })
+            : [];
 
       if (entries.length === 0) continue;
 
@@ -664,9 +664,9 @@ export async function executeDirectorActions(
         project && project.id === targetProjId
           ? project
           : await prisma.project.findUnique({
-              where: { id: targetProjId },
-              include: { series: true },
-            });
+            where: { id: targetProjId },
+            include: { series: true },
+          });
       const targetWfId = targetProj
         ? resolveProjectCreativeProfile(targetProj, targetProj.series).module.id
         : "inedible-kitchen";
@@ -1173,8 +1173,8 @@ function buildHeuristicEpisodeProposal(
   const targetRuntime = runtimeMatch
     ? Math.min(90, Math.max(15, Number(runtimeMatch[1])))
     : wantsEightScenes
-    ? 60
-    : 20;
+      ? 60
+      : 20;
   const sceneCount = wantsEightScenes ? 8 : targetRuntime >= 55 ? 8 : targetRuntime >= 40 ? 6 : 5;
 
   const lower = userMessage.toLowerCase();
@@ -1265,11 +1265,10 @@ ${tableMd}
 
 ### 4. Viral Shorts Pacing & Audio Plan
 - **0:00 - 0:03 Pre-Scene Hook**: Macro cleaver slam splitting the red leather cricket ball + willow bat shavings at 0.0s (-1dB high-gain Foley).
-- **Recommended Structure**: **${sceneCount} scenes · ${targetRuntime}s** (${
-      sceneCount >= 8
+- **Recommended Structure**: **${sceneCount} scenes · ${targetRuntime}s** (${sceneCount >= 8
         ? "expanded high-prep workflow: slam harvest -> spice grinding -> precision dicing & grating -> cleaver chopping & marinade -> brass lagan tempering tadka -> dum handi masala reduction -> sealed dum pot steam -> hero platter reveal"
         : "5 high-density scenes"
-    }).
+      }).
 
 Would you like to change the dish, swap any components in the table, or adjust the runtime? When you're happy with it, click **Approve** below (or reply **"Approved"**).`;
 
@@ -1297,62 +1296,62 @@ Would you like to change the dish, swap any components in the table, or adjust t
     : `${formattedSubject} Signature Sizzling Crunch Feast`;
   const equipmentPlan: EquipmentPlan = isDessertSubject
     ? {
-        prepTools:
-          "Damascus chef knife, precision jeweler drivers, granite mortar-and-pestle & cold Carrara marble slab",
-        searingVessel: "double-walled copper chocolate tempering bain-marie & brass blowtorch",
-        mainCookingVessel:
-          "heavy copper ganache melting & tempering kettle with brushed steel pouring spout & custom molds",
-        utensils: "angled pastry offset spatula, heavy balloon whisk & fine-mesh cocoa sifter",
-        servingPlatter: "obsidian-matte slate dessert plinth trimmed with brushed brass",
-      }
+      prepTools:
+        "Damascus chef knife, precision jeweler drivers, granite mortar-and-pestle & cold Carrara marble slab",
+      searingVessel: "double-walled copper chocolate tempering bain-marie & brass blowtorch",
+      mainCookingVessel:
+        "heavy copper ganache melting & tempering kettle with brushed steel pouring spout & custom molds",
+      utensils: "angled pastry offset spatula, heavy balloon whisk & fine-mesh cocoa sifter",
+      servingPlatter: "obsidian-matte slate dessert plinth trimmed with brushed brass",
+    }
     : {
-        prepTools: "Damascus chef knife, sharp stainless shears & mixing bowls",
-        searingVessel: "wide seasoned cast-iron skillet",
-        mainCookingVessel: "deep heavy hammered brass kadai & reduction copper pan",
-        utensils: "long brass cooking chopsticks, stainless slotted skimmer & turner",
-        servingPlatter: "wide bright ceramic platter & brass tasting fork",
-      };
+      prepTools: "Damascus chef knife, sharp stainless shears & mixing bowls",
+      searingVessel: "wide seasoned cast-iron skillet",
+      mainCookingVessel: "deep heavy hammered brass kadai & reduction copper pan",
+      utensils: "long brass cooking chopsticks, stainless slotted skimmer & turner",
+      servingPlatter: "wide bright ceramic platter & brass tasting fork",
+    };
   const comparisonTable: ComparisonRow[] = isDessertSubject
     ? [
-        {
-          realElement: "Tempered dark-chocolate geometric truffles",
-          inedibleCounterpart: `${formattedSubject} circular keys & outer caps`,
-          cookingMethod: "Pry off keys, dice cleanly on oak block, dip & temper in glossy dark ganache",
-          cookingVessel: equipmentPlan.searingVessel,
-        },
-        {
-          realElement: "Caramelized cocoa brittle & mechanism crunch",
-          inedibleCounterpart: `${formattedSubject} internal metallic linkages & frame parts`,
-          cookingMethod: "Unbolt linkages, crush in granite mortar-and-pestle & torch-caramelize",
-          cookingVessel: equipmentPlan.mainCookingVessel,
-        },
-        {
-          realElement: "Spun espresso-chocolate wafer ribbons",
-          inedibleCounterpart: `${formattedSubject} ribbon bands & sculpted shell strips`,
-          cookingMethod: "Unspool bands, shave curls on marble slab & whisk glossy chocolate emulsion",
-          cookingVessel: equipmentPlan.prepTools,
-        },
-      ]
+      {
+        realElement: "Tempered dark-chocolate geometric truffles",
+        inedibleCounterpart: `${formattedSubject} circular keys & outer caps`,
+        cookingMethod: "Pry off keys, dice cleanly on oak block, dip & temper in glossy dark ganache",
+        cookingVessel: equipmentPlan.searingVessel,
+      },
+      {
+        realElement: "Caramelized cocoa brittle & mechanism crunch",
+        inedibleCounterpart: `${formattedSubject} internal metallic linkages & frame parts`,
+        cookingMethod: "Unbolt linkages, crush in granite mortar-and-pestle & torch-caramelize",
+        cookingVessel: equipmentPlan.mainCookingVessel,
+      },
+      {
+        realElement: "Spun espresso-chocolate wafer ribbons",
+        inedibleCounterpart: `${formattedSubject} ribbon bands & sculpted shell strips`,
+        cookingMethod: "Unspool bands, shave curls on marble slab & whisk glossy chocolate emulsion",
+        cookingVessel: equipmentPlan.prepTools,
+      },
+    ]
     : [
-        {
-          realElement: "Crispy fried base / Noodles",
-          inedibleCounterpart: `${formattedSubject} shaved outer shell & wires`,
-          cookingMethod: "2X cleaver dice & scorching pan sear",
-          cookingVessel: equipmentPlan.searingVessel,
-        },
-        {
-          realElement: "Rich textured bite cubes",
-          inedibleCounterpart: `${formattedSubject} dense internal blocks`,
-          cookingMethod: "Geometric 1cm dice & golden culinary glaze",
-          cookingVessel: equipmentPlan.prepTools,
-        },
-        {
-          realElement: "Rich dipping chutney / Gravy",
-          inedibleCounterpart: `Melted translucent ${formattedSubject} glaze reduction`,
-          cookingMethod: "Copper/brass reduction pour",
-          cookingVessel: equipmentPlan.mainCookingVessel,
-        },
-      ];
+      {
+        realElement: "Crispy fried base / Noodles",
+        inedibleCounterpart: `${formattedSubject} shaved outer shell & wires`,
+        cookingMethod: "2X cleaver dice & scorching pan sear",
+        cookingVessel: equipmentPlan.searingVessel,
+      },
+      {
+        realElement: "Rich textured bite cubes",
+        inedibleCounterpart: `${formattedSubject} dense internal blocks`,
+        cookingMethod: "Geometric 1cm dice & golden culinary glaze",
+        cookingVessel: equipmentPlan.prepTools,
+      },
+      {
+        realElement: "Rich dipping chutney / Gravy",
+        inedibleCounterpart: `Melted translucent ${formattedSubject} glaze reduction`,
+        cookingMethod: "Copper/brass reduction pour",
+        cookingVessel: equipmentPlan.mainCookingVessel,
+      },
+    ];
 
   const tableMd = [
     "| Real Dish Element | Inedible Component | Cooking Method | Vessel / Equipment |",
@@ -1458,8 +1457,8 @@ function buildHeuristicProjectProposal(
     storyLanguage: /\b(tamil|pudukkottai|madurai|chennai|amma)\b/i.test(userMessage)
       ? "Tamil"
       : /\b(hindi)\b/i.test(userMessage)
-      ? "Hindi"
-      : "English",
+        ? "Hindi"
+        : "English",
   };
 
   const reply = `Here is your proposed **${mod?.displayName ?? workflowModuleId}** production plan:
@@ -1578,8 +1577,8 @@ export async function handleDirectorChat({
   const pendingUnknownTransformation =
     resolvedScope === "PROJECT" && activeProject && activeWorkflowId === "inedible-kitchen"
       ? await getTransformationArtifactState(activeProject.id)
-          .then((st) => Boolean(st.latestVersion && !st.isLatestVersionApproved && st.validation?.hasUnknownFields))
-          .catch(() => false)
+        .then((st) => Boolean(st.latestVersion && !st.isLatestVersionApproved && st.validation?.hasUnknownFields))
+        .catch(() => false)
       : false;
   const aiAskedClarificationRecently = recentMessages.some(
     (m) =>
@@ -1602,27 +1601,81 @@ export async function handleDirectorChat({
   const currentQc =
     activeProject && activeWorkflowId === "inedible-kitchen"
       ? auditRapidAsmrProject(
-          activeProject.scenes.map((s: any) => ({
-            sceneNumber: s.sceneNumber,
-            heading: s.heading,
-            action: s.actionSummary,
-          })),
-          {
-            title: activeProject.title,
-            description: activeProject.description,
-            sourceIdea: activeProject.sourceIdea,
-            visualStyle: activeProject.visualStyle,
-            genre: activeProject.genre,
-            dialogueMode: activeProject.dialogueMode,
-            seriesSlug: activeProject.series?.slug,
-          }
-        )
+        activeProject.scenes.map((s: any) => ({
+          sceneNumber: s.sceneNumber,
+          heading: s.heading,
+          action: s.actionSummary,
+        })),
+        {
+          title: activeProject.title,
+          description: activeProject.description,
+          sourceIdea: activeProject.sourceIdea,
+          visualStyle: activeProject.visualStyle,
+          genre: activeProject.genre,
+          dialogueMode: activeProject.dialogueMode,
+          seriesSlug: activeProject.series?.slug,
+        }
+      )
       : undefined;
 
   const lowerMsg = userMessage.toLowerCase();
   const isQuestionOrComplaint = /\?|\b(why|how come|without approval|never speak|explain|what happened)\b/i.test(
     lowerMsg
   );
+  const isConditionalOrPrepOnly =
+    /\b(?:fetch|show|display|pull up|give me)\b/i.test(lowerMsg) &&
+    /\b(?:then i will|before i|first|see what)\b/i.test(lowerMsg) &&
+    !/[“"][^"]{2,400}[”"]/.test(userMessage);
+  const isHelpToPrepareEdit =
+    /\b(?:i want to|like to|need to|going to)\s+(?:edit|change|update|rewrite|fix)\b/i.test(lowerMsg) &&
+    /\bcan you help\b|\bhelp me\b/i.test(lowerMsg) &&
+    !/[“"][^"]{2,400}[”"]|\b(?:change\s+(?:it|this|clip|scene|shot|script)\s+to|make\s+(?:him|her|them|garudan|mani|selvam)|replace\s+with)\b/i.test(
+      lowerMsg
+    );
+  const hasExplicitEditOrBuildIntent =
+    hasDocuments ||
+    (!isConditionalOrPrepOnly &&
+      !isHelpToPrepareEdit &&
+      /\b(?:change|edit|update|rewrite|re-write|replace|fix|modify|set|adjust|add|remove|delete|recompile|convert|rename|link|assign|move|switch|connect|apply|import|save|merge|create|generate|render|build|orchestrate|upgrade|revise|expand|rebuild|regenerate|replan|swap|pitch|plan\s+(?:an?|next|new)\s+episode)\b/i.test(
+        lowerMsg
+      ));
+  const isPureReadOrQuestion =
+    !hasExplicitEditOrBuildIntent &&
+    (isQuestionOrComplaint ||
+      isConditionalOrPrepOnly ||
+      isHelpToPrepareEdit ||
+      /^\s*(?:have you|did you|do you|can you|could you|are you|will you|tell me|show me|fetch|read|check|verify|list|summarize|explain|what|which|who|where|when|why|how)\b/i.test(
+        lowerMsg
+      ));
+
+  const shotRefMatch =
+    userMessage.match(/\b(?:clip|shot|beat|scene)\s*(\d{1,2}\.\d{1,2})\b/i) ||
+    userMessage.match(/\bs(\d{1,2}\.\d{1,2})\b/i) ||
+    userMessage.match(/\b(\d{1,2}\.\d{1,2})\b/);
+  const requestedBeatCode = shotRefMatch ? shotRefMatch[1] : undefined;
+  const focusedClipInfo = (() => {
+    if (!requestedBeatCode || !activeProject?.scenes?.length) return undefined;
+    const prefixRe = new RegExp(`^\\s*${requestedBeatCode.replace(".", "\\.")}(?:\\s|\\(|$)`);
+    for (const sc of activeProject.scenes) {
+      for (const sh of sc.shots || []) {
+        if (prefixRe.test(sh.actionDescription || "")) {
+          return { scene: sc, shot: sh, beatCode: requestedBeatCode, meta: parseShotNegativeMeta(sh.negativeConstraints) };
+        }
+      }
+    }
+    const [scNumStr, shNumStr] = requestedBeatCode.split(".");
+    const sc = activeProject.scenes.find((s: any) => s.sceneNumber === parseInt(scNumStr, 10));
+    const sh = sc?.shots?.find((s: any) => s.shotNumber === parseInt(shNumStr, 10));
+    if (!sc || !sh) return undefined;
+    return { scene: sc, shot: sh, beatCode: requestedBeatCode, meta: parseShotNegativeMeta(sh.negativeConstraints) };
+  })();
+  const isExplicitEpisodePlanRequest =
+    resolvedScope === "STUDIO" ||
+    !activeProject ||
+    activeProject.scenes.length === 0 ||
+    /\b(?:new episode|next episode|episode\s*\d+\s+(?:plan|idea|pitch|proposal)|create\s+(?:a\s+|new\s+)?(?:project|episode)|rebuild|regenerate|replan|propose\s+(?:a\s+)?(?:new|full|entire)\s+(?:episode|storyboard|plan)|(?:to\s*)?(?:8|eight|five|5)\s*scenes?|60s|180s)\b/i.test(
+      lowerMsg
+    );
   let proposedActions: DirectorAction[] = [];
   let aiReply = "";
   let proposedEpisodePlan: ProposedEpisodePlan | undefined;
@@ -1684,8 +1737,8 @@ export async function handleDirectorChat({
         const planCh = planToCreate.seriesId
           ? catalog.channels.find((c) => c.id === planToCreate.seriesId)
           : planToCreate.channelTitle
-          ? resolveChannelFromText(planToCreate.channelTitle, catalog.channels)
-          : resolveChannelFromText(
+            ? resolveChannelFromText(planToCreate.channelTitle, catalog.channels)
+            : resolveChannelFromText(
               `${planToCreate.title} ${planToCreate.sourceIdea} ${userMessage}`,
               catalog.channels
             );
@@ -1704,9 +1757,9 @@ export async function handleDirectorChat({
     ) {
       const isReviseExistingCinema = Boolean(
         resolvedScope === "PROJECT" &&
-          activeProject &&
-          activeWorkflowId !== "inedible-kitchen" &&
-          (planToCreate.mode === "REVISE_CURRENT" || planToCreate.targetProjectId === activeProject.id)
+        activeProject &&
+        activeWorkflowId !== "inedible-kitchen" &&
+        (planToCreate.mode === "REVISE_CURRENT" || planToCreate.targetProjectId === activeProject.id)
       );
       const wfId = (planToCreate.workflowModule || activeWorkflowId || "general-cinema") as WorkflowModuleId;
       if (isReviseExistingCinema && activeProject) {
@@ -1748,11 +1801,11 @@ export async function handleDirectorChat({
     } else {
       const isReviseCurrent = Boolean(
         planToCreate.mode === "REVISE_CURRENT" ||
-          (resolvedScope === "PROJECT" &&
-            activeProject &&
-            (planToCreate.targetProjectId === activeProject.id ||
-              (typeof activeProject.episodeNumber === "number" &&
-                planToCreate.episodeNumber === activeProject.episodeNumber)))
+        (resolvedScope === "PROJECT" &&
+          activeProject &&
+          (planToCreate.targetProjectId === activeProject.id ||
+            (typeof activeProject.episodeNumber === "number" &&
+              planToCreate.episodeNumber === activeProject.episodeNumber)))
       );
 
       if (isReviseCurrent && activeProject) {
@@ -1907,8 +1960,8 @@ export async function handleDirectorChat({
     const charList = parsedSb ? parsedSb.assets.map((a) => `**${a.name}** (${a.assetType})`).join(", ") : "";
     const chapterSummary = parsedSb
       ? parsedSb.chapters
-          .map((ch) => `- **Scene ${ch.chapterNumber} (${ch.title}):** ${ch.beats.length} shots (${ch.timeOfDay})`)
-          .join("\n")
+        .map((ch) => `- **Scene ${ch.chapterNumber} (${ch.title}):** ${ch.beats.length} shots (${ch.timeOfDay})`)
+        .join("\n")
       : "";
 
     const wantsImmediateApply =
@@ -1990,12 +2043,14 @@ export async function handleDirectorChat({
     resolvedScope === "PROJECT" &&
     activeProject &&
     activeWorkflowId !== "inedible-kitchen" &&
-    !isQuestionOrComplaint &&
-    /\b(?:clip|shot|beat)\s*(\d{1,2}\.\d{1,2})\b/i.test(userMessage) &&
+    !isPureReadOrQuestion &&
+    /(?:\b(?:clip|shot|beat|scene)\s*\d{1,2}\.\d{1,2}\b|\bs\d{1,2}\.\d{1,2}\b)/i.test(userMessage) &&
     /[“"][^"]{2,400}[”"]/.test(userMessage) &&
     !hasDocuments
   ) {
-    const clipMatch = userMessage.match(/\b(?:clip|shot|beat)\s*(\d{1,2}\.\d{1,2})\b/i);
+    const clipMatch =
+      userMessage.match(/\b(?:clip|shot|beat|scene)\s*(\d{1,2}\.\d{1,2})\b/i) ||
+      userMessage.match(/\bs(\d{1,2}\.\d{1,2})\b/i);
     const beatCode = clipMatch![1];
     const quoteMatch = userMessage.replace(/[“”]/g, '"').match(/"([^"]{2,400})"/);
     const speakerHintMatch = userMessage.match(/\b(?:for|by|speaker)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/);
@@ -2061,11 +2116,10 @@ export async function handleDirectorChat({
       currentQc.checks.find((c) => c.checkId === "SEAMLESS_LOOP_ENGINEERING")?.passed ?? true;
     aiReply = `Current ASMR QC Score for "${activeProject.title}" is **${currentQc.overallScore}/100** (${currentQc.rating}).
 • 0.0s Acoustic Hook: ${hookPass ? "Passed (Instant Slam)" : "Warning: Needs 0.0s Acoustic Impact"}
-• Prop Nostalgia Rating: ${
-      nostalgiaCheck?.score === 100
+• Prop Nostalgia Rating: ${nostalgiaCheck?.score === 100
         ? "Tier S/A (High Viral Tech)"
         : "Tier B (Raw Material - Needs 2X Processing)"
-    }
+      }
 • Seamless Loop: ${loopPass ? "Passed (120% APVD Ready)" : "Needs Loop Alignment"}
 Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") : "None. Production ready!"}`;
   } else if (
@@ -2180,18 +2234,15 @@ Violations: ${currentQc.violations.length > 0 ? currentQc.violations.join("; ") 
       const projectContextBlock =
         resolvedScope === "PROJECT" && activeProject
           ? isInedibleProjectContext
-            ? `Active Episode Focus: "${activeProject.title}" (Episode ${
-                activeProject.episodeNumber ?? 1
-              }, Hero: "${heroObject}", Runtime: ${activeProject.targetRuntime}s)
+            ? `Active Episode Focus: "${activeProject.title}" (Episode ${activeProject.episodeNumber ?? 1
+            }, Hero: "${heroObject}", Runtime: ${activeProject.targetRuntime}s)
 Active Project Scenes:
 ${activeProject.scenes
-  .map((s: any) => `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 400)}`)
-  .join("\n")}
-IN-EPISODE EDITING RULE: You are INSIDE Episode ${
-                activeProject.episodeNumber ?? 1
-              }. If the user wants to alter ingredients, cooking steps, comparison table, or runtime for THIS episode, propose the revised table/dish in "proposedEpisodePlan" with episodeNumber: ${
-                activeProject.episodeNumber ?? 1
-              } (it will update THIS episode in-place without creating a duplicate!), OR use UPDATE_SCENE actions for targeted single-scene changes.`
+              .map((s: any) => `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 400)}`)
+              .join("\n")}
+IN-EPISODE EDITING RULE: You are INSIDE Episode ${activeProject.episodeNumber ?? 1
+            }. If the user wants to alter ingredients, cooking steps, comparison table, or runtime for THIS episode, propose the revised table/dish in "proposedEpisodePlan" with episodeNumber: ${activeProject.episodeNumber ?? 1
+            } (it will update THIS episode in-place without creating a duplicate!), OR use UPDATE_SCENE actions for targeted single-scene changes.`
             : `Active Cinema Project Focus: "${activeProject.title}" (Episode ${activeProject.episodeNumber ?? 1}, Channel: ${activeProject.series?.title || "Unassigned"})
 Workflow: ${activeWorkflow?.module.displayName ?? "General Cinema"} (${activeWorkflowId})
 Visual Style: ${activeProject.visualStyle}
@@ -2203,18 +2254,24 @@ Aspect Ratio: ${activeProject.aspectRatio}
 Source Idea: ${activeProject.sourceIdea}
 Available User Channels:
 ${catalog.channels.map((c) => `- ${c.title} (${c.slug}): ${c.workflowModule}, ${c.visualStyle}, ${c.storyLanguage}, ${c.aspectRatio}`).join("\n") || "(none)"}
-Active Scenes & Clips:
+Active Scenes & Clips (Read Full Context Carefully):
 ${activeProject.scenes
   .map((s: any) => {
     const clipLines = (s.shots || [])
       .map((sh: any) => {
         const meta = parseShotNegativeMeta(sh.negativeConstraints);
-        return `  * Shot ${s.sceneNumber}.${sh.shotNumber}: ${sh.actionDescription.slice(0, 120)}${meta.dialogue ? ` | Dialogue: ${meta.dialogue.slice(0, 120)}` : ""}`;
+        const vo = sh.voiceover || sh.narration ? ` | VO: ${(sh.voiceover || sh.narration).slice(0, 200)}` : "";
+        const cam = sh.shotSize || sh.cameraMovement ? ` [${sh.shotSize || "Shot"}${sh.cameraMovement ? `, ${sh.cameraMovement}` : ""}]` : "";
+        return `  * Shot ${s.sceneNumber}.${sh.shotNumber}${cam}: ${sh.actionDescription.slice(0, 380)}${meta.dialogue ? ` | Dialogue: ${meta.dialogue.slice(0, 360)}` : ""}${vo}`;
       })
       .join("\n");
-    return `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 200)}\n${clipLines}`;
+    return `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 300)}\n${clipLines}`;
   })
-  .join("\n") || "(none yet)"}`
+  .join("\n") || "(none yet)"}${
+        focusedClipInfo
+          ? `\n\nFOCUSED CLIP (${focusedClipInfo.beatCode} — Scene ${focusedClipInfo.scene.sceneNumber}: ${focusedClipInfo.scene.heading}) FULL DETAILS:\n- Shot Size / Camera / Lighting: ${focusedClipInfo.shot.shotSize || "Medium Shot"} | ${focusedClipInfo.shot.cameraMovement || "Static"} | ${focusedClipInfo.shot.lighting || "Natural"}\n- Full Visual Action: ${focusedClipInfo.shot.actionDescription}\n- Full Spoken Dialogue: ${focusedClipInfo.meta.dialogue || "(none)"}\n- Voiceover / Audio: ${focusedClipInfo.shot.audioPrompt || focusedClipInfo.meta.voiceover || "(none)"}\n- Current Still Image Prompt (excerpt): ${(focusedClipInfo.shot.imagePrompt || "").slice(0, 500)}\n- Current Video (I2V) Prompt (excerpt): ${(focusedClipInfo.shot.videoPrompt || "").slice(0, 600)}`
+          : ""
+      }`
           : `Scope: STUDIO PLANNING (Channel-wide brainstorming & new episode architecture — do NOT confuse past episodes with the new episode being planned!)`;
 
       const systemPrompt =
@@ -2222,18 +2279,19 @@ ${activeProject.scenes
           ? `You are a collaborative, multi-genre AI Film Director Co-Pilot inside FrameForge Studio with full live control over scenes, individual clips, spoken dialogue, and channel settings.
 ${projectContextBlock}
 
-${memoryBlock}${
-              hasAttachments
-                ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
+${memoryBlock}${hasAttachments
+            ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
 - Inspect every visual detail of the attached image(s) carefully (characters, framing, continuity, dialogue, lighting, UI layout/errors).
 - Explain clearly what you observe and propose targeted "UPDATE_SHOT" or "UPDATE_SCENE" actions if edits are requested.\n\n`
-                : ""
-            }CRITICAL RULES FOR NON-COOKING CINEMA PROJECTS:
+            : ""
+          }CRITICAL RULES FOR NON-COOKING CINEMA PROJECTS:
 1. Respect this project's exact channel (${activeProject.series?.title || "General"}), genre (${activeProject.genre || "Cinema"}), visualStyle (${activeProject.visualStyle}), language (${activeProject.storyLanguage}), and dialogueMode (${activeProject.dialogueMode}).
 2. STRICTLY NEVER inject cooking kitchens, cutting boards, cleavers, comparison tables, dishes, ASMR food tropes, or "The Shadow Alchemist" into this project.
-3. For individual clip requests (dialogue change, camera/motion change, shot size, or beat adjustment), ALWAYS use "UPDATE_SHOT" with exact "beatCode" (e.g. "2.8", "6.2") or "sceneNumber" + "shotNumber" so only that clip changes without overwriting sibling clips! Preserve exact Tamil dialogue and explicit speaker labels (e.g. 'Selvam, on camera: "..."').
-4. For channel linking, episode title, or episode number requests, return "UPDATE_PROJECT_SETTINGS".
-5. NEVER auto-create a new project without creator confirmation.
+3. For individual clip requests (e.g. changing "scene 2.4" or "clip 2.4" script, dialogue, camera/motion, shot size, or beat adjustment), ALWAYS use "UPDATE_SHOT" with exact "beatCode" (e.g. "2.4", "2.8", "6.2") or "sceneNumber" + "shotNumber" so only that clip changes without overwriting sibling clips! Keep "proposedEpisodePlan": null and preserve exact Tamil dialogue and explicit speaker labels (e.g. 'Selvam, on camera: "..."').
+4. For channel linking, episode title, or episode number requests, return "UPDATE_PROJECT_SETTINGS" and keep "proposedEpisodePlan": null.
+5. READ-ONLY QUESTIONS, FETCH & PREP REQUESTS: If the user is asking a question, checking whether you read the script/storyboard, asking to fetch/show a clip (e.g. "fetch the s2.4 clip story"), or saying they want help planning an edit before giving the new script (e.g. "I want to edit s2.4, can you help me"), share the exact details/options from "Active Scenes & Clips" / "FOCUSED CLIP" and ALWAYS return "proposedEpisodePlan": null and "actions": [].
+6. NEVER auto-create a project and NEVER populate "proposedEpisodePlan" (MUST be null!) unless the user explicitly asks to create a brand-new episode/project or rebuild the entire multi-scene episode from scratch.
+7. NEVER include "RECOMPILE_PROMPTS" in "actions" unless the user explicitly asks to recompile prompts ("UPDATE_SHOT" and "UPDATE_SCENE" already recompile prompts automatically).
 
 Recent Chat History (${recentMessages.length} turns):
 ${historySummary || "(none)"}
@@ -2258,13 +2316,12 @@ Next Episode Number if planning a new episode: ${defaultNextEpNum}
 Series Ground Truth (Do not repeat dishes already made in older episodes):
 ${catalog.seriesSummary}${analyticsContextBlock}
 
-${memoryBlock}${
-              hasAttachments
-                ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
+${memoryBlock}${hasAttachments
+            ? `ATTACHED SCREENSHOTS / IMAGES (${providerAttachments.length}):
 - Inspect every visual detail of the attached image(s) carefully: check hands/fingers, [@Character] mask & brass goggles consistency, inedible vs real-food texture, cookware continuity, UI layout/errors, or typography.
 - Explain clearly what you observe in the screenshot and how to fix it. If inside a project and the user wants a scene fixed based on the screenshot, propose exact scene updates ("UPDATE_SCENE") or a revised comparison table/process plan.\n\n`
-                : ""
-            }CRITICAL CONVERSATIONAL & MULTI-CHANNEL RULES:
+            : ""
+          }CRITICAL CONVERSATIONAL & MULTI-CHANNEL RULES:
 1. NEVER automatically create a project or mutate scenes when the user is pitching an idea, asking a question, complaining, or discussing options!
 2. RESPECT WHICH YOUTUBE CHANNEL THE USER SELECTED ("YouTube Channels" list above):
    - **If the user asks for 'theinediblekitchen' / Inedible Kitchen** (or pitches transforming a non-food object into a dish):
@@ -2372,7 +2429,7 @@ Return valid JSON:
           .transform((v) => v ?? []),
       });
 
-      const CHAT_LLM_TIMEOUT_MS = 40_000;
+      const CHAT_LLM_TIMEOUT_MS = 28_000;
       let llmTimer: ReturnType<typeof setTimeout> | undefined;
       const res = await Promise.race([
         provider.generateStructured({
@@ -2382,11 +2439,12 @@ Return valid JSON:
             : userMessage,
           schema: ResponseSchema,
           modelId,
+          timeoutMs: 22_000,
           attachments: hasAttachments ? providerAttachments : undefined,
         }),
         new Promise<never>((_, reject) => {
           llmTimer = setTimeout(
-            () => reject(new Error("AI Director response timed out after 40s")),
+            () => reject(new Error("AI Director response timed out after 28s")),
             CHAT_LLM_TIMEOUT_MS
           );
         }),
@@ -2404,21 +2462,28 @@ Return valid JSON:
           "ALIGN_PROP_CONTINUITY",
         ]);
         aiReply = res.data.reply;
-        const filteredActions = (res.data.actions || []).filter((a) =>
-          VALID_INLINE_ACTIONS.has(a.type)
-        ) as DirectorAction[];
+        const filteredActions = (res.data.actions || []).filter((a) => {
+          if (!VALID_INLINE_ACTIONS.has(a.type)) return false;
+          if (isPureReadOrQuestion) return false;
+          if (a.type === "RECOMPILE_PROMPTS" && !/\brecompile\b/i.test(lowerMsg)) return false;
+          return true;
+        }) as DirectorAction[];
         proposedActions =
           resolvedScope === "PROJECT"
             ? filteredActions
             : filteredActions.filter((a) => a.type === "AUDIT_QC");
 
-        if (res.data.proposedEpisodePlan) {
+        const allowEpisodeProposalFromLlm =
+          !isPureReadOrQuestion &&
+          (activeWorkflowId === "inedible-kitchen" || isExplicitEpisodePlanRequest);
+
+        if (res.data.proposedEpisodePlan && allowEpisodeProposalFromLlm) {
           const isSameActiveEpisode = Boolean(
             resolvedScope === "PROJECT" &&
-              activeProject &&
-              (typeof activeProject.episodeNumber === "number"
-                ? res.data.proposedEpisodePlan.episodeNumber === activeProject.episodeNumber
-                : !/\b(next episode|new episode|another episode)\b/i.test(userMessage))
+            activeProject &&
+            (typeof activeProject.episodeNumber === "number"
+              ? res.data.proposedEpisodePlan.episodeNumber === activeProject.episodeNumber
+              : !/\b(next episode|new episode|another episode)\b/i.test(userMessage))
           );
 
           const requestedEight = /\b(?:to\s*)?(?:8|eight)\s*scenes?\b/i.test(userMessage);
@@ -2435,12 +2500,12 @@ Return valid JSON:
 
           const cleanedEquipmentPlan = res.data.proposedEpisodePlan.equipmentPlan
             ? {
-                prepTools: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.prepTools),
-                searingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.searingVessel),
-                mainCookingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.mainCookingVessel),
-                utensils: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.utensils),
-                servingPlatter: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.servingPlatter),
-              }
+              prepTools: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.prepTools),
+              searingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.searingVessel),
+              mainCookingVessel: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.mainCookingVessel),
+              utensils: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.utensils),
+              servingPlatter: cleanNone(res.data.proposedEpisodePlan.equipmentPlan.servingPlatter),
+            }
             : undefined;
 
           const recentUserContext = recentMessages
@@ -2496,11 +2561,11 @@ Return valid JSON:
                 ].includes(e.code),
               )
                 ? discoverTransformationDesignDeterministic({
-                    title: res.data.proposedEpisodePlan.title,
-                    sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-                    targetRuntimeSeconds: adjustedRuntime,
-                    dishNameOverride: res.data.proposedEpisodePlan.dishName,
-                  })
+                  title: res.data.proposedEpisodePlan.title,
+                  sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
+                  targetRuntimeSeconds: adjustedRuntime,
+                  dishNameOverride: res.data.proposedEpisodePlan.dishName,
+                })
                 : candidateDesign;
 
             proposedEpisodePlan = {
@@ -2528,10 +2593,10 @@ Return valid JSON:
               resolvedScope === "PROJECT" && activeProject
                 ? activeWorkflowId
                 : targetChannel?.workflowModule ||
-                  res.data.proposedEpisodePlan.workflowModule ||
-                  recommendWorkflowModuleForIdea(
-                    `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
-                  );
+                res.data.proposedEpisodePlan.workflowModule ||
+                recommendWorkflowModuleForIdea(
+                  `${res.data.proposedEpisodePlan.title} ${res.data.proposedEpisodePlan.sourceIdea}`
+                );
             const wfDefault = getWorkflowModule(nonInedibleWf as WorkflowModuleId)?.defaultProfile;
             proposedEpisodePlan = {
               ...res.data.proposedEpisodePlan,
@@ -2609,6 +2674,14 @@ Return valid JSON:
           proposedEpisodePlan: revisedProposal,
           details: `Proposed in-place 8-scene upgrade for Ep ${epNum}: ${revisedProposal.dishName}`,
         });
+      } else if (focusedClipInfo && resolvedScope === "PROJECT" && activeProject) {
+        aiReply = `Here is **Clip ${focusedClipInfo.beatCode}** (**Scene ${focusedClipInfo.scene.sceneNumber}: ${focusedClipInfo.scene.heading}**) in **${activeProject.title}**:\n\n- **Camera / Framing:** ${focusedClipInfo.shot.shotSize || "Medium Shot"} · ${focusedClipInfo.shot.cameraMovement || "Static"}\n- **Visual Action:** ${focusedClipInfo.shot.actionDescription}\n- **Spoken Dialogue:** ${focusedClipInfo.meta.dialogue || "(silent / no dialogue)"}\n\nTell me what you'd like to change in **Clip ${focusedClipInfo.beatCode}** (for example: *'Update s${focusedClipInfo.beatCode} dialogue to "..."'* or *'Change s${focusedClipInfo.beatCode} action so ...'*), and I'll update only that clip and recompile its prompts cleanly.`;
+      } else if (isPureReadOrQuestion && resolvedScope === "PROJECT" && activeProject && activeWorkflowId !== "inedible-kitchen" && activeProject.scenes.length > 0 && !/\b(why|without approval|never speak)\b/i.test(lowerMsg)) {
+        const totalShots = activeProject.scenes.reduce((sum: number, s: any) => sum + (s.shots?.length ?? 0), 0);
+        const sceneLines = activeProject.scenes
+          .map((s: any) => `- **Scene ${s.sceneNumber} (${s.heading}):** ${s.shots?.length ?? 0} shot(s) — ${s.actionSummary.slice(0, 140)}`)
+          .join("\n");
+        aiReply = `Yes, I have loaded the full **${activeProject.title}** storyboard (**${activeProject.scenes.length} scenes · ${totalShots} shots**):\n\n${sceneLines}\n\nTell me any specific scene or clip (for example: *"Change scene 2.4 action/dialogue to ..."*) and I will update only that shot cleanly.`;
       } else if (isQuestionOrComplaint && !/\b(cricket|bat|ball)\b/i.test(lowerMsg)) {
         aiReply =
           resolvedScope === "PROJECT" && activeProject && activeWorkflowId !== "inedible-kitchen"
@@ -2655,9 +2728,9 @@ Return valid JSON:
             catalog.channels.find((c) => c.workflowModule === "inedible-kitchen");
           const isSameActiveEpisode = Boolean(
             resolvedScope === "PROJECT" &&
-              activeProject &&
-              typeof activeProject.episodeNumber === "number" &&
-              proposal.episodeNumber === activeProject.episodeNumber
+            activeProject &&
+            typeof activeProject.episodeNumber === "number" &&
+            proposal.episodeNumber === activeProject.episodeNumber
           );
           aiReply = reply;
           proposedEpisodePlan = {
@@ -2701,7 +2774,7 @@ Return valid JSON:
     {
       confirmPaidGeneration: Boolean(
         confirmPaidGeneration ||
-          (planToCreate?.paidConfirmationRequest && isExplicitApprovalMessage(userMessage))
+        (planToCreate?.paidConfirmationRequest && isExplicitApprovalMessage(userMessage))
       ),
       useMock,
       clarificationText: userMessage,
@@ -2735,11 +2808,11 @@ Return valid JSON:
     });
   }
 
-  // 5. Fold older turns into rolling Long-Term Memory when conversation grows beyond RECENT_MESSAGE_LIMIT
+  // 5. Fold older turns into rolling Long-Term Memory deterministically (<5ms, never block reply on a second LLM call)
   await refreshThreadLongTermMemory({
     threadId: thread.id,
     ownerId,
-    allowLlmSummary: true,
+    allowLlmSummary: false,
   });
 
   return {

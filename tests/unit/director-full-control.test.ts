@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { deflateRawSync } from "node:zlib";
 import { prisma } from "@/lib/db/client";
+import * as resolveProviderMod from "@/lib/providers/resolve";
 import {
   extractTextDocumentFromUpload,
   hasClipPromptPackStructure,
@@ -385,5 +386,128 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(createdEp?.storyLanguage).toBe("English");
     expect(createdEp?.productionAssets.some((a) => a.name === "The Shadow Alchemist")).toBe(true);
     expect(createdEp?.scenes[0]?.shots[0]?.imagePrompt).toContain("[@TheShadowAlchemist]");
+  });
+
+  it("answers read-only cinema questions without firing RECOMPILE_PROMPTS or Approve & Update Storyboard, and supports 'scene X.Y' edits", async () => {
+    const docxBuf = buildTestDocx(SAMPLE_DOCX_PARAGRAPHS);
+    await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "Apply this storyboard to Episode 1 under TVKadviser channel.",
+      attachments: [
+        {
+          filename: "Master_Storyboard.docx",
+          mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          base64Data: docxBuf.toString("base64"),
+        },
+      ],
+    });
+
+    // 1. Heuristic/fallback read-only questions must NEVER return actions or proposedEpisodePlan
+    const readRes1 = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "Have you fully read the storyboard in this app by scene by scene ?",
+    });
+    expect(readRes1.actionsTaken).toHaveLength(0);
+    expect(readRes1.proposedEpisodePlan).toBeUndefined();
+    expect(readRes1.reply).toContain("Scene 1");
+
+    const readRes2 = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "in the garudan force episode 1 project. Have you analysised full script ?",
+    });
+    expect(readRes2.actionsTaken).toHaveLength(0);
+    expect(readRes2.proposedEpisodePlan).toBeUndefined();
+
+    // 1b. Preparing to edit / fetching s2.8 shows exact Clip 2.8 story cleanly with zero mutations
+    const helpRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "I want to edit the script of s2.8 in the garudan project. can you help me",
+    });
+    expect(helpRes.actionsTaken).toHaveLength(0);
+    expect(helpRes.proposedEpisodePlan).toBeUndefined();
+    expect(helpRes.reply).toContain("Clip 2.8");
+    expect(helpRes.reply).not.toContain("Ask me to coordinate your screenplay");
+
+    const fetchRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: "fetch the s2.8 clip story here. then i will tell you what we can change in that",
+    });
+    expect(fetchRes.actionsTaken).toHaveLength(0);
+    expect(fetchRes.proposedEpisodePlan).toBeUndefined();
+    expect(fetchRes.reply).toContain("Clip 2.8");
+
+    // 2. Polite question-form edit targeting "scene 2.8" works and does not spawn a whole-storyboard proposal
+    const sceneEditRes = await handleDirectorChat({
+      scope: "PROJECT",
+      projectId: testProjectId,
+      ownerId: testOwnerId,
+      userMessage: 'Can you change scene 2.8 dialogue for Selvam to "டேய் மச்சான் சீக்கிரம் வா!"?',
+    });
+    expect(sceneEditRes.actionsTaken.some((a) => a.type === "UPDATE_SHOT")).toBe(true);
+    expect(sceneEditRes.proposedEpisodePlan).toBeUndefined();
+    const shot28After = await prisma.shot.findFirst({
+      where: { projectId: testProjectId, actionDescription: { startsWith: "2.8" } },
+    });
+    expect(shot28After?.videoPrompt).toContain("டேய் மச்சான் சீக்கிரம் வா!");
+
+    // 3. Even if a live LLM returns spurious RECOMPILE_PROMPTS + proposedEpisodePlan on a question, server strips them
+    const spy = vi.spyOn(resolveProviderMod, "resolveTextProvider").mockResolvedValue({
+      provider: {
+        generateStructured: async (input: { userPrompt: string }) => ({
+          data: {
+            reply: /change scene 2\.9/i.test(input.userPrompt)
+              ? "Updated Scene 2.9 cleanly."
+              : "Yes, I read every scene of Garudan Force Episode 1.",
+            proposedEpisodePlan: {
+              episodeNumber: 1,
+              title: "Ep 1: Sci-Fi / Public Safety Procedural",
+              sourceIdea: "Garudan Force",
+              dishName: "Sci-Fi Public Safety Procedural",
+              targetRuntime: 180,
+              sceneCount: 6,
+            },
+            actions: /change scene 2\.9/i.test(input.userPrompt)
+              ? [{ type: "UPDATE_SHOT", beatCode: "2.9", actionDescription: "2.9 (Street stop): Selvam freezes in place beside the motorcycle." }]
+              : [{ type: "RECOMPILE_PROMPTS" }],
+          },
+        }),
+      } as any,
+      modelId: "mock-gemini",
+    });
+
+    try {
+      const llmReadGuard = await handleDirectorChat({
+        scope: "PROJECT",
+        projectId: testProjectId,
+        ownerId: testOwnerId,
+        userMessage: "Have you fully read the storyboard in this app by scene by scene ?",
+      });
+      expect(llmReadGuard.reply).toContain("Garudan Force");
+      expect(llmReadGuard.actionsTaken).toHaveLength(0);
+      expect(llmReadGuard.proposedEpisodePlan).toBeUndefined();
+
+      // And an LLM-assisted scene 2.9 UPDATE_SHOT executes cleanly and suppresses unrequested proposedEpisodePlan
+      const llmShotEdit = await handleDirectorChat({
+        scope: "PROJECT",
+        projectId: testProjectId,
+        ownerId: testOwnerId,
+        userMessage: "Change scene 2.9 script so Selvam freezes in place",
+      });
+      expect(llmShotEdit.actionsTaken.some((a) => a.type === "UPDATE_SHOT")).toBe(true);
+      expect(llmShotEdit.actionsTaken.some((a) => a.type === "RECOMPILE_PROMPTS")).toBe(false);
+      expect(llmShotEdit.proposedEpisodePlan).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

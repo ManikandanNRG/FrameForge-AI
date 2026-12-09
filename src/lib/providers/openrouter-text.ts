@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import OpenAI from "openai";
 import { z } from "zod";
 import type {
@@ -19,31 +20,92 @@ export const OPENROUTER_TEXT_MODELS: ModelDescriptor[] = [
 
 export const OPENROUTER_DEFAULT_MODEL = "openrouter/free";
 
-const OPENROUTER_TIMEOUT_MS = 45_000;
-const OPENROUTER_TOTAL_BUDGET_MS = 100_000;
+const OPENROUTER_TIMEOUT_MS = 30_000;
+const OPENROUTER_TOTAL_BUDGET_MS = 75_000;
+const OR_CATALOG_TTL_MS = 30 * 60 * 1000;
+const OR_TRANSIENT_COOLDOWN_MS = 10 * 60 * 1000;
+const OR_DEPRECATED_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 
-async function discoverOpenRouterFreeModels(): Promise<string[]> {
+let cachedOpenRouterFreeModels: { text: string[]; vision: string[]; fetchedAt: number } | null = null;
+const provenOrModelByKey = new Map<string, string>();
+const orCooldownByKey = new Map<string, number>();
+
+function orKeyHash(apiKey: string): string {
+  return createHash("sha256").update(apiKey || "anon").digest("hex").slice(0, 16);
+}
+
+function isOrCoolingDown(kHash: string, modelId: string): boolean {
+  const key = `${kHash}:${modelId}`;
+  const until = orCooldownByKey.get(key);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    orCooldownByKey.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markOrFailure(kHash: string, modelId: string, ms: number): void {
+  orCooldownByKey.set(`${kHash}:${modelId}`, Date.now() + ms);
+  if (provenOrModelByKey.get(kHash) === modelId) {
+    provenOrModelByKey.delete(kHash);
+  }
+}
+
+async function discoverOpenRouterFreeModels(
+  forceRefresh = false,
+): Promise<{ text: string[]; vision: string[] }> {
+  if (
+    !forceRefresh &&
+    cachedOpenRouterFreeModels &&
+    Date.now() - cachedOpenRouterFreeModels.fetchedAt < OR_CATALOG_TTL_MS
+  ) {
+    return {
+      text: cachedOpenRouterFreeModels.text,
+      vision: cachedOpenRouterFreeModels.vision,
+    };
+  }
   try {
     const res = await fetch("https://openrouter.ai/api/v1/models", {
       signal: AbortSignal.timeout(5_000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      return cachedOpenRouterFreeModels
+        ? { text: cachedOpenRouterFreeModels.text, vision: cachedOpenRouterFreeModels.vision }
+        : { text: [], vision: [] };
+    }
     const json = (await res.json()) as {
-      data?: Array<{ id?: string; pricing?: { prompt?: string; completion?: string } }>;
+      data?: Array<{
+        id?: string;
+        pricing?: { prompt?: string; completion?: string };
+        architecture?: { input_modalities?: string[]; modality?: string };
+      }>;
     };
-    return (json.data || [])
+    const freeAll = (json.data || []).filter(
+      (m) =>
+        m.id &&
+        m.id.endsWith(":free") &&
+        m.pricing?.prompt === "0" &&
+        m.pricing?.completion === "0",
+    );
+    const vision = freeAll
       .filter(
         (m) =>
-          m.id &&
-          m.id.endsWith(":free") &&
-          m.pricing?.prompt === "0" &&
-          m.pricing?.completion === "0" &&
-          !/vision|vl|image|audio/i.test(m.id),
+          (m.architecture?.input_modalities || []).includes("image") ||
+          /vl|vision|gemma-4|gemini|qwen.*vl/i.test(m.id!),
       )
       .map((m) => m.id!)
-      .slice(0, 4);
+      .slice(0, 6);
+    const text = freeAll
+      .filter((m) => !/vision|vl|image|audio/i.test(m.id!))
+      .map((m) => m.id!)
+      .slice(0, 6);
+    cachedOpenRouterFreeModels = { text, vision, fetchedAt: Date.now() };
+    return { text, vision };
   } catch {
-    return [];
+    return cachedOpenRouterFreeModels
+      ? { text: cachedOpenRouterFreeModels.text, vision: cachedOpenRouterFreeModels.vision }
+      : { text: [], vision: [] };
   }
 }
 
@@ -64,8 +126,10 @@ function extractJsonText(raw: string): string {
 export class OpenRouterTextProvider implements TextGenerationProvider {
   readonly id = "openrouter";
   private client: OpenAI;
+  private apiKey: string;
 
   constructor(apiKey: string) {
+    this.apiKey = apiKey;
     this.client = new OpenAI({
       apiKey,
       baseURL: "https://openrouter.ai/api/v1",
@@ -90,25 +154,34 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
   async generateStructured<S extends z.ZodType<any, any, any>>(
     input: StructuredTextInput<S>,
   ): Promise<GenerationResult<z.infer<S>>> {
-    const perCallTimeoutMs = input.timeoutMs ?? OPENROUTER_TIMEOUT_MS;
-    const totalBudgetMs = Math.max(OPENROUTER_TOTAL_BUDGET_MS, perCallTimeoutMs * 2);
+    const kHash = orKeyHash(this.apiKey);
+    const totalBudgetMs = input.timeoutMs ? Math.max(input.timeoutMs, 10_000) : OPENROUTER_TOTAL_BUDGET_MS;
+    const perCallTimeoutMs = Math.min(input.timeoutMs ?? OPENROUTER_TIMEOUT_MS, totalBudgetMs);
     const hasImages = Boolean(input.attachments && input.attachments.length > 0);
-    // Prioritize fast vision-capable free models when images are attached
-    const candidateModels = (
+    const liveCatalog = await discoverOpenRouterFreeModels(false);
+    const proven = hasImages ? undefined : provenOrModelByKey.get(kHash);
+
+    const rawCandidates = (
       hasImages
         ? [
+            ...liveCatalog.vision,
             "google/gemma-4-31b-it:free",
             "google/gemma-4-26b-a4b-it:free",
             "nvidia/nemotron-3.5-super-vl:free",
             input.modelId,
           ]
         : [
+            proven,
             input.modelId,
             "openrouter/free",
+            ...liveCatalog.text,
             "google/gemma-4-31b-it:free",
             "google/gemma-4-26b-a4b-it:free",
           ]
     ).filter((v, i, a): v is string => Boolean(v) && a.indexOf(v) === i);
+
+    const activeCandidates = rawCandidates.filter((id) => !isOrCoolingDown(kHash, id));
+    const candidateModels = activeCandidates.length > 0 ? activeCandidates : rawCandidates;
 
     let lastError: string | null = null;
     let discovered = false;
@@ -125,6 +198,11 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
       for (let attempt = 0; attempt <= 1; attempt++) {
         const remaining = deadline - Date.now();
         if (remaining < 2000) break;
+
+        const hasMoreCandidates = idx < Math.min(candidateModels.length, 7) - 1;
+        const attemptBudgetMs = hasMoreCandidates
+          ? Math.min(perCallTimeoutMs, remaining, Math.max(9_000, Math.floor(remaining * 0.6)))
+          : Math.min(perCallTimeoutMs, remaining);
 
         try {
           const repairNote =
@@ -153,7 +231,7 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
               ],
               temperature: 0.7,
             },
-            { timeout: Math.min(perCallTimeoutMs, remaining) }
+            { timeout: attemptBudgetMs }
           );
 
           const raw = response.choices[0]?.message?.content ?? "";
@@ -169,6 +247,7 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
 
           const validated = input.schema.safeParse(parsed);
           if (validated.success) {
+            if (!hasImages) provenOrModelByKey.set(kHash, activeModelId);
             return {
               data: validated.data,
               providerJobId: response.id,
@@ -190,11 +269,19 @@ export class OpenRouterTextProvider implements TextGenerationProvider {
             useJsonMode = false;
             continue;
           }
-          if (!discovered && !hasImages && (lastError.includes("429") || lastError.includes("404"))) {
+          if (lastError.includes("404") || /no endpoints|not found/i.test(lastError)) {
+            markOrFailure(kHash, activeModelId, OR_DEPRECATED_COOLDOWN_MS);
+          } else {
+            markOrFailure(kHash, activeModelId, OR_TRANSIENT_COOLDOWN_MS);
+          }
+          if (!discovered && (lastError.includes("429") || lastError.includes("404"))) {
             discovered = true;
-            const liveFree = await discoverOpenRouterFreeModels();
-            for (const m of liveFree) {
-              if (!candidateModels.includes(m)) candidateModels.push(m);
+            const liveFree = await discoverOpenRouterFreeModels(true);
+            const pool = hasImages ? liveFree.vision : liveFree.text;
+            for (const m of pool) {
+              if (!candidateModels.includes(m) && !isOrCoolingDown(kHash, m)) {
+                candidateModels.push(m);
+              }
             }
           }
           break; // Switch to next candidate model immediately

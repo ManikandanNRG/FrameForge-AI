@@ -94,14 +94,18 @@ async function generateStoryCombined(
 
   const isViralAsmr = isolation.isInedibleWorkflow;
 
+  const targetSec = brief.targetRuntimeSeconds ?? 40;
+  const targetAsmrScenes = targetSec >= 55 ? 8 : targetSec >= 35 ? 6 : 5;
+  const targetPerSceneSec = Math.max(4, Math.round(targetSec / targetAsmrScenes));
+
   const lengthDesc = brief.targetRuntimeSeconds
     ? isViralAsmr
-      ? `${brief.targetRuntimeSeconds} seconds (Viral Rapid 2X ASMR: 4–5 high-density scenes of 3.5s–4s each, 60M+ views standard)`
+      ? `${brief.targetRuntimeSeconds} seconds (Viral Rapid 2X ASMR: ${targetAsmrScenes} high-density scenes of ${targetPerSceneSec}s each, 60M+ views standard)`
       : `${brief.targetRuntimeSeconds} seconds (approximately ${Math.max(3, Math.round(brief.targetRuntimeSeconds / 8))} scenes matched to pacing)`
     : `${brief.targetRuntimeMinutes}-minute`;
 
   const durationSpec = isViralAsmr
-    ? "1. Target Durations & Kinetic Density: 4 to 5 high-density scenes of 3.5s to 4s each (~20s total). Each scene must contain 3 to 4 rapid sequential micro-actions in 2X fast-forward tempo (e.g. fork punch, knife slice, flour dip, egg wash coat). Framing must fill 90% of screen on ingredients and cutting board. Dialogue and voiceover must be empty strings. End the final scene with a hero cross-section crunch pull & confident chef thumbs-up to camera."
+    ? `1. Target Durations & Kinetic Density: ${targetAsmrScenes} high-density scenes (~${targetPerSceneSec}s each, ${targetSec}s total). Each scene must contain 3 to 4 rapid sequential micro-actions in 2X fast-forward tempo (Beat 1 -> Beat 2 -> Beat 3 -> Beat 4). Framing must fill 90% of screen on ingredients and tools/vessels. Dialogue and voiceover must be empty strings. End the final scene with a hero cross-section slice pull & confident chef thumbs-up to camera beside loose raw component proof.`
     : brief.creativeProfile
     ? `1. Target Durations: Each scene must respect pacing between ${brief.creativeProfile.durationPolicy.minShotSeconds}s and ${brief.creativeProfile.durationPolicy.maxShotSeconds}s (default ${brief.creativeProfile.durationPolicy.defaultShotSeconds}s).`
     : "1. Target Durations: All scenes must be either 8 or 10 seconds duration (Omni Flash / Veo 2 / Kling timing standards).";

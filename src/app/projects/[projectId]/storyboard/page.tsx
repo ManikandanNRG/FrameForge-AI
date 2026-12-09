@@ -1056,6 +1056,14 @@ export default function StoryboardPage() {
     ? formatChannelPromptRules(resolvedStoryboardProfile.profile, storyboardChannelName)
     : undefined;
 
+  const linkedPropBibleLines = isCulinaryProject && selected?.assetRefs?.length
+    ? selected.assetRefs
+        .map((ref) => bibleAssets.find((a) => a.id === ref.assetId && a.assetType === "PROP"))
+        .filter((a): a is any => Boolean(a && a.description))
+        .map((a) => `${a.name}: ${a.description}`)
+        .join(" | ")
+    : "";
+
   // Universal Prompt Compiler: Enforces Universal Physics & Kinematics across all engines
   const compiledBundle = selected ? compileCinematicPrompt({
     actionDescription: selected.actionDescription || selected.videoPrompt || "",
@@ -1069,6 +1077,7 @@ export default function StoryboardPage() {
     characterDescription: hasCharacter ? activeCharAsset?.description : undefined,
     wardrobeLock: hasCharacter ? wardrobeLock : undefined,
     locationDescription: locationEnvironment,
+    assetBibleBlock: linkedPropBibleLines || undefined,
     heroObject: resolvedStoryboardProfile?.module.id === "inedible-kitchen" ? projectHeroObject : undefined,
     aspectRatio: projectData?.aspectRatio,
     storyLanguage: projectData?.storyLanguage,

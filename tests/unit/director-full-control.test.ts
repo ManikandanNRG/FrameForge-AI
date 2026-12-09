@@ -10,7 +10,8 @@ import {
 import { chatPostSchema } from "@/lib/story/director-memory";
 import { handleDirectorChat } from "@/lib/story/chat-director";
 import { detectPhysicalEntities } from "@/lib/story/world-engine";
-import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
+import { buildBinauralAsmrSoundDirective, compileCinematicPrompt } from "@/lib/story/prompt-compiler";
+import { discoverTransformationDesignDeterministic } from "@/lib/workflows/inedible/transformation-graph";
 
 /**
  * Builds a minimal valid Stored/Deflated ZIP buffer for testing both .zip prompt packs and .docx files.
@@ -532,5 +533,57 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("noodle");
     expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("banana leaf");
     expect(bundle.fluxStillPrompt.toLowerCase()).not.toContain("extruder");
+  });
+
+  it("preserves custom Comparison Table vessels & counterparts for registry objects and builds hyper-close binaural ASMR sound directives", () => {
+    const design = discoverTransformationDesignDeterministic({
+      title: "Episode 9: The Vintage Mechanical Typewriter Chocolate Dessert (ASMR)",
+      sourceIdea: "A 1940s mechanical typewriter transformed into chocolate dessert.",
+      targetRuntimeSeconds: 60,
+      dishNameOverride: "Obsidian Typewriter Chocolate Ganache & Crystal Shards",
+      comparisonTable: [
+        {
+          realElement: "Rich Dark Chocolate Ganache",
+          inedibleCounterpart: "Enameled Cast-Iron Typewriter Frame",
+          cookingMethod: "Thermal melting inside vacuum boiler",
+          cookingVessel: "Borosilicate Vacuum-Vortex Boiler over Copper Induction Coil",
+        },
+        {
+          realElement: "Amber Sugar Crystal Shards",
+          inedibleCounterpart: "Circular Brass-Rimmed Glass Keys",
+          cookingMethod: "High-torque bronze jaw crushing",
+          cookingVessel: "Bronze-Roller Jaw Crusher",
+        },
+      ],
+    });
+
+    expect(design.components[0]?.name).toBe("Enameled Cast-Iron Typewriter Frame");
+    expect(design.components[0]?.extractionTools).toContain(
+      "Borosilicate Vacuum-Vortex Boiler over Copper Induction Coil",
+    );
+    expect(design.components[1]?.name).toBe("Circular Brass-Rimmed Glass Keys");
+    expect(design.components[1]?.extractionTools).toContain("Bronze-Roller Jaw Crusher");
+
+    const asmrDir = buildBinauralAsmrSoundDirective(
+      "Beat 1: Forged jaw crusher snaps glass keys (*CRUNCH-SNAP!*) -> copper coil sizzle (*FSSSHT!*).",
+      "Crushing keys and dark cacao nibs",
+    );
+    expect(asmrDir).toContain("HYPER-CLOSE BINAURAL ASMR FOLEY (-1dB peak)");
+    expect(asmrDir).toContain("CRUNCH-SNAP!");
+    expect(asmrDir).toContain("ZERO natural ambient room murmur");
+
+    const industrialBundle = compileCinematicPrompt({
+      actionDescription:
+        "Beat 1 (0-2s): Bronze-Roller Jaw Crusher snaps glass typewriter keys and cacao nibs (*CRUNCH-SNAP!*).",
+      heroObject: "Vintage Mechanical Typewriter",
+      assetBibleBlock: "Bronze-Roller Jaw Crusher: Industrial exposed bronze jaw teeth.",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(industrialBundle.videoMotionPrompt).toContain("HYPER-CLOSE BINAURAL ASMR FOLEY");
+    expect(industrialBundle.videoMotionPrompt).not.toContain("Indian kitchen mixie");
+    expect(industrialBundle.fluxStillPrompt).toContain("Bronze-Roller Jaw Crusher");
   });
 });

@@ -82,6 +82,7 @@ export interface RenderOptions {
   fps?: number;
   videoBitrate?: string;
   audioBitrate?: string;
+  enhanceAsmrAudio?: boolean;
   onProgress?: (pct: number) => void;
 }
 
@@ -132,6 +133,17 @@ export async function renderTimeline(
   const concatFile = opts.outputPath + ".concat.txt";
   await writeFile(concatFile, concatLines.join("\n"), "utf8");
 
+  const activeItems = videoTrack.items.filter((item) => item.volume !== 0);
+  const firstAudioCheck = opts.enhanceAsmrAudio && activeItems[0]
+    ? await hasAudioStream(activeItems[0].storagePath)
+    : false;
+
+  // For ASMR projects with audio tracks, apply crisp close-mic presence EQ + EBU R128 -1dBTP normalization
+  const asmrAudioFilterArgs =
+    opts.enhanceAsmrAudio && firstAudioCheck
+      ? ["-af", "highpass=f=45,acompressor=threshold=-18dB:ratio=3:attack=5:release=60,treble=g=4:f=5500:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-14:TP=-1.0:LRA=7"]
+      : [];
+
   // FFmpeg args (never concatenate user strings — always array)
   const args = [
     "-y",
@@ -139,6 +151,7 @@ export async function renderTimeline(
     "-vf", `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`,
     "-c:v", "libx264", "-preset", "fast", "-crf", "22",
     "-b:v", opts.videoBitrate ?? "4M",
+    ...asmrAudioFilterArgs,
     "-c:a", "aac", "-b:a", opts.audioBitrate ?? "192k",
     "-movflags", "+faststart",
     "-progress", "pipe:2",

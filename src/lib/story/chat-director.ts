@@ -2256,22 +2256,21 @@ Available User Channels:
 ${catalog.channels.map((c) => `- ${c.title} (${c.slug}): ${c.workflowModule}, ${c.visualStyle}, ${c.storyLanguage}, ${c.aspectRatio}`).join("\n") || "(none)"}
 Active Scenes & Clips (Read Full Context Carefully):
 ${activeProject.scenes
-  .map((s: any) => {
-    const clipLines = (s.shots || [])
-      .map((sh: any) => {
-        const meta = parseShotNegativeMeta(sh.negativeConstraints);
-        const vo = sh.voiceover || sh.narration ? ` | VO: ${(sh.voiceover || sh.narration).slice(0, 200)}` : "";
-        const cam = sh.shotSize || sh.cameraMovement ? ` [${sh.shotSize || "Shot"}${sh.cameraMovement ? `, ${sh.cameraMovement}` : ""}]` : "";
-        return `  * Shot ${s.sceneNumber}.${sh.shotNumber}${cam}: ${sh.actionDescription.slice(0, 380)}${meta.dialogue ? ` | Dialogue: ${meta.dialogue.slice(0, 360)}` : ""}${vo}`;
-      })
-      .join("\n");
-    return `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 300)}\n${clipLines}`;
-  })
-  .join("\n") || "(none yet)"}${
-        focusedClipInfo
-          ? `\n\nFOCUSED CLIP (${focusedClipInfo.beatCode} — Scene ${focusedClipInfo.scene.sceneNumber}: ${focusedClipInfo.scene.heading}) FULL DETAILS:\n- Shot Size / Camera / Lighting: ${focusedClipInfo.shot.shotSize || "Medium Shot"} | ${focusedClipInfo.shot.cameraMovement || "Static"} | ${focusedClipInfo.shot.lighting || "Natural"}\n- Full Visual Action: ${focusedClipInfo.shot.actionDescription}\n- Full Spoken Dialogue: ${focusedClipInfo.meta.dialogue || "(none)"}\n- Voiceover / Audio: ${focusedClipInfo.shot.audioPrompt || focusedClipInfo.meta.voiceover || "(none)"}\n- Current Still Image Prompt (excerpt): ${(focusedClipInfo.shot.imagePrompt || "").slice(0, 500)}\n- Current Video (I2V) Prompt (excerpt): ${(focusedClipInfo.shot.videoPrompt || "").slice(0, 600)}`
-          : ""
-      }`
+              .map((s: any) => {
+                const clipLines = (s.shots || [])
+                  .map((sh: any) => {
+                    const meta = parseShotNegativeMeta(sh.negativeConstraints);
+                    const vo = sh.voiceover || sh.narration ? ` | VO: ${(sh.voiceover || sh.narration).slice(0, 200)}` : "";
+                    const cam = sh.shotSize || sh.cameraMovement ? ` [${sh.shotSize || "Shot"}${sh.cameraMovement ? `, ${sh.cameraMovement}` : ""}]` : "";
+                    return `  * Shot ${s.sceneNumber}.${sh.shotNumber}${cam}: ${sh.actionDescription.slice(0, 380)}${meta.dialogue ? ` | Dialogue: ${meta.dialogue.slice(0, 360)}` : ""}${vo}`;
+                  })
+                  .join("\n");
+                return `Scene ${s.sceneNumber} (${s.heading}): ${s.actionSummary.slice(0, 300)}\n${clipLines}`;
+              })
+              .join("\n") || "(none yet)"}${focusedClipInfo
+                ? `\n\nFOCUSED CLIP (${focusedClipInfo.beatCode} — Scene ${focusedClipInfo.scene.sceneNumber}: ${focusedClipInfo.scene.heading}) FULL DETAILS:\n- Shot Size / Camera / Lighting: ${focusedClipInfo.shot.shotSize || "Medium Shot"} | ${focusedClipInfo.shot.cameraMovement || "Static"} | ${focusedClipInfo.shot.lighting || "Natural"}\n- Full Visual Action: ${focusedClipInfo.shot.actionDescription}\n- Full Spoken Dialogue: ${focusedClipInfo.meta.dialogue || "(none)"}\n- Voiceover / Audio: ${focusedClipInfo.shot.audioPrompt || focusedClipInfo.meta.voiceover || "(none)"}\n- Current Still Image Prompt (excerpt): ${(focusedClipInfo.shot.imagePrompt || "").slice(0, 500)}\n- Current Video (I2V) Prompt (excerpt): ${(focusedClipInfo.shot.videoPrompt || "").slice(0, 600)}`
+                : ""
+            }`
           : `Scope: STUDIO PLANNING (Channel-wide brainstorming & new episode architecture — do NOT confuse past episodes with the new episode being planned!)`;
 
       const systemPrompt =
@@ -2565,6 +2564,7 @@ Return valid JSON:
                   sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
                   targetRuntimeSeconds: adjustedRuntime,
                   dishNameOverride: res.data.proposedEpisodePlan.dishName,
+                  comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
                 })
                 : candidateDesign;
 

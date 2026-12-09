@@ -1275,11 +1275,24 @@ export function discoverTransformationDesignDeterministic(params: {
               : "GLAZE_SAUCE";
 
       const customRow = params.comparisonTable?.[idx];
+      const effectiveCompName = customRow?.inedibleCounterpart?.trim() || sub.canonicalName;
+      const customRowVessel = customRow?.cookingVessel?.trim()
+        ? sanitizeToolOrVessel(customRow.cookingVessel, "")
+        : "";
+      const effectiveExtractionTools = Array.from(
+        new Set([
+          ...(customRowVessel ? [customRowVessel] : []),
+          ...(sub.extractionTools ?? matchedRegistry.subComponents[0]?.extractionTools ?? ["precision hand tools"]),
+        ]),
+      );
+
       const choreo = deriveComponentChoreography({
-        compName: sub.canonicalName,
+        compName: effectiveCompName,
         role,
         dishName,
-        equipmentKit,
+        equipmentKit: customRowVessel
+          ? { ...equipmentKit, mainCookingVessel: customRowVessel }
+          : equipmentKit,
         customIngredientName: customRow?.realElement,
         customCookingMethod: customRow?.cookingMethod,
       });
@@ -1287,7 +1300,7 @@ export function discoverTransformationDesignDeterministic(params: {
 
       components.push({
         id: compId,
-        name: sub.canonicalName,
+        name: effectiveCompName,
         shape: "Distinct manufactured geometry",
         texture: sub.dimensionalAnchor,
         material: "Authentic non-edible object material",
@@ -1295,8 +1308,7 @@ export function discoverTransformationDesignDeterministic(params: {
         mechanicalProperty: "Rigid / separable sub-assembly",
         isSelected: true,
         extractionMethod: choreo.extractionMethod,
-        extractionTools:
-          sub.extractionTools ?? matchedRegistry.subComponents[0]?.extractionTools ?? ["precision hand tools"],
+        extractionTools: effectiveExtractionTools,
         preparationMethod: choreo.preparationMethod,
         progressiveVisualState: choreo.progressiveVisualState,
         confidence: "REGISTRY_KNOWN",

@@ -359,7 +359,10 @@ export function generateScenesFromTransformationDesign(
       ? `Plated dynamically${finalPlatterPhrase ? ` on ${finalPlatterPhrase}` : ""} as ${design.dish.finalVisualAppearance}, paired beside a small intact raw piece of ${design.heroObject.name} for transformation contrast. Camera tilts up to [@TheShadowAlchemist] in brass goggles and matte-black tactical mask flashing a sharp confident thumbs-up. Conceptual artwork & ASMR showcase only — strictly inedible, zero tasting or biting.`
       : "";
 
-    const baseLead = `[${startClock}] Inside the bright open-daylight ${studioEnvironment} at the ${unit.station}, black-gloved hands execute ${unit.visualActionSummary.replace(/\.+$/, "")}.`;
+    const summaryClean = unit.visualActionSummary
+      .replace(/\.+$/, "")
+      .replace(/^(?:execute|perform)\s+/i, "");
+    const baseLead = `[${startClock}] Inside the bright open-daylight ${studioEnvironment} at the ${unit.station}, black-gloved hands execute ${summaryClean}.`;
     const action = [
       baseLead,
       lineageClause,
@@ -371,11 +374,13 @@ export function generateScenesFromTransformationDesign(
       .filter(Boolean)
       .join(" ");
 
-    const upperHeading = unit.heading.toUpperCase();
+    const rawHeading = unit.heading.trim().replace(/^(?:INT\.|EXT\.)\s+[^-–]+[-–]\s*/i, "");
+    const upperHeading = rawHeading.toUpperCase();
+    const cleanStationPrefix = unit.station.toUpperCase().replace(/[^A-Z0-9\s/-]/g, "").trim();
     const formattedHeading =
-      upperHeading.startsWith("INT.") || upperHeading.startsWith("EXT.")
-        ? `${upperHeading} (${startClock} - ${endClock})`
-        : `INT. ${unit.station.toUpperCase()} - ${upperHeading} (${startClock} - ${endClock})`;
+      unit.heading.toUpperCase().startsWith(`INT. ${cleanStationPrefix}`)
+        ? `${unit.heading.toUpperCase()} (${startClock} - ${endClock})`
+        : `INT. ${cleanStationPrefix} - ${upperHeading} (${startClock} - ${endClock})`;
 
     return {
       num: unit.sceneNumber,
@@ -383,7 +388,7 @@ export function generateScenesFromTransformationDesign(
       action,
       shotSize: cam.shotSize,
       cameraMovement: cam.cameraMovement,
-      foley: `Binaural ASMR Foley: ${stepFoley || "Crisp close-mic culinary craft acoustics"}. Pure acoustic Foley, zero speech, zero music.`,
+      foley: `HIGH-VOLUME CLOSE-MIC ASMR FOLEY (-1dB peak): ${stepFoley || "Explosive close-mic tactile crunch, metallic snap, and crisp thermal crackle"}. Pure binaural Foley, zero speech, zero music.`,
       estimatedDurationSeconds: rawDuration,
     };
   });

@@ -79,7 +79,7 @@ async function persistEpisodeProduction(params: {
     chefWardrobeOverride: string | null;
   };
   seriesTitle: string;
-  leadChar: { name: string; description: string };
+  leadChar: { id?: string; name: string; description: string };
   wardrobe: string;
   studioEnvironment: string;
   dishName?: string;
@@ -133,9 +133,73 @@ async function persistEpisodeProduction(params: {
   });
 
   if (replaceExistingScenes) {
+    await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: project.id } } });
     await prisma.shot.deleteMany({ where: { projectId: project.id } });
     await prisma.scene.deleteMany({ where: { projectId: project.id } });
   }
+
+  // Ensure Continuity Bible includes Location & Key Tool/Vessel Props alongside lead character
+  const ensureBibleAsset = async (
+    assetType: "LOCATION" | "PROP",
+    name: string,
+    description: string,
+    continuityRule: string,
+  ) => {
+    const existing = await prisma.productionAsset.findFirst({
+      where: { projectId: project.id, assetType, name },
+    });
+    if (existing) {
+      return prisma.productionAsset.update({
+        where: { id: existing.id },
+        data: { description, continuityRules: JSON.stringify([continuityRule]), approvalStatus: "APPROVED" },
+      });
+    }
+    return prisma.productionAsset.create({
+      data: {
+        projectId: project.id,
+        assetType,
+        name,
+        description,
+        continuityRules: JSON.stringify([continuityRule]),
+        approvalStatus: "APPROVED",
+      },
+    });
+  };
+
+  const activeKit = pipeline.equipmentKit;
+  const locAsset = await ensureBibleAsset(
+    "LOCATION",
+    "Alchemist Studio Workbench",
+    studioEnvironment,
+    "Maintain consistent lighting, countertop material, and showroom background across every scene.",
+  );
+  const heroPropAsset = await ensureBibleAsset(
+    "PROP",
+    heroObject,
+    `Authentic intact ${heroObject} and dismantled hardware components used for ${dishName || heroObject}.`,
+    `Preserve genuine physical geometry and material identity of ${heroObject}.`,
+  );
+  const vesselAssetName =
+    activeKit.mainCookingVessel && !/^none$/i.test(activeKit.mainCookingVessel)
+      ? activeKit.mainCookingVessel.slice(0, 72)
+      : "Signature Culinary Vessel";
+  const vesselPropAsset =
+    activeKit.mainCookingVessel && !/^none$/i.test(activeKit.mainCookingVessel)
+      ? await ensureBibleAsset(
+          "PROP",
+          vesselAssetName,
+          `Signature processing & cooking apparatus: ${activeKit.mainCookingVessel}. Prep tools: ${activeKit.prepTools}. Serving platter: ${activeKit.servingPlatter}.`,
+          "Keep exact machinery/vessel identity and material finish consistent across scenes.",
+        )
+      : null;
+
+  const assetBibleBlock = [
+    `LOCATION LOCK: ${studioEnvironment}`,
+    `HERO OBJECT LOCK: ${heroPropAsset.description}`,
+    vesselPropAsset ? `EQUIPMENT & VESSEL LOCK: ${vesselPropAsset.description}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const sceneTemplates = pipeline.scenes;
   const fallbackDuration = Math.round(
@@ -166,6 +230,7 @@ async function persistEpisodeProduction(params: {
       characterDescription: leadChar.description,
       wardrobeLock: wardrobe,
       locationDescription: studioEnvironment,
+      assetBibleBlock,
       heroObject,
       visualStyle: project.visualStyle,
       genre: project.genre,
@@ -177,7 +242,7 @@ async function persistEpisodeProduction(params: {
       dialogue: "PURE_ASMR_FOLEY",
     });
 
-    await prisma.shot.create({
+    const createdShot = await prisma.shot.create({
       data: {
         sceneId: scene.id,
         projectId: project.id,
@@ -190,11 +255,18 @@ async function persistEpisodeProduction(params: {
         targetDurationSeconds: shotDuration,
         aspectRatio: project.aspectRatio,
         imagePrompt: bundle.fluxStillPrompt,
-        videoPrompt: bundle.googleFlowPrompt,
+        videoPrompt: bundle.videoMotionPrompt,
         negativeConstraints: bundle.universalNegativePrompt,
         approvalStatus: "APPROVED",
       },
     });
+
+    const refIds = [...(leadChar.id ? [leadChar.id] : []), locAsset.id, heroPropAsset.id, ...(vesselPropAsset ? [vesselPropAsset.id] : [])];
+    for (const assetId of Array.from(new Set(refIds))) {
+      await prisma.shotAssetReference.create({
+        data: { shotId: createdShot.id, assetId: assetId! },
+      });
+    }
   }
 
   const upsertArtifactVersion = async (

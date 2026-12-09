@@ -54,7 +54,17 @@ export async function exportHandler(job: GenerationJob): Promise<{ ok: true; out
   const filename = settings.filename ?? `export-${Date.now()}.mp4`;
   const outputPath = path.join(outputDir, filename);
 
-  const renderResult = await renderTimeline(parsed.data, { outputPath });
+  const isAsmrProject = Boolean(
+    project &&
+      (project.visualStyle === "CULINARY_MACRO_ASMR" ||
+        project.dialogueMode === "PURE_ASMR_FOLEY" ||
+        project.workflowModule === "inedible-kitchen"),
+  );
+
+  const renderResult = await renderTimeline(parsed.data, {
+    outputPath,
+    enhanceAsmrAudio: isAsmrProject,
+  });
 
   if (!renderResult.success) {
     await prisma.exportJob.update({

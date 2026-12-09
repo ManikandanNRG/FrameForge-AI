@@ -27,6 +27,7 @@ export interface CompilePromptOptions {
   characterDescription?: string | null;
   wardrobeLock?: string | null;
   locationDescription?: string | null;
+  assetBibleBlock?: string | null;
   heroPropLock?: string | null;
   heroObject?: string | null;
   aspectRatio?: string | null; // PORTRAIT_9_16 | LANDSCAPE_16_9 | SQUARE_1_1
@@ -270,6 +271,41 @@ export function resolveLinearRoboticCameraMotion(rawMovement?: string | null, is
   return "High-speed precision robotic motion control arm (Bolt rig / motorized linear rail slider), perfectly linear push-in glide, constant-velocity mechanical probe lens movement at 60fps, zero handheld shake";
 }
 
+/**
+ * Extracts physical acoustic onomatopoeia & builds hyper-close binaural ASMR sound
+ * engineering instructions so video models (Veo/Flow/Kling) generate crisp exaggerated
+ * ASMR Foley instead of flat ambient room sound.
+ */
+export function buildBinauralAsmrSoundDirective(
+  actionText: string,
+  audioPrompt?: string | null,
+): string {
+  const combined = `${actionText || ""} ${audioPrompt || ""}`;
+  const soundTokens = Array.from(
+    new Set(
+      (combined.match(/\*[A-Za-z0-9\-!,\s]{2,32}\*/g) || []).map((s) =>
+        s.replace(/\*/g, "").trim(),
+      ),
+    ),
+  ).slice(0, 6);
+
+  const hasMechanical = /\b(crusher|burr|lathe|arbor|press|snap|crack|click|clack|clang|ratchet|gear|grind|chisel)\b/i.test(combined);
+  const hasCrystalCrunch = /\b(shatter|crystal|shard|brittle|wafer|crust|snap|crunch|sift|ultrasonic)\b/i.test(combined);
+  const hasThermalWet = /\b(ganache|boil|vortex|induction|torch|sizzle|pour|ooze|melt|drizzle|mist|aerosol|hvlp|atomizer)\b/i.test(combined);
+
+  const layerHints: string[] = [];
+  if (hasMechanical) layerHints.push("punchy sub-bass impact thuds & crisp metallic mechanical snaps");
+  if (hasCrystalCrunch) layerHints.push("razor-sharp brittle crystalline crackles & exaggerated high-frequency wafer crunches");
+  if (hasThermalWet) layerHints.push("glossy viscous close-mic liquid swirl, pinpoint torch flame hiss, & fine aerosol shimmer");
+  if (layerHints.length === 0) layerHints.push("hyper-tactile crispy blade chops, snappy fractures, & crisp sizzle transients");
+
+  const cuePhrase =
+    soundTokens.length > 0 ? ` Trigger distinct peaks: ${soundTokens.join(" -> ")}.` : "";
+  const customFoley = audioPrompt?.trim() ? ` ${audioPrompt.trim().replace(/\.+$/, "")}.` : "";
+
+  return `HYPER-CLOSE BINAURAL ASMR FOLEY (-1dB peak): Stereo condenser microphone 2 inches from impact surface recording ${layerHints.join(", ")} amplified front-of-mix with crisp treble detail and deep low-end weight.${customFoley}${cuePhrase} Dry acoustic isolation, strictly ZERO natural ambient room murmur, ZERO background chatter, ZERO music, ZERO spoken dialogue.`;
+}
+
 export function compileCinematicPrompt(options: CompilePromptOptions): CompiledPromptBundle {
   const {
     actionDescription,
@@ -283,6 +319,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     characterDescription,
     wardrobeLock,
     locationDescription,
+    assetBibleBlock,
     heroPropLock,
     heroObject,
     aspectRatio,
@@ -1697,6 +1734,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     fluxCameraPositionLock,
     fluxCinematography,
     fluxAesthetics,
+    assetBibleBlock?.trim()
+      ? `Equipment & Prop Continuity: ${assetBibleBlock.replace(/\s*\n+\s*/g, " | ").slice(0, 460)}.`
+      : null,
     fluxTwoHandLock,
     entities.vehicleType === "draft_cart"
       ? `Vehicular & Animal Integrity: Any draft animals must be hitched strictly and exclusively to the front wooden yoke pole facing forward; strictly NO animals behind or at the rear of carts; strictly NO duplicate animals or animals on both sides of a vehicle.`
@@ -1821,7 +1861,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     `Setting & Background: ${resolvedEnvironment}.`,
     `Cinematography: ${dynamicLensFraming}, ${naturalCameraMotion}.`,
     isPureAsmr
-      ? `Audio Foley Context: Pristine binaural ASMR culinary sound effects (chop, sizzle, pour, hiss) with zero dialogue.`
+      ? `Audio Foley Context: ${buildBinauralAsmrSoundDirective(actionCleaned, audioPrompt)}`
       : hasDialogue
         ? `Character Dialogue Context: ${naturalDialogue}`
         : voiceover
@@ -1922,7 +1962,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           case "MANUAL_FRACTURE":
             return `Action Dynamics: High-energy downward palm or cleaver strike. Hands leverage the chassis across the wooden block edge with sudden explosive force, splitting it cleanly along the fracture line.`;
           case "KITCHEN_MACHINERY":
-            return `Action Dynamics: High-torque brisk timelapse pulverization and crushing. Heavy-duty stainless steel Indian kitchen mixie jar locks into the motorized base; rapid 4X time-lapse rotor blasts components into vibrant micro-fine spice dust, followed seamlessly by dynamic granite mortar crunching without slow pauses. Station Lock: Machine processing station.`;
+            if (/\bmixie\b/i.test(actionLower)) {
+              return `Action Dynamics: High-torque brisk timelapse pulverization and crushing. Heavy-duty stainless steel Indian kitchen mixie jar locks into the motorized base; rapid 4X time-lapse rotor blasts components into vibrant micro-fine spice dust, followed seamlessly by dynamic granite mortar crunching without slow pauses. Station Lock: Machine processing station.`;
+            }
+            return `Action Dynamics: High-torque brisk timelapse mechanical processing. Specialized industrial/artisan benchtop machinery operates cleanly at high speed while components break down into fine sparkling shards, ribbons, or satin sheets without vanishing. Station Lock: Industrial machine processing station.`;
           case "CULINARY_CUTTING":
             return `Action Dynamics: Staccato high-speed rhythmic chopping and brisk timelapse shaving cadence. Razor blade and hand plane carve rapid clean ribbons and tight segments on the wooden butcher block with crisp continuous lateral camera glide.`;
           case "LIQUID_MARINADE":
@@ -2020,7 +2063,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           ? `Vehicular Invariant: Draft animals move strictly forward at the front yoke only.`
           : null,
     isPureAsmr
-      ? `Acoustics & Foley: ${audioPrompt ? `${audioPrompt} ` : ""}HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB). Zero silence, zero fade-in, zero music.`
+      ? `Acoustics & Foley: ${buildBinauralAsmrSoundDirective(actionCleaned, audioPrompt)}`
       : hasDialogue
         ? `Audio & Spoken Dialogue (${lang}): ${naturalDialogue}.${garudanAudioDirective} Speak ONLY the quoted ${lang} dialogue verbatim once with natural regional ${lang} pronunciation; ${isOffScreenAudioOnly ? "keep all visible on-screen mouths closed" : "ONLY the active speaker moves lips while non-speaking characters keep mouths closed"}; NO translation, NO ad-lib, NO second voice, NO subtitles, and NO background music.${audioPrompt ? ` Ambience: ${audioPrompt.replace(/Garudan[’']s voice is[^.]*\./gi, "").trim()}.` : ""}`
         : !hasDialogue && voiceover

@@ -455,7 +455,11 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
 
   let dishName = project.launchOptions?.dishNameOverride?.trim() || "Gourmet Feast";
   if (!project.launchOptions?.dishNameOverride?.trim()) {
-    if (/\bfuturistic\s+chocolate\s+machine\s+dessert\b/i.test(combined)) {
+    if (/\b(crepe\s*torte|mille[\s-]*crepe|torte|crepes?|rainbow.*cake)\b/i.test(combined)) {
+      dishName = "Rainbow 20-Layer Crepe Torte";
+    } else if (/\b(appam|lace\s*bowl)\b/i.test(combined)) {
+      dishName = "Iridescent Saffron Appam Lace Bowl";
+    } else if (/\bfuturistic\s+chocolate\s+machine\s+dessert\b/i.test(combined)) {
       dishName = "Futuristic Chocolate Machine Dessert";
     } else if (/\b(chocolate\s+dessert|chocolate\s+truffles?|ganache|patisserie|chocolate|dessert)\b/i.test(combined)) {
       dishName = "Artisanal Chocolate Dessert";
@@ -520,6 +524,12 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
   } else if (/\b(bulb|light\s*bulb|serial|fairy|tungsten)\b/i.test(combined)) {
     expectedQuantity = detectedQty || "100";
     heroObject = `${expectedQuantity} Vintage Light Bulbs & Festival Serial Lights`;
+  } else if (/\b(knitted|t-?shirt|garment\s+lay|tiruppur|fabric\s+(?:lay|stack))\b/i.test(combined)) {
+    expectedQuantity = detectedQty || "50";
+    heroObject = `${expectedQuantity}-Layer Rainbow Tiruppur Knitted T-Shirt Fabric Stack`;
+  } else if (/\b(conch|seashells?|barnacles?|driftwood)\b/i.test(combined)) {
+    expectedQuantity = detectedQty || "30";
+    heroObject = `${expectedQuantity} Giant Striped Conch Seashells, Barnacles & Driftwood`;
   } else if (/\b(stone|stones|quartz|granite|rock|mineral)\b/i.test(combined)) {
     expectedQuantity = detectedQty || "50kg";
     heroObject = "Mountain Quartz & Granite Stones";
@@ -805,6 +815,41 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   const title = project.title || cleanTitle;
   const scenes = project.scenes || [];
   const combinedText = `${title} ${project.description || ""} ${project.sourceIdea || ""}`.toLowerCase();
+  const isQuartzStoneIdiyappam =
+    !/\b(conch|seashells?|barnacles?|driftwood|knitted|t-?shirts?|tiruppur|typewriters?)\b/i.test(
+      `${heroObject} ${title}`,
+    ) &&
+    /\b(quartz|granite|mountain\s+quartz|quarry\s+stones?|granite\s+stones?|idiyappam|string\s*hoppers?)\b/i.test(
+      `${heroObject} ${dishName} ${title} ${project.description || ""}`,
+    );
+
+  // Extract actual TransformationDesign vessel & final Scene 7/8 dish appearance if stored
+  let designMainVessel = "";
+  let designVisualAppearance = "";
+  const tdAsset = project.productionAssets?.find((a) => a.assetType === "TRANSFORMATION_DESIGN");
+  if (tdAsset?.description) {
+    try {
+      const parsedDesign = JSON.parse(tdAsset.description) as {
+        dish?: { finalVisualAppearance?: string; equipmentKit?: { mainCookingVessel?: string } };
+      };
+      designMainVessel = parsedDesign.dish?.equipmentKit?.mainCookingVessel?.trim() || "";
+      designVisualAppearance = parsedDesign.dish?.finalVisualAppearance?.trim() || "";
+    } catch {}
+  }
+  const finalSceneSnippet = scenes
+    .slice(-2)
+    .map((s) => s.actionSummary || s.action || "")
+    .join(" ")
+    .replace(/\[\d+:\d+(?:-\d+:\d+)?\]\s*/g, "")
+    .replace(/\bBeat\s*\d+\s*:\s*/gi, "")
+    .replace(/\*[^*]+\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+  const exactDishAnchor = [designVisualAppearance, finalSceneSnippet]
+    .filter((v) => v && v.length > 10 && !/^none$/i.test(v))
+    .join(" — ")
+    .slice(0, 260);
 
   // Character Anchor
   const characters = project.productionAssets?.filter((a) => a.assetType === "CHARACTER") || [];
@@ -849,7 +894,7 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   } else if (/bicycle/i.test(heroObject)) {
     rawObjectHalf =
       "the raw stripped chrome fork and spoked wheel rim of the dismantled vintage bicycle, leaning upright";
-  } else if (/quartz|granite|stone/i.test(heroObject)) {
+  } else if (isQuartzStoneIdiyappam) {
     rawObjectHalf =
       `a fractured, raw sparkling white mountain quartz crystal boulder (${expectedQuantity || "50kg"} quarry batch) and raw speckled grey granite rock with sharp crystalline facets, held with black-gloved hands at chest height`;
   } else if (/bulb|serial/i.test(heroObject)) {
@@ -861,6 +906,12 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   } else if (/nokia/i.test(heroObject)) {
     rawObjectHalf =
       `a rustic wicker crate overflowing with ${expectedQuantity || "15"} authentic vintage navy-blue and grey Nokia 3310 phones, held with black-gloved hands at chest height, exposing unlatched snap-on shells and green circuit boards`;
+  } else if (/conch|seashell|barnacle/i.test(heroObject)) {
+    rawObjectHalf =
+      `three large prominent glossy striped pink-ivory conch shells alongside encrusted white & electric-turquoise barnacles and bleached driftwood displayed boldly right beside the platter`;
+  } else if (/knitted|t-?shirt|tiruppur|garment/i.test(heroObject)) {
+    rawObjectHalf =
+      `a thick high-density rainbow folded stack of Tiruppur multicolor knitted T-shirt fabric swatches (crimson red, saffron yellow, emerald green, cobalt blue, royal violet) alongside vibrant dyed thread spools resting boldly right beside the platter`;
   } else if (/typewriter/i.test(heroObject)) {
     rawObjectHalf =
       "a partially dismantled vintage matte-black and brass mechanical typewriter held with black-gloved hands, top casing pried open with a brass jewelers driver to expose circular ivory-rimmed letter keys, interlocking steel typebars, and coiled ink-ribbon spools";
@@ -870,12 +921,16 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   }
 
   // B. Center Foreground: Active Cooking Vessel & Apparatus
-  let centerForegroundDescription = `A large round seasoned black carbon-steel culinary wok sits sizzling furiously at the bottom center over an active gas burner, packed edge-to-edge with searing ${heroObject} components and billowing plumes of culinary steam`;
+  let centerForegroundDescription = designMainVessel && !/^none$/i.test(designMainVessel)
+    ? `Colossal industrial ${designMainVessel} gleaming at the bottom-center studio workbench over glowing copper/thermal elements, actively finishing large batches of ${dishName}`
+    : `A large round seasoned black carbon-steel culinary wok sits sizzling furiously at the bottom center over an active gas burner, packed edge-to-edge with searing ${heroObject} components and billowing plumes of culinary steam`;
 
-  if (/chocolate|cocoa|ganache|truffle|dessert|patisserie|kettle|bain-marie/i.test(combinedText) || /temper|ganache|chocolate/i.test(sceneMiddleText)) {
+  if (designMainVessel && !/^none$/i.test(designMainVessel)) {
+    // Keep project-authentic industrial/artisanal mainCookingVessel when TransformationDesign exists
+  } else if (/chocolate|cocoa|ganache|truffle|dessert|patisserie|kettle|bain-marie/i.test(combinedText) || /temper|ganache|chocolate/i.test(sceneMiddleText)) {
     centerForegroundDescription =
       "A gleaming heavy copper chocolate melting & ganache tempering kettle sits swirling with glossy dark cocoa waves over warm steam at the bottom center beside a brass culinary blowtorch and cold Carrara marble slab";
-  } else if (/idiyappam|steamer\b|bamboo steamer/i.test(combinedText) || /steamer\b|idiyappam press/i.test(sceneMiddleText)) {
+  } else if (isQuartzStoneIdiyappam || /\bidiyappam\b|steamer\b|bamboo steamer/i.test(combinedText) || /steamer\b|idiyappam press/i.test(sceneMiddleText)) {
     centerForegroundDescription =
       "A traditional high-pressure tiered polished brass idiyappam steamer pot sits whistling at the bottom center with billowing plumes of white culinary steam, resting over an active gas flame";
   } else if (/nokia|tawa\b|dosa tawa|kothu/i.test(combinedText) || /tawa\b|flat iron/i.test(sceneMiddleText)) {
@@ -894,8 +949,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
 
   // C. Right Hand Tool
   let rightHandTool = "a wide angled stainless steel chef's slotted spatula";
-  if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  if (isQuartzStoneIdiyappam) {
     rightHandTool = "a pair of polished South Indian brass chopsticks";
+  } else if (/\b(?:appam|conch|seashell|barnacle)\b/i.test(`${heroObject} ${dishName}`)) {
+    rightHandTool = "a gleaming copper pouring ladle and surgical titanium catering tongs";
   } else if (/bicycle|cycle/i.test(combinedText) || /jhara|skimmer/i.test(combinedText) || /jhara|skimmer/i.test(sceneEndText)) {
     rightHandTool = "a colossal 3-foot Indian wedding catering iron perforated skimmer (jhara)";
   } else if (/chopsticks?/i.test(combinedText) || /chopsticks?/i.test(sceneEndText)) {
@@ -909,12 +966,18 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // D. Cooked Food Pile on Tool
   let cookedSpatulaPile = `a tall sticky mound of glossy seared ${heroObject} ${dishName} components dripping with long stretching strands of thick, bubbling golden-amber glaze cascading downward`;
 
-  if (/typewriter/i.test(heroObject) || /chocolate\s+machine\s+dessert|chocolate\s+dessert|ganache|truffle/i.test(dishName)) {
+  if (/crepe\s*torte|mille[\s-]*crepe/i.test(dishName) || /knitted|t-?shirt|tiruppur/i.test(heroObject)) {
+    cookedSpatulaPile =
+      `a colossal towering whole banquet Rainbow 20-Layer Mille-Crepe Torte with a sharp cut cross-section slice revealing ultra-dense alternating crimson, saffron yellow, emerald green, cobalt blue, and purple crepe layers with glossy ivory mascarpone cream stripes, crowned with an airy golden crispy spun-caramel yarn nest, two gold-dusted macarons, and mirror-gloss ruby berry coulis cascading down the edge`;
+  } else if (/typewriter/i.test(heroObject) || /chocolate\s+machine\s+dessert|chocolate\s+dessert|ganache|truffle/i.test(dishName)) {
     cookedSpatulaPile =
       `an intricate sculpted chocolate-machine centerpiece sculpted from ${heroObject} components: mirror-gloss dark-chocolate keycap truffles, rolled espresso cocoa wafer spools, and torch-caramelized brittle nibs lifted mid-slice, dripping with a rich cascade of velvety dark chocolate ganache glaze`;
-  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  } else if (isQuartzStoneIdiyappam) {
     cookedSpatulaPile =
       "a tall, towering clump of continuous translucent optical-quartz silica glass noodle threads intertwined with sparkling raw geometric quartz crystal shards, lifted high upward with brass chopsticks directly from the steaming tier below, dripping with long stretching strands of glistening pearly silica glaze cascading downward";
+  } else if (/\b(?:appam|conch|seashell|barnacle)\b/i.test(`${heroObject} ${dishName}`)) {
+    cookedSpatulaPile =
+      `an abundant banquet mountain of glowing pearl-ivory crispy coconut-lace appam bowls stacked together, drenched in luminous crimson-gold saffron & emerald curry-leaf coconut reduction with crunchy smoked turquoise sea-salt brittle shards and caramelized amber crisp curls`;
   } else if (/samosa/i.test(dishName) || /bulb/i.test(heroObject)) {
     cookedSpatulaPile =
       "a traditional Indian embossed brass serving thali holding three blistering-hot, golden-crispy triangular samosas; one samosa is cracked in half revealing a steaming, glowing interior packed with tangled incandescent tungsten coils and jewel-like red, green, and yellow serial bulbs, accompanied by brass katoris of glowing mint and tamarind chutneys";
@@ -935,11 +998,11 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
       "a tall sticky mound of glossy stir-fried matte-black keycaps and crimson-red Cherry MX switches (including a prominent crimson-red ESC keycap), dripping with long stretching strands of thick, bubbling golden-amber glaze cascading downward";
   }
 
-  // E. High-Visibility Daylight Lighting
+  // E. High-Contrast Obsidian Studio Lighting (Main Dish Dominance, Zero White Washout)
   let thumbnailLighting =
-    "Bright high-key 5600K daylight culinary kitchen studio background with open airy brightness, zero dark room shadows, zero heavy black vignette, completely clean background, zero clutter. Crisp bright studio illumination highlighting the dripping glaze, hands, and vivid object textures with crystal-clear subject separation.";
+    "Moody deep dark charcoal obsidian luxury studio background (#111111) with focused 5600K softbox key spotlight and warm specular rim lighting locked tightly onto the vibrant saturated MAIN DISH — strictly zero bright white walls, zero washed-out white background glare, zero clutter.";
 
-  if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  if (isQuartzStoneIdiyappam) {
     thumbnailLighting =
       "Bright sunlit airy alchemist kitchen background bathed in crisp 5600K high-visibility daylight illuminating the sparkling crystalline quartz facets, translucent glass noodle clarity, and raw quarry mineral textures, zero dark gloomy shadows, completely clean, zero clutter. Bright commercial daylight fill on the glistening silica threads and pearly glaze drip.";
   } else if (/kadai|cauldron|bicycle/i.test(combinedText)) {
@@ -961,12 +1024,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
     /banana leaf|thali/i.test(sceneEndText);
 
   const isPaleOrTranslucentFood =
-    !isTraditionalVillageThali &&
-    (/quartz|optical-quartz|idiyappam|silica glass|translucent noodle/i.test(combinedText) ||
-      /quartz|idiyappam/i.test(sceneEndText));
+    !isTraditionalVillageThali && isQuartzStoneIdiyappam;
 
   let servingPlatterDescription =
-    "A wide circular clean white ceramic dinner plate (providing crisp visual contrast against the dark, golden-seared food)";
+    "A wide, heavy matte-black obsidian ceramic platter with brushed-gold rim (deep dark contrast so the vibrant Main Dish pops forward without white plate glare)";
   if (isTraditionalVillageThali) {
     servingPlatterDescription =
       "A traditional Indian embossed brass serving thali platter lined with a vibrant fresh green banana leaf";
@@ -980,30 +1041,38 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
     : "Strictly NO colored gelatin cubes, NO colorful jelly cubes, NO translucent soap bars, NO artificial candy blocks, NO username on image, NO teeth marks, NO meat, NO real grocery food, NO eating.";
 
   // --------------------------------------------------------------------------
-  // 2. THREE DISTINCT TEXT-FREE THUMBNAIL CONCEPTS
+  // 2. THREE DISTINCT TEXT-FREE THUMBNAIL CONCEPTS (MAIN DISH FIRST, ZERO GRIDS)
   // --------------------------------------------------------------------------
-  // Concept 1: Object vs Final Dish (50/50 split visual proof comparison)
-  const objectVsDishScene = `50/50 side-by-side split-screen comparison without any divider words or labels.
-Left Half (50% — Raw Object State): Crisp close-up of ${rawObjectHalf} resting on a sunlit natural light-oak workbench surrounded by brushed steel disassembly tools under 5600K studio daylight.
-Right Half (50% — Finished Fictional Dish): ${servingPlatterDescription} overflowing with finished gleaming ${dishName} crafted from ${heroObject} — featuring ${cookedSpatulaPile}, rising curls of aromatic culinary steam, and dramatic appetizing rim light.`;
+  const storyboardPlatingAnchor = exactDishAnchor
+    ? ` Exact Finished Dish Match from Final Scenes: ${exactDishAnchor}.`
+    : "";
 
-  const objectVsDish16x9 = `High-contrast 16:9 YouTube split-screen before-and-after thumbnail composition, razor-sharp 8K food photography.
+  // Concept 1: Unified Single-Frame Dish Hero + Prominent Raw Material Proof (Zero Split Grid)
+  const objectVsDishScene = `ONE single seamless, continuous 8K hero food photograph — strictly NO split-screen dividers, NO multi-panel collage, NO 2x2 grid borders, NO white background wall.
+Primary Foreground Centerpiece (70% Frame Focus): ${servingPlatterDescription} holding the EXACT final plated banquet dish of ${dishName} crafted from ${heroObject} — featuring ${cookedSpatulaPile}.${storyboardPlatingAnchor}
+Prominent Raw Object Proof Beside the Dish (25-30% Foreground/Side Contrast on the Same Dark Counter): Arranged clearly and prominently right next to the platter so viewers immediately connect the raw object to the dish: ${rawObjectHalf} — cleanly lit, rich original colors, strictly NOT merged inside the food.`;
+
+  const objectVsDish16x9 = `High-CTR 16:9 YouTube single-frame culinary transformation thumbnail, razor-sharp 8K macro food photography focusing 70% on the Main Dish and 30% on prominent raw object proof beside it.
 ${objectVsDishScene}
 Lighting & Environment: ${thumbnailLighting}
-Strict Constraints: No human face required; focus strictly on raw object vs plated ${dishName} contrast. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Strictly ONE unified photograph (never split panels or grid collages). Showcase the EXACT final plated dish (${dishName}) alongside clearly recognizable raw ${heroObject}. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  const objectVsDish9x16 = `Vertical 9:16 top-and-bottom comparison thumbnail composition for Shorts and Reels, razor-sharp 8K food photography.
-Top Half: ${rawObjectHalf} arranged cleanly on a bright natural light-oak workbench.
-Bottom Half: ${servingPlatterDescription} piled generously with finished steaming ${dishName} (${cookedSpatulaPile}).
+  const objectVsDish9x16 = `Vertical 9:16 single-frame Shorts/Reels hero culinary thumbnail, razor-sharp 8K macro food photography focusing 70% on the Main Dish with bold raw proof beside the platter.
+${objectVsDishScene}
 Lighting & Environment: ${thumbnailLighting}
-Strict Constraints: Clean upper safe zone above top subject. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Strictly ONE unified photograph (never split top/bottom boxes or grid collages), clean upper headroom for title overlay. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  // Concept 2: Extreme Macro Transformation (Hero Food Crack / Glaze Stretch)
-  let heroCrackDescription = `Two black-gloved hands crack open the freshly cooked ${heroObject} ${dishName} directly in front of the lens in an extreme macro close-up, revealing its hot, steaming, glowing interior with impossible ${heroObject} components stretching between the severed halves like molten cheese with delicate curlicues of culinary steam.
+  // Concept 2: Extreme Macro Transformation (Dish-Authentic Macro Action — ZERO Random Two-Hand Pulling)
+  const isLayeredSliceOrTorte = /\b(torte|crepe|cake|lasagna|croissant|mille[\s-]*feuille|waffle|kunafa|tart|chocolate|ganache|truffle|dessert)\b/i.test(
+    `${dishName} ${combinedText}`,
+  );
+  let heroCrackDescription = isLayeredSliceOrTorte
+    ? `Extreme 85mm macro hero shot filling 80% of the frame directly on the EXACT finished colossal ${dishName} banquet centerpiece seated on ${servingPlatterDescription} against a deep dark charcoal obsidian studio backdrop (zero bright white wall). A gleaming surgical Damascus pastry blade cleanly slices and lifts a crisp layered cross-section slice forward into razor-sharp focus, exposing vivid high-density stacked interior layers while luminous mirror-gloss glaze drips smoothly down.${storyboardPlatingAnchor}
 
-Directly below the hands in the bottom foreground: ${servingPlatterDescription} rests at the center of the bright natural oak wooden table, piled generously high with a massive feast mound of glistening seared ${heroObject} ${dishName} components, flanked on the sunlit wooden counter by a raw unworked fractured chunk of ${qtyText ? `${qtyText}` : "the "}${heroObject} exposing authentic internal materials.
+Prominent side/foreground proof (on the dark counter right beside the platter): ${rawObjectHalf}. Clean single-blade culinary slicing focus.`
+    : `Extreme 85mm macro hero shot filling 80% of the frame directly on the EXACT finished banquet feast of ${dishName} (${cookedSpatulaPile}) seated on ${servingPlatterDescription} against a deep dark charcoal obsidian studio backdrop (zero white wall). One black-gloved hand uses ${rightHandTool} to pour a slow-motion cascading ribbon of luminous steaming sauce/glaze straight over the finished crispy plated dish.${storyboardPlatingAnchor}
 
-In the soft-focus bright daylight background: ${charHandle} (piercing hazel eyes, matte-black tactical half-mask with gold cheekline vents, brass tinker goggles on crown, leather apron) leans forward, watching intently.`;
+Prominent side/foreground proof (clearly visible beside the platter on the dark slate counter): ${rawObjectHalf} in crisp specular focus.`;
 
   if (/bulb|samosa/i.test(combinedText)) {
     heroCrackDescription = `Two black-gloved hands holding a blistered golden-crispy triangular Indian street samosa (from the ${expectedQuantity || "100"}-bulb batch), cracked open horizontally right in front of the lens in an extreme macro close-up. Inside the steaming, hot interior, incandescent glowing golden tungsten filament coils are stretching and connecting between the two halves like molten cheese, accompanied by glowing jewel-like red, green, and yellow festive serial bulbs embedded in the spicy filling. Delicate curlicues of white aromatic culinary steam rise between the cracked halves.
@@ -1017,7 +1086,7 @@ In the soft-focus bright daylight background: ${charHandle} (piercing hazel eyes
 Directly below the hands in the bottom foreground: ${servingPlatterDescription} rests at the center of the bright natural oak wooden table, piled generously high with a massive feast mound of golden copper ribbon noodles, translucent cyan keypad paneer cubes, and emerald-green mixie PCB spice powder, flanked on the sunlit wooden counter by ${expectedQuantity || "15"} raw, unworked authentic vintage Nokia 3310 phones exposing their durable blue shells and circuit boards.
 
 In the soft-focus bright daylight background: ${charHandle} (piercing hazel eyes, matte-black tactical half-mask with gold cheekline vents, brass tinker goggles on crown, leather apron) leans forward, watching intently.`;
-  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  } else if (isQuartzStoneIdiyappam) {
     heroCrackDescription = `Two black-gloved hands pulling apart a steaming, delicate nest of translucent optical-quartz silica glass noodle threads (idiyappam) right in front of the lens in an extreme macro close-up. Between the pulled halves, viscous pearly silica coconut glaze stretches in long glistening strands, revealing genuine sharp sparkling raw geometric white quartz crystal points, crystalline mineral shards, and speckled quarry granite rock fragments embedded directly inside the steaming noodle core (proving the noodles were cooked directly from ${expectedQuantity || "50kg"} quarry stones). Delicate plumes of white culinary steam billow upward.
 
 Directly below the hands in the bottom foreground: ${servingPlatterDescription} rests at the center of the bright natural oak wooden table, piled generously high with a massive feast mound of steaming, glistening cooked translucent optical-quartz noodles intertwined with sharp sparkling quartz crystal points and speckled granite flecks, flanked on the sunlit wooden counter by a raw, jagged sparkling white mountain quartz crystal boulder and raw quarry granite rock with sharp crystalline facets.
@@ -1031,79 +1100,78 @@ Directly below the hands in the bottom foreground: ${servingPlatterDescription} 
 In the soft-focus bright daylight background: ${charHandle} (piercing hazel eyes, matte-black tactical half-mask with gold cheekline vents, brass tinker goggles on crown, leather apron) leans forward with focused gaze.`;
   }
 
-  const thumbnailHeroFoodCrack = `A dramatic extreme macro 9:16 vertical food transformation thumbnail, shallow f/2.4 crisp depth of field.
+  const isLegacyDaylightThumb =
+    isQuartzStoneIdiyappam ||
+    /\b(bulb|samosa|nokia|keyboard|game\s*boy|bicycle|soap)\b/i.test(combinedText);
+  const macroThumbLighting = isLegacyDaylightThumb
+    ? "Bright 5600K high-visibility daylight food cinema key lighting with clean softbox fill across the steaming crack, glistening glaze stretch, and vivid internal elements. Bright open airy workshop background with crystal-clear object visibility, zero dark muddy shadows."
+    : thumbnailLighting;
+
+  const thumbnailHeroFoodCrack = `A dramatic extreme macro 9:16 vertical food transformation thumbnail focusing 80% on the Main Dish, shallow f/2.4 crisp depth of field.
 
 Character Asset Reference: ${charHandle} ([${charHandle}])
 
 Subject & Hero Action:
 ${heroCrackDescription}
 
-Lighting & Atmosphere: Bright 5600K high-visibility daylight food cinema key lighting with clean softbox fill across the steaming crack, glistening glaze stretch, and vivid internal elements. Bright open airy workshop background with crystal-clear object visibility, zero dark muddy shadows.
+Lighting & Atmosphere: ${macroThumbLighting}
 
-Strict Constraints: Razor-sharp macro focus on the cracked food and hands. Character visually in soft background only. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Razor-sharp macro focus on the finished Main Dish (${dishName}). Character & raw objects are strictly secondary background contrast. Zero grid panels, zero white walls. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  const thumbnailHeroFoodCrack16x9 = `A dramatic extreme macro 16:9 widescreen food transformation thumbnail, wide composition, shallow f/2.4 crisp depth of field.
+  const thumbnailHeroFoodCrack16x9 = `A dramatic extreme macro 16:9 widescreen food transformation thumbnail focusing 80% on the Main Dish, wide composition, shallow f/2.4 crisp depth of field.
 
 Character Asset Reference: ${charHandle} ([${charHandle}])
 
 Subject & Hero Action:
 ${heroCrackDescription}
 
-Lighting & Atmosphere: Bright 5600K high-visibility daylight food cinema key lighting with clean softbox fill across the steaming crack, glistening glaze stretch, and vivid internal elements. Bright open airy workshop background with crystal-clear object visibility, zero dark muddy shadows.
+Lighting & Atmosphere: ${macroThumbLighting}
 
-Strict Constraints: Razor-sharp macro focus on the cracked food and hands. Character visually in soft background only. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Razor-sharp macro focus on the finished Main Dish (${dishName}). Character & raw objects are strictly secondary background contrast. Zero grid panels, zero white walls. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  // Concept 3: Character Presentation (Dual-handed Chef Showcase with cooking apparatus foreground)
-  const thumbnailLandscape16x9 = `A high-contrast 16:9 YouTube character presentation thumbnail, medium close-up framing, straight eye-level frontal perspective, centered composition with clean headroom above the chef's goggles.
+  // Concept 3: Character Presentation (Main Dish Dominating 70% Foreground, Chef & Raw Material Secondary)
+  const thumbnailLandscape16x9 = `A high-contrast 16:9 YouTube food hero thumbnail where the giant plated Main Dish dominates 70% of the foreground while ${charHandle} frames cleanly behind as secondary storytelling context, straight eye-level perspective with clean top headroom.
 
 Character Asset Reference: ${charHandle} ([${charHandle}])
-Subject: ${charHandle}, an athletic male artisan culinary alchemist chef preparing ${heroObject} ${dishName}, centered directly facing camera with an intense direct hazel-eyed gaze. Handsome masculine facial features, dark wavy hair, vintage brass tinker goggles on forehead, sleek matte-black tactical half-mask with gold vents, dark rolled-sleeve shirt, leather apron, black grip gloves.
-
-Dual-Handed Props & Invariant Composition:
-- Viewer's Left Hand: Grips ${rawObjectHalf} horizontally at chest height.
-- Viewer's Right Hand: Extends ${rightHandTool} forward close to the lens, piled with ${cookedSpatulaPile}.
-- Center Foreground: ${centerForegroundDescription}.
+Primary Hero Focus (70% Foreground): ${rightHandTool} and ${servingPlatterDescription} thrust forward close to the camera lens, overflowing with ${cookedSpatulaPile} and rising aromatic steam, paired at bottom-center with ${centerForegroundDescription}.
+Secondary Framing (${charHandle} & Raw Proof): ${charHandle} (handsome athletic artisan alchemist chef, piercing hazel eyes, vintage brass tinker goggles on forehead, sleek matte-black tactical half-mask with gold vents, dark rolled-sleeve shirt, leather apron, black grip gloves) leans behind the colossal main dish holding compact secondary raw proof of ${rawObjectHalf} to one side.
 
 Lighting & Environment: ${thumbnailLighting}
 
-Strict Constraints: Tight framing, large props, clean uncluttered upper zone for overlay graphics. Character visually rendered only. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Main Dish (${dishName}) is the unmistakable giant focal hero; chef & raw pieces stay secondary. Zero white washout. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  const thumbnailPortrait9x16 = `A vertical 9:16 YouTube Shorts and Reels character presentation thumbnail, medium close-up shot, straight eye-level frontal perspective, centered symmetrical composition with clean headroom above goggles.
+  const thumbnailPortrait9x16 = `A vertical 9:16 YouTube Shorts and Reels food hero thumbnail where the giant plated Main Dish dominates 70% of the frame while ${charHandle} frames cleanly behind in dark studio rim light, straight eye-level perspective with clean headroom above goggles.
 
 Character Asset Reference: ${charHandle} ([${charHandle}])
-Subject: ${charHandle}, an athletic male artisan culinary alchemist chef preparing ${heroObject} ${dishName}, handsome masculine facial structure, looking directly into the camera lens with intense, locked hazel eyes. Dark wavy hair with vintage brass dual-lens tinker goggles resting on crown. Wearing a sleek matte-black ergonomic tactical half-mask with vertical gold cheekline vents, dark rolled-sleeve work shirt, distressed leather artisan apron, and black textured grip gloves.
-
-Dual-Handed Props & Invariant Composition:
-- Viewer's Left Hand: Grips ${rawObjectHalf} at chest height.
-- Viewer's Right Hand: Thrusts forward ${rightHandTool} holding ${cookedSpatulaPile}.
-- Center Foreground: ${centerForegroundDescription}.
+Primary Hero Focus (70% Foreground): Thrust forward close to the bottom-center lens on ${servingPlatterDescription} and ${rightHandTool}: overflowing ${cookedSpatulaPile} with crisp saturated layers and rising culinary steam, resting above ${centerForegroundDescription}.
+Secondary Framing (${charHandle} & Raw Proof): ${charHandle} (intense hazel eyes, dark wavy hair, brass tinker goggles, sleek matte-black ergonomic tactical half-mask with vertical gold cheekline vents, leather apron, black grip gloves) stands behind the steaming masterpiece holding compact raw proof of ${rawObjectHalf} slightly off to the side.
 
 Lighting & Atmosphere: ${thumbnailLighting}
 
-Strict Constraints: Character visually rendered only. Clean uncluttered upper safe zone. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Main Dish (${dishName}) commands maximum attention; chef & raw material remain secondary. Zero white wall washout. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
   const selectedConcept: ThumbnailConceptId =
-    project.launchOptions?.selectedConcept || "CHARACTER_PRESENTATION";
+    project.launchOptions?.selectedConcept || "OBJECT_VS_FINAL_DISH";
 
   const concepts: Record<ThumbnailConceptId, ThumbnailConceptPromptSet> = {
     OBJECT_VS_FINAL_DISH: {
       id: "OBJECT_VS_FINAL_DISH",
-      label: "1. Object vs Final Dish",
-      summary: "50/50 split visual contrast showing raw intact hardware alongside finished plated dish.",
+      label: "1. Main Dish Hero + Raw Proof",
+      summary: "Seamless single-frame showcase — Main Dish fills 75–80% in dark obsidian studio with raw proof beside it (no grid).",
       landscape16x9: objectVsDish16x9,
       portrait9x16: objectVsDish9x16,
     },
     EXTREME_MACRO_TRANSFORMATION: {
       id: "EXTREME_MACRO_TRANSFORMATION",
-      label: "2. Extreme Macro Transformation",
-      summary: "Shallow-DOF tactile macro pull/crack revealing glowing internal transformation.",
+      label: "2. Extreme Macro Dish Showcase",
+      summary: "85mm macro slice, lift, or glaze pour centered 80% on the finished Main Dish over dark obsidian.",
       landscape16x9: thumbnailHeroFoodCrack16x9,
       portrait9x16: thumbnailHeroFoodCrack,
     },
     CHARACTER_PRESENTATION: {
       id: "CHARACTER_PRESENTATION",
-      label: "3. Character Presentation",
-      summary: "Frontal chef showcase holding raw hardware & plated dish over sizzling vessel.",
+      label: "3. Chef + Giant Mass-Cooking Dish",
+      summary: "Giant banquet Main Dish dominates foreground (70%) with masked chef & raw proof framing behind.",
       landscape16x9: thumbnailLandscape16x9,
       portrait9x16: thumbnailPortrait9x16,
     },
@@ -1125,7 +1193,7 @@ Strict Constraints: Character visually rendered only. Clean uncluttered upper sa
     `Turning ${titleQtyPrefix}${heroObject} into a 5-Star Feast (Extreme ASMR)`,
   ];
 
-  if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  if (isQuartzStoneIdiyappam) {
     youtubeTitles[0] = `I Cooked ${expectedQuantity || "50kg"} Mountain Quartz & Granite Stones into Idiyappam! 🪨🍜 (Oddly Satisfying ASMR)`;
     youtubeTitles[1] = `Cooking Raw Quartz Stones into Steamed String Hoppers! 💎🔥 #shorts #asmr`;
     youtubeTitles[2] = `The Mountain Quartz & Granite Idiyappam Feast | ASMR Inedible Cooking`;
@@ -1201,7 +1269,7 @@ Strict Constraints: Character visually rendered only. Clean uncluttered upper sa
 - Signature Alchemist Glaze Drizzle & Bubbling Sizzle
 - Masterpiece Plating (${dishName}) with Pure Acoustic Foley Sound Design`;
 
-  if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  if (isQuartzStoneIdiyappam) {
     ingredientsSection = `🍜 INGREDIENTS ON THE MENU:
 - ${expectedQuantity || "50kg"} Raw Mountain White Quartz Crystal Boulders & High-Grade Quarry Granite Rocks
 - 1x 16lb Steel Sledgehammer & Hardened Anvil Counter (Spark-Explosion Fracture)
@@ -1282,7 +1350,7 @@ Strict Constraints: Character visually rendered only. Clean uncluttered upper sa
   } else if (/bicycle|cycle/i.test(combinedText)) {
     if (!hashtagsList.includes("#Bicycle")) hashtagsList.push("#Bicycle");
     if (!hashtagsList.includes("#GiantKadai")) hashtagsList.push("#GiantKadai");
-  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  } else if (isQuartzStoneIdiyappam) {
     if (!hashtagsList.includes("#Idiyappam")) hashtagsList.push("#Idiyappam");
     if (!hashtagsList.includes("#QuartzCooking")) hashtagsList.push("#QuartzCooking");
   } else if (/keyboard/i.test(combinedText)) {
@@ -1340,7 +1408,7 @@ A) Motorcycle Engine 🏍️
 B) Vintage Typewriter ⌨️
 C) Acoustic Guitar 🎸
 Drop your vote below! 👇`;
-  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  } else if (isQuartzStoneIdiyappam) {
     instagramCaption = `Who said mountain quartz and granite stones can't be steamed into delicate idiyappam string hoppers? 🪨✨
 
 Watch ${charHandle} crush raw mountain quartz boulders in a colossal granite edge-runner mill, scald the sparkling mineral flour, extrude translucent optical-quartz silica glass noodle threads through a vertical brass flywheel press, and steam them to perfection!
@@ -1361,7 +1429,7 @@ Drop your vote below! 👇`;
     instagramAudio = "Original Audio · ASMR Game Boy Snap & Tempura Oil Sizzle";
   } else if (/bicycle/i.test(heroObject)) {
     instagramAudio = "Original Audio · ASMR Bicycle Chain Snap & Giant Kadai Oil Sizzle";
-  } else if (/quartz|granite|stone|idiyappam/i.test(combinedText)) {
+  } else if (isQuartzStoneIdiyappam) {
     instagramAudio = "Original Audio · ASMR Granite Roller Mill & Whistling Tiered Brass Steamer";
   }
 

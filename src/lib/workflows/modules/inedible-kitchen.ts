@@ -17,11 +17,11 @@ export function isInedibleKitchenIdea(text: string): boolean {
   const lower = text.toLowerCase();
   const hasExplicitChannelOrObjectTransform =
     /\b(?:the\s*(?:in)?edible\s*kitchen|theinediblekitchen|theediblekitchen)\b/i.test(lower) ||
-    /\b(?:transformed?|turning|turned|turns|convert(?:ed|s)?|into)\b[^.\n]{0,60}\b(?:feast|dish|pasta|tagliatelle|spaghetti|noodles|ramen|biryani|dessert|ganache|curry|pizza|burger|cake|tart|chocolate|dumpling|sushi|taco|samosa|idiyappam)\b/i.test(
+    /(?:\b(?:transformed?|turning|turned|turns|convert(?:ed|s)?|into)\b|->|→)[^.\n]{0,70}\b(?:feast|dish|pasta|tagliatelle|spaghetti|noodles|ramen|biryani|dessert|ganache|curry|pizza|burger|cake|tart|torte|crepe|lasagna|kunafa|appam|chocolate|dumpling|sushi|taco|samosa|idiyappam)\b/i.test(
       lower,
     ) ||
     (/\(\s*asmr\s*\)/i.test(lower) &&
-      /\b(feast|dish|pasta|tagliatelle|biryani|dessert|noodles|ramen|chocolate|cake|curry|pizza)\b/i.test(
+      /\b(feast|dish|pasta|tagliatelle|biryani|dessert|noodles|ramen|chocolate|cake|torte|crepe|lasagna|kunafa|appam|curry|pizza)\b/i.test(
         lower,
       ));
   if (hasExplicitChannelOrObjectTransform) return true;
@@ -31,7 +31,7 @@ export function isInedibleKitchenIdea(text: string): boolean {
       lower,
     );
   const hasExplicitInedibleObject =
-    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board|typewriters?|typebars?|platens?|chocolate\s+machine|gramophones?|pocket\s+compass|vintage\s+piano|film\s+projector|35mm\s+projector|celluloid\s+reels?)\b/i.test(
+    /\b(inedible|non-food|e-waste|shadow alchemist|mechanical keyboard|keycaps?|cherry mx|game\s*boy|gameboy|nokia|3310|1100|bicycle|bycycle|light\s*bulbs?|serial\s*lights?|edison\s*bulbs?|washing\s*soap|laundry\s*soap|bath\s*soap|market\s*soaps?|quartz|granite\s*stones?|cricket\s*bat|willow\s*bat|leather\s*ball|walkman|pcb|circuit\s*board|typewriters?|typebars?|platens?|chocolate\s+machine|gramophones?|pocket\s+compass|vintage\s+piano|film\s+projector|35mm\s+projector|celluloid\s+reels?|knitted|t-?shirts?|garment\s+lay|tiruppur|conch|seashells?|barnacles?|driftwood)\b/i.test(
       lower,
     );
 

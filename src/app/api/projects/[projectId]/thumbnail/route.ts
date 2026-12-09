@@ -83,7 +83,7 @@ function resolveThumbnailConcept(
   ) {
     return persistedConcept as ThumbnailConceptId;
   }
-  return "CHARACTER_PRESENTATION";
+  return "OBJECT_VS_FINAL_DISH";
 }
 
 /**

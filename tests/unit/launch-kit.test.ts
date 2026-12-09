@@ -37,7 +37,7 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(kit.thumbnailPrompts.landscape16x9).not.toContain("DO NOT EAT THIS!");
 
     expect(kit.thumbnailPrompts.portrait9x16).toContain("@TheShadowAlchemist");
-    expect(kit.thumbnailPrompts.portrait9x16).toContain("athletic male artisan culinary alchemist chef");
+    expect(kit.thumbnailPrompts.portrait9x16).toContain("matte-black ergonomic tactical half-mask");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("fractured, severed rectangular chunk");
     expect(kit.thumbnailPrompts.portrait9x16).toContain("seasoned black carbon-steel culinary wok sits sizzling");
     expect(kit.thumbnailPrompts.portrait9x16).not.toContain("white ceramic dinner plate");
@@ -49,19 +49,22 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(kit.overlayPresentation.defaultHeadline).toBe("DO NOT EAT THIS!");
     expect(kit.overlayPresentation.headlineSuggestions.length).toBeGreaterThanOrEqual(2);
 
-    // Three Distinct Selectable Concepts (16:9 and 9:16)
+    // Three Distinct Selectable Concepts (16:9 and 9:16) — Unified Main-Dish Hero, Zero Grid Split, Zero White Washout
     const c1 = selectThumbnailPromptForConcept(kit, "OBJECT_VS_FINAL_DISH", "16:9");
     const c2 = selectThumbnailPromptForConcept(kit, "EXTREME_MACRO_TRANSFORMATION", "16:9");
     const c3 = selectThumbnailPromptForConcept(kit, "CHARACTER_PRESENTATION", "16:9");
     expect(c1).not.toBe(c2);
     expect(c2).not.toBe(c3);
     expect(c1).not.toBe(c3);
-    expect(c1).toContain("50/50 side-by-side split-screen comparison");
+    expect(c1).toContain("ONE single seamless, continuous 8K hero food photograph");
+    expect(c1).toContain("matte-black obsidian ceramic platter");
+    expect(c1).not.toContain("50/50 side-by-side split-screen");
     expect(c1).toContain("Strictly text-free base artwork");
     expect(c2).toContain("Two black-gloved hands cracking open");
-    expect(c2).toContain("wide circular clean white ceramic dinner plate");
+    expect(c2).toContain("matte-black obsidian ceramic platter");
+    expect(c2).not.toContain("white ceramic dinner plate");
     expect(c2).toContain("Strictly text-free base artwork");
-    expect(c3).toContain("Dual-Handed Props & Invariant Composition");
+    expect(c3).toContain("Primary Hero Focus (70% Foreground)");
 
     // Hero Food Crack / Extreme Macro (text-free)
     expect(kit.thumbnailPrompts.heroFoodCrack).toBeDefined();
@@ -69,8 +72,40 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(kit.thumbnailPrompts.heroFoodCrack).not.toContain("DO NOT EAT THIS!");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("Character Asset Reference: @TheShadowAlchemist");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("Two black-gloved hands cracking open");
-    expect(kit.thumbnailPrompts.heroFoodCrack).toContain("wide circular clean white ceramic dinner plate");
+    expect(kit.thumbnailPrompts.heroFoodCrack).toContain("matte-black obsidian ceramic platter");
     expect(kit.thumbnailPrompts.heroFoodCrack).toContain("raw fractured rectangular chunk");
+
+    // Non-Samosa industrial dishes (Conch Seashells Appam & Tiruppur Crepe Torte) NEVER get hardcoded Samosa cheese crack
+    const crepeKit = generateSocialLaunchKit({
+      id: "cmxfxppvj0001u8ncm3lu3sv4",
+      title: "Episode 11: Tiruppur Multicolor Knitted T-Shirt Lays — Rainbow 20-Layer Crepe Torte (ASMR)",
+      sourceIdea: "50-Layer High-Density Rainbow Tiruppur Knitted T-Shirt Fabric Lay Stack -> Rainbow 20-Layer Mille-Crepe Torte.",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    const crepeC1 = selectThumbnailPromptForConcept(crepeKit, "OBJECT_VS_FINAL_DISH", "16:9");
+    const crepeC2 = selectThumbnailPromptForConcept(crepeKit, "EXTREME_MACRO_TRANSFORMATION", "16:9");
+    expect(crepeC1).toContain("Rainbow 20-Layer Crepe Torte");
+    expect(crepeC1).not.toContain("white ceramic dinner plate");
+    expect(crepeC2).toContain("cleanly slices and lifts a crisp layered cross-section");
+    expect(crepeC2).not.toContain("molten cheese");
+
+    const conchKit = generateSocialLaunchKit({
+      id: "cmxfwwv4g0001u8f02ihkk9eq",
+      title: "Episode 10: 30 Giant Conch Seashells, Barnacles & Driftwood — Iridescent Saffron Appam Lace Bowl Banquet (ASMR)",
+      sourceIdea: "30 Giant Striped Conch Seashells, Barnacles & Driftwood transformed into Iridescent Saffron Appam Lace Bowl on matte-black obsidian stoneware platter.",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    const conchC1 = selectThumbnailPromptForConcept(conchKit, "OBJECT_VS_FINAL_DISH", "16:9");
+    const conchC2 = selectThumbnailPromptForConcept(conchKit, "EXTREME_MACRO_TRANSFORMATION", "16:9");
+    expect(conchKit.youtube.titles[0]).toContain("Conch");
+    expect(conchKit.youtube.titles.join(" ")).not.toMatch(/quartz|idiyappam/i);
+    expect(conchC1).toContain("glossy striped pink-ivory conch shells");
+    expect(conchC2).toContain("Iridescent Saffron Appam Lace Bowl");
+    expect(conchC2).toContain("pour a slow-motion cascading ribbon");
+    expect(conchC2).not.toMatch(/quartz|idiyappam|molten cheese|tearing/i);
+    expect(conchC2).not.toContain("white ceramic dinner plate");
 
     // Dual 3-Second Opening Hook Prompts (Pre-Scene Hooks)
     expect(kit.hookPrompts).toBeDefined();

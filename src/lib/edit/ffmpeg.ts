@@ -138,10 +138,10 @@ export async function renderTimeline(
     ? await hasAudioStream(activeItems[0].storagePath)
     : false;
 
-  // For ASMR projects with audio tracks, apply crisp close-mic presence EQ + EBU R128 -1dBTP normalization
+  // For ASMR projects with audio tracks, apply crisp close-mic presence EQ + wide quiet-to-snap ASMR dynamic contrast (-15 LUFS / -0.3 dBTP peak)
   const asmrAudioFilterArgs =
     opts.enhanceAsmrAudio && firstAudioCheck
-      ? ["-af", "highpass=f=45,acompressor=threshold=-18dB:ratio=3:attack=5:release=60,treble=g=4:f=5500:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-14:TP=-1.0:LRA=7"]
+      ? ["-af", "highpass=f=45,acompressor=threshold=-20dB:ratio=2.8:attack=4:release=70,treble=g=5:f=6000:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-15:TP=-0.3:LRA=11"]
       : [];
 
   // FFmpeg args (never concatenate user strings — always array)

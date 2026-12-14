@@ -824,5 +824,12 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
         .shotPlanningDirectives.join(" ")
         .toLowerCase(),
     ).not.toContain("theinediblekitchen");
+
+    // Viral ASMR rules: S1 opens on intact recognizable hero before cut, S6 uses clear-glass layering, S2-S7 stay hands-only POV, binaural sound includes quiet-to-peak contrast
+    expect(tartPipeline.scenes[0].action).toContain("intact");
+    expect(tartPipeline.scenes[3].shotSize).toBe("Tight Macro Hands 45-Degree");
+    expect(tartPipeline.scenes[5].action).toContain("crystal-clear borosilicate glass");
+    expect(s5RimBundle.videoMotionPrompt).toContain("0.2s quiet micro-pauses");
+    expect(s5RimBundle.videoMotionPrompt).toContain("1.0s-1.5s rhythmic ASMR jump-cut");
   });
 });

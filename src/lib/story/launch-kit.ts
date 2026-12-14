@@ -1053,8 +1053,8 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   }
 
   const negativeConstraintsText = /soap/i.test(combinedText)
-    ? "Strictly NO colored gelatin cubes, NO colorful jelly cubes, NO artificial candy blocks, NO username on image, NO teeth marks, NO meat, NO real grocery food, NO eating."
-    : "Strictly NO colored gelatin cubes, NO colorful jelly cubes, NO translucent soap bars, NO artificial candy blocks, NO username on image, NO teeth marks, NO meat, NO real grocery food, NO eating.";
+    ? "Strictly NO colored gelatin cubes, NO colorful jelly cubes, NO artificial candy blocks, NO floating whisks or spoons stuck inside food, NO raw gears jammed inside food, NO username on image, NO teeth marks, NO meat, NO real grocery food, NO eating."
+    : "Strictly NO colored gelatin cubes, NO colorful jelly cubes, NO translucent soap bars, NO artificial candy blocks, NO floating whisks or spoons stuck inside food, NO raw intact gears or watches jammed inside food, NO username on image, NO teeth marks, NO meat, NO real grocery food, NO eating.";
 
   // --------------------------------------------------------------------------
   // 2. THREE DISTINCT TEXT-FREE THUMBNAIL CONCEPTS (MAIN DISH FIRST, ZERO GRIDS)
@@ -1063,20 +1063,20 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
     ? ` Exact Finished Dish Match from Final Scenes: ${exactDishAnchor}.`
     : "";
 
-  // Concept 1: Unified Single-Frame Dish Hero + Prominent Raw Material Proof (Zero Split Grid)
-  const objectVsDishScene = `ONE single seamless, continuous 8K hero food photograph — strictly NO split-screen dividers, NO multi-panel collage, NO 2x2 grid borders, NO white background wall.
-Primary Foreground Centerpiece (70% Frame Focus): ${servingPlatterDescription} holding the EXACT final plated banquet dish of ${dishName} crafted from ${heroObject} — featuring ${cookedSpatulaPile}.${storyboardPlatingAnchor}
-Prominent Raw Object Proof Beside the Dish (25-30% Foreground/Side Contrast on the Same Dark Counter): Arranged clearly and prominently right next to the platter so viewers immediately connect the raw object to the dish: ${rawObjectHalf} — cleanly lit, rich original colors, strictly NOT merged inside the food.`;
+  // Concept 1: High-CTR Mobile-First Dish Hero + Intact Raw Object Transformation Story (Ep 11 Proven Winner, Zero Split Grid)
+  const objectVsDishScene = `ONE single seamless, continuous 8K hero food photograph designed for instant 0.3-second mobile Shorts comprehension — strictly NO split-screen dividers, NO multi-panel collage, NO 2x2 grid borders, NO white background wall, NO floating whisks or spoons sticking out of the dish.
+Upper Hero Centerpiece (70% Frame Focus — Ultra-Bright & Mouth-Watering): ${servingPlatterDescription} presenting the EXACT finished gourmet dish of ${dishName} sliced open cleanly to showcase vibrant appetizing interior layers, silky glaze shine, and rich textures (${cookedSpatulaPile}).${storyboardPlatingAnchor} Illuminated cleanly by a bright 5600K beauty key light so the food pops off the dark studio background with maximum appetizing saturation (never muddy brown-on-black).
+Lower Foreground Origin Anchor (25% Bottom-Left Focus): Crisp, unmistakably recognizable intact raw ${heroObject} (${rawObjectHalf}) resting cleanly on the foreground workbench with vivid original colors, clearly visually transformed upward toward the finished plated dish via a natural luminous sightline (and zero raw hardware stuck inside the food itself).`;
 
-  const objectVsDish16x9 = `High-CTR 16:9 YouTube single-frame culinary transformation thumbnail, razor-sharp 8K macro food photography focusing 70% on the Main Dish and 30% on prominent raw object proof beside it.
+  const objectVsDish16x9 = `High-CTR 16:9 YouTube single-frame culinary transformation thumbnail, razor-sharp 8K macro food photography focusing 70% on the bright appetizing Main Dish slice and 25% on unmistakable intact raw ${heroObject} in the lower foreground.
 ${objectVsDishScene}
 Lighting & Environment: ${thumbnailLighting}
-Strict Constraints: Strictly ONE unified photograph (never split panels or grid collages). Showcase the EXACT final plated dish (${dishName}) alongside clearly recognizable raw ${heroObject}. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Strictly ONE unified photograph (never split panels or grid collages). Showcase the EXACT appetizing final dish (${dishName}) alongside unmistakably clear raw ${heroObject}. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
-  const objectVsDish9x16 = `Vertical 9:16 single-frame Shorts/Reels hero culinary thumbnail, razor-sharp 8K macro food photography focusing 70% on the Main Dish with bold raw proof beside the platter.
+  const objectVsDish9x16 = `Vertical 9:16 high-CTR YouTube Shorts hero culinary thumbnail, razor-sharp 8K macro food photography with bright appetizing ${dishName} filling the upper 70% hero zone and crisp intact raw ${heroObject} anchored cleanly in the lower foreground.
 ${objectVsDishScene}
 Lighting & Environment: ${thumbnailLighting}
-Strict Constraints: Strictly ONE unified photograph (never split top/bottom boxes or grid collages), clean upper headroom for title overlay. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+Strict Constraints: Strictly ONE unified photograph (never split top/bottom boxes or grid collages), clean upper headroom for separate title overlay. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
   // Concept 2: Extreme Macro Transformation (Dish-Authentic Macro Action — ZERO Random Two-Hand Pulling)
   const isLayeredSliceOrTorte = /\b(torte|crepe|cake|lasagna|croissant|mille[\s-]*feuille|waffle|kunafa|tart|chocolate|ganache|truffle|dessert)\b/i.test(

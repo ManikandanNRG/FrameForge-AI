@@ -1122,4 +1122,14 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors) and `pnpm test` (**43/43 test files, 218/218 tests passed**).
 
+## ADR-064: Viral ASMR Shorts Pacing, Color-Contrast/Clear-Glass Rules, Quiet-to-Peak Foley Audio & High-CTR Thumbnail Hierarchy (`theinediblekitchen` Only)
+- **Date**: 2026-12-14 · **Status**: Implemented & Verified
+- **Context**: Frame-by-frame audit of `@kochiasmr` and `@GOREC_KZ` vs. Episode 12 revealed four retention/CTR bottlenecks: slow pre-broken `0.0s` hooks, dark-on-dark framing instead of white ceramic / crystal-clear glass contrast, compressed Foley lacking quiet-to-peak dynamic contrast, and cluttered or muddy thumbnail prompts in Option 1.
+- **Decision**:
+  1. **Thumbnail Option 1 (`src/lib/story/launch-kit.ts`)**: Upgraded `OBJECT_VS_FINAL_DISH` to a continuous 8K mobile Shorts vertical hierarchy — Upper Hero Centerpiece (`70%`) showing bright `5600K` sliced/appetizing finished food, Lower Foreground Origin Anchor (`25%`) showing unmistakable intact colorful raw object leading visually upward, explicitly banning dark mud-on-black lighting, floating whisks/spoons, and intact non-food parts jammed inside food.
+  2. **Pacing & Visual Contrast (`src/lib/story/inedible-pipeline.ts`, `src/lib/story/prompt-compiler.ts`)**: Locked Scene 1 `Beat 1 [0.0s–1.5s]` to show the intact wholesale bulk hero object FIRST under bright `5600K` beauty lighting before cutting/extracting (`Beat 2 [1.5s]`), enforced `1.0s–1.5s` micro-cut beats, added white ceramic pan contrast for dark liquids and clear borosilicate glass layering in S6, and switched Scenes 2–7 to 90% hands-only POV (saving Chef reveal & cross-section slice for S8).
+  3. **Dynamic ASMR Audio (`src/lib/story/prompt-compiler.ts`, `src/lib/edit/ffmpeg.ts`)**: Added `0.2s` quiet micro-pauses before `0dB` impact transients in `buildBinauralAsmrSoundDirective()` and tuned `enhanceAsmrAudio` (`highpass=f=45,acompressor=threshold=-20dB:ratio=2.8:attack=4:release=70,treble=g=5:f=6000:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-15:TP=-0.3:LRA=11`).
+  4. **AI Director & DB Sync (`src/lib/story/chat-director.ts`, `prisma/dev.db`)**: Embedded `HIGH-CTR VISUAL RULES (@kochiasmr & @GOREC_KZ formula)` into the `theinediblekitchen` system prompt only and recompiled Episodes 10–13 in `prisma/dev.db`.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors) and `pnpm test` (**43/43 test files, 218/218 tests passed**).
 

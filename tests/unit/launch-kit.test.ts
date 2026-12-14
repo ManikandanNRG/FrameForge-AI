@@ -488,5 +488,17 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     );
     expect(ghibliKit.concepts.PURE_DISH_HERO.portrait9x16).toContain("Focus strictly 100%");
     expect(ghibliKit.metadataValidation.isValid).toBe(true);
+
+    // Concept 1 (OBJECT_VS_FINAL_DISH) enforces Ep-11 style appetizing food hierarchy & bans floating whisks/spoons inside food
+    const watchKit = generateSocialLaunchKit({
+      id: "watch-thumb-test",
+      title: "Episode 12: Pocket Watch Honeycomb Tart (ASMR)",
+      sourceIdea: "Antique Brass Pocket Watch -> Golden Saffron Honeycomb Tart",
+      workflowModule: "inedible-kitchen",
+      launchOptions: { dishNameOverride: "Golden Saffron Honeycomb Tart" },
+    });
+    expect(watchKit.concepts.OBJECT_VS_FINAL_DISH.portrait9x16).toContain("Upper Hero Centerpiece");
+    expect(watchKit.concepts.OBJECT_VS_FINAL_DISH.portrait9x16).toContain("Lower Foreground Origin Anchor");
+    expect(watchKit.concepts.OBJECT_VS_FINAL_DISH.portrait9x16).toContain("NO floating whisks or spoons stuck inside food");
   });
 });

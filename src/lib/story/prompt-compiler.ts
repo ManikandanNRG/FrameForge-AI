@@ -303,7 +303,7 @@ export function buildBinauralAsmrSoundDirective(
     soundTokens.length > 0 ? ` Trigger distinct peaks: ${soundTokens.join(" -> ")}.` : "";
   const customFoley = audioPrompt?.trim() ? ` ${audioPrompt.trim().replace(/\.+$/, "")}.` : "";
 
-  return `HYPER-CLOSE BINAURAL ASMR FOLEY (-1dB peak): Stereo condenser microphone 2 inches from impact surface recording ${layerHints.join(", ")} amplified front-of-mix with crisp treble detail and deep low-end weight.${customFoley}${cuePhrase} Dry acoustic isolation, strictly ZERO natural ambient room murmur, ZERO background chatter, ZERO music, ZERO spoken dialogue.`;
+  return `HYPER-CLOSE BINAURAL ASMR FOLEY (-1dB peak): Stereo condenser microphone 2 inches from impact surface recording ${layerHints.join(", ")} amplified front-of-mix with crisp treble detail and deep low-end weight.${customFoley}${cuePhrase} Include crisp 0.2s quiet micro-pauses right before sharp 0dB impact transients for maximum dynamic contrast. Dry acoustic isolation, strictly ZERO natural ambient room murmur, ZERO background chatter, ZERO music, ZERO spoken dialogue.`;
 }
 
 export function compileCinematicPrompt(options: CompilePromptOptions): CompiledPromptBundle {
@@ -1970,9 +1970,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
         if (hasTimecodes || (hasDisassemblyTools && hasPrepWork)) {
           if (station === "OBJECT_SOURCING") {
-            return `Action Dynamics: Blockbuster Hollywood commercial speed-ramped sequence matching Beat 1 -> Beat 2 -> Beat 3 strictly in chronological order: Beat 1 unleashes dramatic overflowing origin abundance (cascading/bouncing harvest into the lens) capturing ONLY one focused hero item type at a time; Beat 2 whip-cuts cleanly to retrieve the next item one-by-one; Beat 3 smash-cuts onto the workbench for Stage 1 mechanical fracture/opening. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Crisp continuous linear slider/whip motion, zero awkward dual-object juggling.`;
+            return `Action Dynamics: Blockbuster Hollywood ASMR speed-ramped sequence matching Beat 1 [0.0s-1.5s] -> Beat 2 [1.5s-3.0s] -> Beat 3 [3.0s-4.5s] -> Beat 4 strictly in chronological order: Beat 1 cleanly drops and showcases the intact recognizable hero object FIRST in crisp 5600K light (zero pre-broken sparks or mid-cook pans); Beat 2 executes the decisive crack/slice revealing vivid interior color; Beat 3 rapid 1.0s-1.5s cuts sort bright components into contrasting crystal/steel tubs. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. 90% hands-only POV, zero awkward dual-object juggling.`;
           }
-          return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution matching Beat 1 -> Beat 2 -> Beat 3 in strict chronological sequence with zero sluggish holding, zero idle pauses, and continuous brisk linear slider/push camera glide. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete.`;
+          return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution via crisp 1.0s-1.5s rhythmic ASMR jump-cuts matching Beat 1 -> Beat 2 -> Beat 3 -> Beat 4 in strict chronological sequence with zero sluggish holding and zero idle pauses. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete. Keep 90% focus strictly on gloved hands, vivid contrasting ingredients, and active vessel.`;
         }
         switch (station) {
           case "OBJECT_SOURCING":

@@ -902,34 +902,34 @@ export function generateInediblePipelineScenes(params: {
       if (kind === "EXTRACT_SIPHON") {
         return {
           headingTag: `MASS EXTRACTION LAB - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: Gloved hands load an entire wholesale batch of ${row.inedibleCounterpart} into the vertical ${vessel} under dramatic rim light. Beat 2: High-speed rotation and glowing copper coils execute ${row.cookingMethod} (*WHIRR-BUBBLE*). Beat 3: Vivid saturated ${row.realElement} surges cleanly through glass chambers in 2X timelapse (*WHOOSH-HISS*). Beat 4: Mirror-bright ${row.realElement} decants continuously into a gleaming copper pitcher with razor-sharp specular highlights.`,
-          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Deep turbine hum (*WHIRR*), intense vacuum-boiling glass bubble (*BLOOP-HISS*), crisp siphon surge.`,
+          action: `[${timeStart}] Beat 1: Hands-only 90%-fill overhead framing as gloved hands drop an overflowing wholesale batch of vivid ${row.inedibleCounterpart} into crystal-clear vertical ${vessel} (*CLATTER-DROP*). Beat 2: High-speed vortex separation and glowing coils execute ${row.cookingMethod} (*WHIRR-BUBBLE*). Beat 3: Contrast color shock as saturated ${row.realElement} surges and layers cleanly through clear glass chambers in brisk 1.5s cuts (*WHOOSH-HISS*). Beat 4: Mirror-bright ${row.realElement} decants continuously into a satin white ceramic & clear glass bowl with razor-sharp specular highlights.`,
+          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Brief 0.2s quiet pause -> deep turbine hum (*WHIRR*), intense vacuum-boiling glass bubble (*BLOOP-HISS*), crisp liquid siphon surge.`,
         };
       }
 
       if (kind === "CUT_PLANE_DRILL") {
         const openingAngle =
-          stageRole === "ROW0_CORE_TRANSFORM" ? "Side-profile view as" : "Workstation macro angle as";
+          stageRole === "ROW0_CORE_TRANSFORM" ? "Side-profile hands-only view as" : "Close-up hands-only workstation angle as";
         return {
           headingTag: `PRECISION SCULPTING BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: ${openingAngle} ${vessel} engages an overflowing stack of ${row.inedibleCounterpart} (*WHIRR-LOCK*). Beat 2: Guided edge shears, bores, or shaves across the bulk mass via ${row.cookingMethod} into vivid layered ${row.realElement} (*SHHHK-SLICE*). Beat 3: Rapid 2X strokes peel clean uniform strips and sculptural curves across the obsidian counter (*SLICE-CRISP*). Beat 4: Sorted high-density multicolored ${row.realElement} stacks tall across gleaming steel racks filling 90% of the frame.`,
-          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Razor-clean continuous slice & bore hum (*SHHHK-ZZZT*), crisp layered separation crackle, chilled steel tray ping.`,
+          action: `[${timeStart}] Beat 1: ${openingAngle} ${vessel} engages an overflowing colorful stack of ${row.inedibleCounterpart} in crisp 5600K light (*WHIRR-LOCK*). Beat 2: Guided edge shears, bores, or shaves across the bulk mass via ${row.cookingMethod} into vibrant ${row.realElement} (*SHHHK-SLICE*). Beat 3: Rapid 1.5s rhythmic jump-cuts peel uniform crisp ribbons and sculpted curves across the contrasting prep block (*SLICE-CRISP*). Beat 4: Sorted high-density multicolored ${row.realElement} stacks tall filling 90% of frame.`,
+          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Micro-pause before razor-clean continuous slice & bore hum (*SHHHK-ZZZT*), crisp layered separation crackle, chilled tray ping.`,
         };
       }
 
       if (kind === "SPIN_WINDER") {
         return {
           headingTag: `FILAMENT & CRISP CRAFT - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: Behind the obsidian bench, ${vessel} spools and spins a massive batch of ${row.inedibleCounterpart} at 2X speed (*ZING-WHIRR*). Beat 2: Fine shimmering amber streams and crisp filaments sweep through ${row.cookingMethod} inside the rotating chamber (*WHOOSH-CURL*). Beat 3: Voluminous airy nests and gossamer threads of ${row.realElement} weave rapidly around gleaming brass forms (*CRACKLE-SPIN*). Beat 4: Surgical catering tongs lift towering translucent crisp garlands onto mirrored hotel trays.`,
-          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): High-RPM mechanical reel hum (*WHIRR-ZING*), delicate snapping sugar-glass crackles (*TINK-CRISP*), airy crunch.`,
+          action: `[${timeStart}] Beat 1: Tight hands-only framing behind the obsidian bench as ${vessel} spools and spins a vivid batch of ${row.inedibleCounterpart} (*ZING-WHIRR*). Beat 2: Shimmering amber streams sweep through ${row.cookingMethod} inside the rotating chamber in brisk 1.5s cuts (*WHOOSH-CURL*). Beat 3: Voluminous airy nests and gossamer threads of ${row.realElement} weave rapidly around gleaming brass forms (*CRACKLE-SPIN*). Beat 4: Long surgical tongs lift towering translucent crisp garlands onto a contrasting tray.`,
+          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): High-RPM mechanical reel hum (*WHIRR-ZING*), delicate snapping sugar-glass crackles (*TINK-CRISP*) cutting sharply through quiet air.`,
         };
       }
 
       if (kind === "PRESS_CRUSH") {
         return {
           headingTag: `HYDRAULIC FORMING BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: ${withScalePrefix("Industrial", vessel)} lowers cleanly over an overflowing steel tray packed with ${row.inedibleCounterpart} (*CLICK-LOCK*). Beat 2: Calibrated compression and heat execute ${row.cookingMethod}, flattening or fracturing bulk mass into gleaming ${row.realElement} (*CRACK-CRUNCH*). Beat 3: Heated plates lift cleanly, releasing crisp embossed sheets or faceted crystal shards (*CRACKLE-PEEL*). Beat 4: Neat wholesale stacks of glistening ${row.realElement} gleam under 5600K studio lights.`,
-          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Solid hydraulic lock thump (*THUD-LOCK*), crisp brittle compression crackle (*CRACK-CRUNCH*), sharp steam sigh.`,
+          action: `[${timeStart}] Beat 1: ${withScalePrefix("Industrial", vessel)} lowers over a bright overflowing tray packed with contrasting ${row.inedibleCounterpart} in tight hands-only POV (*CLICK-LOCK*). Beat 2: Instant compression and heat execute ${row.cookingMethod}, flattening or fracturing bulk mass into gleaming ${row.realElement} (*CRACK-CRUNCH*). Beat 3: Heated plates lift cleanly in brisk 1.5s tempo, releasing crisp embossed sheets or faceted crystal shards (*CRACKLE-PEEL*). Beat 4: Neat wholesale stacks of glossy ${row.realElement} pop brightly under 5600K studio lights.`,
+          foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Split-second quiet stillness -> solid hydraulic lock thump (*THUD-LOCK*), crisp brittle compression crackle (*CRACK-CRUNCH*), sharp steam sigh.`,
         };
       }
 
@@ -937,17 +937,17 @@ export function generateInediblePipelineScenes(params: {
         const isCustardOrFluid = /\b(custard|cream|emulsi|syrup|glaze|velvet|whisk|bain-marie|saffron)\b/i.test(
           `${row.realElement} ${row.cookingMethod} ${vessel}`,
         );
-        const topAngle = stageRole === "ROW3_PREP_EXTRACT" ? "Overhead view into" : "Close-up inside";
+        const topAngle = stageRole === "ROW3_PREP_EXTRACT" ? "Overhead hands-only view into" : "Close-up hands-only view inside";
         if (isCustardOrFluid && !/\b(mortar|pestle|mill|grinder)\b/i.test(vessel)) {
           return {
             headingTag: `EMULSION & INFUSION BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-            action: `[${timeStart}] Beat 1: ${topAngle} ${vessel} as pulverized ${row.inedibleCounterpart} dissolves into warm aromatic cream (*POUR-SWIRL*). Beat 2: Heavy balloon whisk whips briskly via ${row.cookingMethod}, building thick glossy ${row.realElement} (*WHISK-SHUSH*). Beat 3: Luminous saffron-gold ribbons coat the whisk in slow-motion 2X glide (*GLOOP-SILK*). Beat 4: Silky mirror-gloss ${row.realElement} pours smoothly into a warmed copper bowl.`,
-            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Crisp brittle dust cascade (*SHHHH*), brisk metallic whisking froth (*WHISK-SWIRL*), viscous ribbon pour.`,
+            action: `[${timeStart}] Beat 1: ${topAngle} ${vessel} as pulverized ${row.inedibleCounterpart} cascades cleanly into silky contrasting white cream inside clear glass or bright porcelain (*POUR-SWIRL*). Beat 2: Balloon whisk whips briskly via ${row.cookingMethod} in crisp 1.5s cuts, building thick luminous ${row.realElement} (*WHISK-SHUSH*). Beat 3: Vibrant saffron-gold ribbons drape off the whisk in fluid motion (*GLOOP-SILK*). Beat 4: Mirror-gloss ${row.realElement} pours smoothly from height into a clear glass pitcher.`,
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Crisp brittle dust cascade (*SHHHH*), brisk metallic whisking froth (*WHISK-SWIRL*), viscous ribbon pour after a clean breath pause.`,
           };
         }
         return {
           headingTag: `PULVERIZING STATION - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: ${topAngle} ${vessel} packed to the rim with raw brittle ${row.inedibleCounterpart} (*CLATTER-FILL*). Beat 2: Rhythmic heavy crushing strikes drive ${row.cookingMethod} at crisp 2X tempo (*CRUSH-GRIND-KRRSH*). Beat 3: Coarse chunks break down into fragrant, jewel-bright ${row.realElement} powder (*GRIND-SIFT*). Beat 4: Gloved hands lift and pour vibrant aromatic ${row.realElement} onto polished brass prep trays.`,
+          action: `[${timeStart}] Beat 1: ${topAngle} ${vessel} packed to the rim with vivid brittle ${row.inedibleCounterpart} (*CLATTER-FILL*). Beat 2: Rhythmic heavy crushing strikes drive ${row.cookingMethod} in rapid 1.5s beats (*CRUSH-GRIND-KRRSH*). Beat 3: Coarse chunks fracture into jewel-bright ${row.realElement} dust over contrasting satin white or obsidian stone (*GRIND-SIFT*). Beat 4: Gloved hands pour vibrant aromatic ${row.realElement} cleanly into a clear glass prep jar.`,
           foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Explosive stone-on-crystal pulverizing crunches (*KRRSH-GRIND*), rhythmic pestle strikes, dry powder cascade.`,
         };
       }
@@ -958,13 +958,20 @@ export function generateInediblePipelineScenes(params: {
         !isDryRoast &&
         (stageRole === "ROW1_HIGH_HEAT" ||
           /\b(ghee|butter|caramel|honeycomb|torch|griddle|wok|melt)\b/i.test(`${row.realElement} ${row.cookingMethod} ${vessel}`));
-      const rimIntro = stageRole === "ROW1_HIGH_HEAT" ? "Rim-level low-angle view inside roaring" : "Close-up view inside heated";
+      const rimIntro = stageRole === "ROW1_HIGH_HEAT" ? "Rim-level low-angle hands-only view inside roaring" : "Close-up hands-only view inside heated";
+      const hasDarkOrRubyTone = /\b(plum|berry|crimson|ruby|red|chocolate|dark|caramel|honey|saffron|syrup|jam|compote|glaze)\b/i.test(
+        `${row.realElement} ${row.cookingMethod}`,
+      );
+      const contrastPanNote =
+        hasDarkOrRubyTone && /saucepan|skillet|pan\b/i.test(vessel)
+          ? ` (bright white ceramic interior contrast against pure dark studio backdrop)`
+          : "";
       return {
         headingTag: `THERMAL ${isGheeOrCaramel ? "SEAR & MELT" : "INFUSION & ROAST"} BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
         action: isGheeOrCaramel
-          ? `[${timeStart}] Beat 1: ${rimIntro} ${vessel} brimming with ${row.inedibleCounterpart} over bright induction/gas heat (*TZZZZ*). Beat 2: Intense radiant heat drives ${row.cookingMethod}, melting & foaming everything into shimmering golden ${row.realElement} (*BUBBLE-CRACKLE*). Beat 3: Chef sweeps brass spatula cleanly across the bubbling amber surface in rapid 2X strokes (*SIZZLE-CURL*). Beat 4: Mirror-gloss liquid amber & toasted crisp ${row.realElement} glows under dramatic studio rim light.`
-          : `[${timeStart}] Beat 1: Wide ${vessel} holds an abundant mound of ${row.inedibleCounterpart} over steady radiant coils (*THUD-STIR*). Beat 2: Heavy paddle sweeps continuously through ${row.cookingMethod}, releasing fragrant steam and toasting the mass into vivid ${row.realElement} (*SHHHK-SWIRL*). Beat 3: Rising aromatic vapor curls past 5600K studio lights as color deepens to rich gold (*SSSHHH-ROAST*). Beat 4: Transformed ${row.realElement} piles bright and steaming in wide copper hotel pans.`,
-        foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Roaring pan/cauldron sizzle (*TZZZZZZ*), rhythmic metal paddle scrape (*SHHHK*), rich molten bubble (*BLOOP-HISS*).`,
+          ? `[${timeStart}] Beat 1: ${rimIntro} ${vessel}${contrastPanNote} brimming with ${row.inedibleCounterpart} over crisp radiant heat (*TZZZZ*). Beat 2: High heat drives ${row.cookingMethod}, bubbling & caramelizing into vivid luminous ${row.realElement} in crisp 1.5s cuts (*BUBBLE-CRACKLE*). Beat 3: Gloved hands sweep brass spatula cleanly across the mirror-bright amber surface (*SIZZLE-CURL*). Beat 4: Shimmering jewel-toned liquid & crisp ${row.realElement} pops vividly against dramatic backlight.`
+          : `[${timeStart}] Beat 1: Hands-only close-up inside wide ${vessel}${contrastPanNote} holding an abundant mound of ${row.inedibleCounterpart} (*THUD-STIR*). Beat 2: Paddle sweeps briskly through ${row.cookingMethod} in 1.5s beats, releasing fragrant steam and vivid ${row.realElement} (*SHHHK-SWIRL*). Beat 3: Rising white vapor curls against dark background as rich golden color blooms (*SSSHHH-ROAST*). Beat 4: Transformed ${row.realElement} piles bright and steaming in wide gleaming pans.`,
+        foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Brief quiet steam whisper -> roaring sizzle burst (*TZZZZZZ*), rhythmic metal paddle scrape (*SHHHK*), rich molten bubble (*BLOOP-HISS*).`,
       };
     };
 
@@ -990,11 +997,11 @@ export function generateInediblePipelineScenes(params: {
         if (sceneNum === 1) {
           scenes.push({
             num: 1,
-            heading: `INT. ${shortStationEnv.toUpperCase()} - 0.0S MASSIVE BULK ${heroObject.toUpperCase()} SLAM HOOK & EXTRACTION ${tc.label}`,
-            action: `[${tc.start}] Beat 1: Black-gloved hands tip an overflowing wholesale crate and slam a massive bulk pile of vibrant intact ${heroObject} across the dark obsidian studio bench (*LOUD ACOUSTIC THUD-CRACK*, 85% screen fill). Beat 2: ${withScalePrefix("Industrial", prepLead)} cuts, unfastens, and strips out dozens of ${row0.inedibleCounterpart} in one sweeping cascade (*SNAP-SLICE*). Beat 3: Brisk mechanical sorting separates overflowing mounds of ${row1.inedibleCounterpart} and ${row2.inedibleCounterpart} under crisp studio light (*CLINK-CLATTER*). Beat 4: Gleaming stainless & copper catering tubs fill to the brim — extreme mass-cooking abundance.`,
+            heading: `INT. ${shortStationEnv.toUpperCase()} - 0.0S INTACT BULK ${heroObject.toUpperCase()} DROP HOOK & FIRST CUT ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Hands-only 0.0s hook — black-gloved hands tip an overflowing wholesale crate dropping a bright, intact bulk mountain of recognizable ${heroObject} cleanly onto the high-contrast bench in crisp 5600K light (*LOUD ACOUSTIC THUD*, 85% screen fill, zero pre-broken clutter). Beat 2: At 1.5s, ${withScalePrefix("Industrial", prepLead)} cleanly cuts & opens dozens of ${row0.inedibleCounterpart}, exposing vivid interior colors (*SNAP-SLICE*). Beat 3: Rapid 1.5s sorting drops overflowing mounds of ${row1.inedibleCounterpart} and ${row2.inedibleCounterpart} into gleaming stainless & crystal-clear prep containers (*CLINK-CLATTER*). Beat 4: High-saturation raw components fill to the brim — bulk visual abundance.`,
             shotSize: "Extreme Close-Up",
             cameraMovement: "Rapid Top-Down Macro Snap",
-            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Heavy wholesale bulk slam across obsidian slab (*THUD-CRACK*), crisp disassembly cut (*SNAP-SLICE*), cascading brass tray chimes. Pure binaural Foley.`,
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Clean 0.1s breath -> heavy intact wholesale drop (*THUD*), crisp first cut & reveal (*SNAP-SLICE*), cascading glass & brass chimes. Pure binaural Foley.`,
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === 2 && totalScenes >= 7) {
@@ -1025,8 +1032,8 @@ export function generateInediblePipelineScenes(params: {
             num: 4,
             heading: `INT. ${s4.headingTag} ${tc.label}`,
             action: s4.action,
-            shotSize: "Medium-Macro 45-Degree",
-            cameraMovement: "Dynamic Chef-Behind-Apparatus Orbit",
+            shotSize: "Tight Macro Hands 45-Degree",
+            cameraMovement: "Dynamic Close-Up Tracking",
             foley: s4.foley,
             estimatedDurationSeconds: tc.duration,
           });
@@ -1062,11 +1069,11 @@ export function generateInediblePipelineScenes(params: {
         } else if (sceneNum === totalScenes - 2) {
           scenes.push({
             num: sceneNum,
-            heading: `INT. UNIFIED THERMAL FINISH - ${vesselForDish.toUpperCase()} ${targetDish.toUpperCase()} FUSION ${tc.label}`,
-            action: `[${tc.start}] Beat 1: Inside the gleaming ${vesselForDish}, transformed ${row0.realElement} merges with warm glowing ${row3.realElement} and ${row1.realElement} over radiant coils (*BUBBLE-FOLD*). Beat 2: Gloved chef uses ${utensilDesc} to sweep and fold everything into rich satin harmony tailored for ${targetDish} (*SWISH-FOLD*). Beat 3: Aromatic steam curls cleanly as shimmering ${row2.realElement} ribbons/crunch blend through the warm batch (*TZZZZ*). Beat 4: Mirror-gloss finished ${targetDish} texture pulls cleanly from the vessel walls in full 8K saturation.`,
+            heading: `INT. CLEAR-GLASS LAYERING & UNIFIED THERMAL FINISH - ${vesselForDish.toUpperCase()} ${targetDish.toUpperCase()} ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Hands-only close-up pouring contrasting ${row0.realElement}, bright ${row1.realElement}, and glossy ${row3.realElement} layers vertically inside a crystal-clear borosilicate glass vessel before transferring into ${vesselForDish} (*POUR-SWIRL*). Beat 2: Gloved hands use ${utensilDesc} to fold and fuse everything cleanly for ${targetDish} in crisp 1.5s cuts (*SWISH-FOLD*). Beat 3: Rising aromatic steam curls across shimmering ${row2.realElement} ribbons & glaze (*TZZZZ*). Beat 4: Mirror-gloss finished ${targetDish} pulls cleanly from vessel walls in vivid 8K saturation.`,
             shotSize: "Macro Close-Up 45-Degree",
             cameraMovement: "Slow Glaze-Fold Tilt",
-            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Rich bubbling fusion (*BLOOP-HISS*), steady paddle/tongs fold (*SWISH-FOLD*), crisp rising steam hiss.`,
+            foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Clear liquid pour glugs (*GLUG-POUR*), rich bubbling fusion (*BLOOP-HISS*), steady fold (*SWISH-FOLD*), crisp rising steam hiss.`,
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === totalScenes - 1) {

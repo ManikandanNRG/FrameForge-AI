@@ -382,7 +382,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const stripToolPhrasesForArchetype = (txt: string) =>
     txt
       .replace(/\b(?:granite\s+)?stone\s+(?:mortar(?:\s+and\s+pestle)?|pestle|grinder|mill|cylinder|drum|slab|surface)\b/gi, "")
-      .replace(/\b(?:chilled\s+|dark\s+|frosted\s+|honed\s+)?granite\s+(?:mortar|pestle|roller|mill|conche(?:\s+rollers?)?|cylinders?|drums?|slab|block|surface)\b/gi, "")
+      .replace(/\b(?:chilled\s+|dark\s+|frosted\s+|honed\s+|carved\s+|giant\s+|\d+-tier\s+)?(?:granite|stone)\s+(?:mortar|pestle|roller|mill|conche(?:\s+rollers?)?|cylinders?|drums?|slab|block|surface|pedestal|plinth|tray|platter|counter(?:top)?|table|banquet\s+pedestal)\b/gi, "")
       .replace(/\bon\s+stone\b|\bmortar\s+and\s+pestle\b|\bwhetstone\b|\bgrinding\s+stone\b|\bgarlic\s+bulbs?\b/gi, "");
 
   const explicitHeroScope = stripToolPhrasesForArchetype(
@@ -1995,7 +1995,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
               return `Action Dynamics: Brisk searing glaze lift. Tool lifts cooked cluster rapidly, letting thick luminous reduction sauce ribbon off in dynamic macro detail.`;
             }
             if (isDessertOrConfectionery) {
-              return `Action Dynamics: Active time-lapse chocolate tempering, torch caramelization, and silky whisk emulsification. Hands swirl heavy copper kettle ganache briskly, mist caramelizing torch flame, and pour gleaming dark ribbons smoothly over sculpted pieces.`;
+              const hasChocolateSignal = /\b(chocolate|cocoa|cacao|ganache)\b/i.test(`${archetypeScope} ${actionLower}`);
+              return hasChocolateSignal
+                ? `Action Dynamics: Active time-lapse chocolate tempering, torch caramelization, and silky whisk emulsification. Hands swirl heavy copper kettle ganache briskly, mist caramelizing torch flame, and pour gleaming dark ribbons smoothly over sculpted pieces.`
+                : `Action Dynamics: Active time-lapse confectionery caramelization, silky whisk emulsification, and syrup reduction. Hands swirl heavy vessel cleanly, mist golden caramel or saffron syrup, and coat sculpted pastry layers in gleaming glossy sheen.`;
             }
             return `Action Dynamics: High-heat brisk timelapse culinary tossing and searing. Hands execute dynamic vigorous stirs inside the stationary cooking vessel over roaring blue flame with billowing aromatic steam.`;
           case "PLATING_SERVE":

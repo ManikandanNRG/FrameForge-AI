@@ -1114,4 +1114,12 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors), `pnpm test` (**43/43 test files, 218/218 tests passed**), and full recompile verification across Episodes `10`, `11`, `12`, and `13`.
 
+## ADR-063: Channel-Scoped 8-Scene Minimum Rule & Cross-Object Hardcode Cleanup (`theinediblekitchen` Only)
+- **Date**: 2026-12-14 · **Status**: Implemented & Verified
+- **Decision**:
+  1. Scoped an enforced **`8 scenes` (`>= 60s`) minimum rule** strictly to **`theinediblekitchen` (`inedible-kitchen`)** across presets (`channel-presets.ts`, `inedible-kitchen.ts`), episode creation (`episode-service.ts`), AI Director (`chat-director.ts`), and `theinediblekitchen` Series config (`prisma/dev.db`), without altering non-ASMR workflows (`general-cinema`, `TVKadviser`, `cinemascenescetch`).
+  2. Guarded legacy `Bicycle`/`Nokia` scene blocks when custom Comparison Tables exist, stripped granite/stone serving pedestals/blocks before `isStoneTarget` detection in `prompt-compiler.ts`, and restricted `"chocolate tempering / copper kettle ganache"` `videoMotionPrompt` wording strictly to actual chocolate/cocoa/ganache episodes.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors) and `pnpm test` (**43/43 test files, 218/218 tests passed**).
+
 

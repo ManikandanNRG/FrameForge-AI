@@ -212,7 +212,7 @@ describe("In-App AI Director Chat Co-Pilot (ADR-036 to ADR-051)", () => {
       where: { projectId: approvedResult.createdEpisode!.id },
       orderBy: { sceneNumber: "asc" },
     });
-    expect(createdScenes.length).toBe(5);
+    expect(createdScenes.length).toBeGreaterThanOrEqual(8);
     expect(createdScenes[0].actionSummary.toLowerCase()).toContain("cricket");
     expect(createdScenes[0].actionSummary.toLowerCase()).not.toContain("quartz");
 

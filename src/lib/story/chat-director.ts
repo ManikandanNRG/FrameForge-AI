@@ -422,7 +422,7 @@ async function createEpisodeFromDirectorAction({
           tone: fallbackDefaults?.tone || "Satisfying, Crisp & Hypnotic",
           dialogueMode: fallbackDefaults?.dialogueMode || "PURE_ASMR_FOLEY",
           aspectRatio: fallbackDefaults?.aspectRatio || "PORTRAIT_9_16",
-          targetRuntime: action.targetRuntime ?? 20,
+          targetRuntime: Math.max(60, action.targetRuntime ?? 60),
           storyLanguage: fallbackDefaults?.storyLanguage || "English",
         },
       });
@@ -438,11 +438,11 @@ async function createEpisodeFromDirectorAction({
     title: titleText,
     sourceIdea: action.episodeIdea,
     episodeNumber: action.episodeNumber,
-    targetRuntime: action.targetRuntime ?? 20,
+    targetRuntime: Math.max(60, action.targetRuntime ?? 60),
     dishName: action.dishName,
     comparisonTable: action.comparisonTable,
     equipmentKit: action.equipmentPlan,
-    sceneCount: action.sceneCount,
+    sceneCount: Math.max(8, action.sceneCount ?? 8),
     transformationDesign: action.transformationDesign,
   });
 
@@ -1169,13 +1169,13 @@ function buildHeuristicEpisodeProposal(
   const episodeNumber = epMatch ? Number(epMatch[1]) : defaultNextEpNum;
 
   const runtimeMatch = userMessage.match(/\b(\d+)\s*(?:s|sec|seconds)\b/i);
-  const wantsEightScenes = /\b(?:to\s*)?(?:8|eight)\s*scenes?\b/i.test(userMessage);
+  const sceneMatch = userMessage.match(/\b(\d+)\s*scenes?\b/i);
+  const requestedSceneNum = sceneMatch ? Number(sceneMatch[1]) : 8;
+  // Built-in rule for theinediblekitchen ASMR ONLY: 8 scenes (60s) minimum per episode
   const targetRuntime = runtimeMatch
-    ? Math.min(90, Math.max(15, Number(runtimeMatch[1])))
-    : wantsEightScenes
-      ? 60
-      : 20;
-  const sceneCount = wantsEightScenes ? 8 : targetRuntime >= 55 ? 8 : targetRuntime >= 40 ? 6 : 5;
+    ? Math.max(60, Math.min(90, Number(runtimeMatch[1])))
+    : 60;
+  const sceneCount = Math.max(8, Math.min(12, requestedSceneNum));
 
   const lower = userMessage.toLowerCase();
   const isCricket = /\b(cricket|bat|ball)\b/i.test(lower);
@@ -2326,6 +2326,7 @@ ${memoryBlock}${hasAttachments
    - **If the user asks for 'theinediblekitchen' / Inedible Kitchen** (or pitches transforming a non-food object into a dish):
      * ALWAYS set channelTitle: "theinediblekitchen" and workflowModule: "inedible-kitchen".
      * NEVER use human cinema characters (like "Arumugam") or Tamil narration/dialogue — 'theinediblekitchen' STRICTLY uses [@TheShadowAlchemist] (CULINARY_MACRO_ASMR, PURE_ASMR_FOLEY, English, 9:16 vertical, zero dialogue).
+     * MINIMUM 8 SCENES RULE: EVERY new theinediblekitchen episode MUST be planned with at least 8 scenes (sceneCount >= 8, targetRuntime >= 60s) featuring bulk wholesale quantities and unusual eye-magic vessels matched to the dish. Never propose 5 or 6 scenes for theinediblekitchen.
      * Move through physical dismantling/extraction -> tactile culinary prep -> cooking inside real cookware/patisserie vessels -> dramatic macro reveal. NEVER replace culinary action with "magical transmutation" in mid-air, and NEVER output "None" for equipment.
      * Include the 4-column Markdown Comparison Table and populate "comparisonTable" and "equipmentPlan".
    - **If the user asks for 'TVKadviser'**: set channelTitle: "TVKadviser", workflowModule: "general-cinema" (PHOTOREALISTIC_CINEMATIC, DIALOGUE, Tamil, 9:16 civic public-interest concept film, zero cooking tropes).
@@ -2541,10 +2542,12 @@ Return valid JSON:
               (matchedStudioChannel?.workflowModule === "inedible-kitchen"
                 ? matchedStudioChannel
                 : catalog.channels.find((c) => c.workflowModule === "inedible-kitchen")) || undefined;
+            const inedibleSceneCount = Math.max(8, inferredSceneCount ?? 8);
+            const inedibleRuntime = Math.max(60, adjustedRuntime || 60);
             const candidateDesign = discoverTransformationDesignDeterministic({
               title: res.data.proposedEpisodePlan.title,
               sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-              targetRuntimeSeconds: adjustedRuntime,
+              targetRuntimeSeconds: inedibleRuntime,
               dishNameOverride: res.data.proposedEpisodePlan.dishName,
               comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
               equipmentKit: cleanedEquipmentPlan,
@@ -2562,7 +2565,7 @@ Return valid JSON:
                 ? discoverTransformationDesignDeterministic({
                   title: res.data.proposedEpisodePlan.title,
                   sourceIdea: res.data.proposedEpisodePlan.sourceIdea,
-                  targetRuntimeSeconds: adjustedRuntime,
+                  targetRuntimeSeconds: inedibleRuntime,
                   dishNameOverride: res.data.proposedEpisodePlan.dishName,
                   comparisonTable: res.data.proposedEpisodePlan.comparisonTable,
                 })
@@ -2570,8 +2573,8 @@ Return valid JSON:
 
             proposedEpisodePlan = {
               ...res.data.proposedEpisodePlan,
-              targetRuntime: adjustedRuntime,
-              ...(inferredSceneCount ? { sceneCount: inferredSceneCount } : {}),
+              targetRuntime: inedibleRuntime,
+              sceneCount: inedibleSceneCount,
               seriesId: inedibleChannel?.id,
               channelTitle: inedibleChannel?.title || "theinediblekitchen",
               workflowModule: "inedible-kitchen",

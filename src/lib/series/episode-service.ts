@@ -416,7 +416,12 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
 
   const latestEpisode = series.episodes[0];
   const nextEpisodeNumber = input.episodeNumber ?? (latestEpisode?.episodeNumber ?? 0) + 1;
-  const targetRuntime = input.targetRuntime ?? series.targetRuntime ?? 20;
+  const isInedibleSeries = (series.workflowModule || "inedible-kitchen") === "inedible-kitchen";
+  const rawRuntime = input.targetRuntime ?? series.targetRuntime ?? (isInedibleSeries ? 60 : 20);
+  const targetRuntime = isInedibleSeries ? Math.max(60, rawRuntime) : rawRuntime;
+  const enforcedSceneCount = isInedibleSeries
+    ? Math.max(8, input.sceneCount ?? 8)
+    : input.sceneCount;
   const visualStyle = input.visualStyle || series.visualStyle || "CULINARY_MACRO_ASMR";
   const genre = input.genre || series.genre || "Culinary & Cooking ASMR";
   const tone = input.tone || series.tone || "Satisfying, Crisp & Hypnotic";
@@ -507,7 +512,7 @@ export async function createSeriesEpisode(input: CreateSeriesEpisodeInput) {
     dishName: input.dishName,
     comparisonTable: input.comparisonTable,
     equipmentKit: input.equipmentKit,
-    sceneCount: input.sceneCount,
+    sceneCount: enforcedSceneCount,
     transformationDesign: input.transformationDesign,
     isInedibleWorkflow: resolvedProfile.module.id === "inedible-kitchen",
     replaceExistingScenes: false,
@@ -570,6 +575,10 @@ export async function reviseSeriesEpisodeInPlace(input: ReviseSeriesEpisodeInput
   );
 
   const resolvedProfile = resolveProjectCreativeProfile(updatedProject, project.series);
+  const isInedibleProject = resolvedProfile.module.id === "inedible-kitchen";
+  const revisedSceneCount = isInedibleProject
+    ? input.sceneCount ?? (updatedProject.targetRuntime >= 55 ? 8 : undefined)
+    : input.sceneCount;
 
   const persisted = await persistEpisodeProduction({
     ownerId,
@@ -581,9 +590,9 @@ export async function reviseSeriesEpisodeInPlace(input: ReviseSeriesEpisodeInput
     dishName: input.dishName,
     comparisonTable: input.comparisonTable,
     equipmentKit: input.equipmentKit,
-    sceneCount: input.sceneCount,
+    sceneCount: revisedSceneCount,
     transformationDesign: input.transformationDesign,
-    isInedibleWorkflow: resolvedProfile.module.id === "inedible-kitchen",
+    isInedibleWorkflow: isInedibleProject,
     replaceExistingScenes: true,
   });
 

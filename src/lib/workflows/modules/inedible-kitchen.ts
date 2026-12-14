@@ -84,7 +84,7 @@ export const INEDIBLE_KITCHEN_DEFAULT_PROFILE: CreativeProfile = {
     maxShotSeconds: 10,
     defaultShotSeconds: 5,
     allowedShotDurations: [4, 5, 6, 8, 10],
-    defaultEpisodeSeconds: 40,
+    defaultEpisodeSeconds: 60,
   },
   qcRuleSet: "inedible-kitchen-asmr",
   launchRequirements: {
@@ -106,12 +106,14 @@ export const inedibleKitchenModule: WorkflowModule = {
     return {
       storySystemDirectives: [
         "Keep every dish component traceable to the original inedible hero object.",
+        "Enforce minimum 8 fast-paced scenes per episode for theinediblekitchen.",
         "Enforce single-station physical action continuity and pure ASMR Foley audio.",
       ],
       bibleDirectives: [
         `Lock character wardrobe (${profile.characterIdentity.wardrobeLock || INEDIBLE_DEFAULT_WARDROBE}), hero object, components, cooking vessels, and final dish.`,
       ],
       shotPlanningDirectives: [
+        "Minimum 8 fast-paced scenes across bulk opening reveal, disassembly/extraction, multi-stage prep, unusual vessel cooking, plating, and hero reveal.",
         "Alternate macro angles cleanly across extraction, transformation, cooking, and final reveal.",
         "Enforce max 2 hands in frame and rigid prop persistence.",
       ],

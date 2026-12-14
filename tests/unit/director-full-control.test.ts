@@ -13,6 +13,7 @@ import { detectPhysicalEntities } from "@/lib/story/world-engine";
 import { buildBinauralAsmrSoundDirective, compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 import { generateInediblePipelineScenes } from "@/lib/story/inedible-pipeline";
 import { discoverTransformationDesignDeterministic } from "@/lib/workflows/inedible/transformation-graph";
+import { getWorkflowModule } from "@/lib/workflows";
 
 /**
  * Builds a minimal valid Stored/Deflated ZIP buffer for testing both .zip prompt packs and .docx files.
@@ -778,5 +779,50 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(halwaText).not.toMatch(/Industrial Industrial|COLOSSAL COLOSSAL|layers\/bowls/i);
     expect(halwaText).not.toMatch(/clamps onto|hydraulic steel jaws|rotary brass drum/i);
     expect(halwaText.toLowerCase()).toContain("halwa banquet blocks");
+
+    // "Granite Banquet Pedestal" never triggers quartz silica Idiyappam noodles, and non-chocolate tart stove video never says chocolate ganache
+    const halwaS8Prompt = compileCinematicPrompt({
+      actionDescription: halwaPipeline.scenes[7].action,
+      shotSize: halwaPipeline.scenes[7].shotSize,
+      heroObject: "Giant Vintage Indian Brass Oil Lamp",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "PURE_ASMR_FOLEY",
+      sourceIdea: "Giant Vintage Indian Brass Oil Lamp -> Saffron-Infused Honey-Brass Halwa",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(halwaS8Prompt.fluxStillPrompt.toLowerCase()).not.toContain("quartz");
+    expect(halwaS8Prompt.fluxStillPrompt.toLowerCase()).not.toContain("idiyappam");
+
+    const nonChocTartStoveMotion = compileCinematicPrompt({
+      actionDescription: "Whisking golden saffron honeycomb syrup bubbling inside heavy-duty copper candy saucepan.",
+      shotSize: "Low-Angle Rim-Level Macro",
+      heroObject: "Ornate Victorian Brass Pocket Watch",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "PURE_ASMR_FOLEY",
+      sourceIdea: "Pocket Watch -> Golden Saffron Caramelized Honeycomb Tart",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(nonChocTartStoveMotion.videoMotionPrompt.toLowerCase()).not.toContain("chocolate tempering");
+    expect(nonChocTartStoveMotion.videoMotionPrompt.toLowerCase()).not.toContain("copper kettle ganache");
+
+    // 8-scene minimum rule applies to theinediblekitchen ASMR ONLY — non-ASMR cinema channels remain untouched
+    const asmrChProfile = getWorkflowModule("inedible-kitchen");
+    expect(asmrChProfile?.defaultProfile.durationPolicy.defaultEpisodeSeconds).toBeGreaterThanOrEqual(60);
+    expect(
+      asmrChProfile
+        ?.getPromptDirectives(asmrChProfile.defaultProfile)
+        .shotPlanningDirectives.join(" ")
+        .toLowerCase(),
+    ).toContain("minimum 8");
+    const cinemaProfile = getWorkflowModule("general-cinema");
+    expect(cinemaProfile?.defaultProfile.durationPolicy.defaultEpisodeSeconds).toBe(60);
+    expect(
+      cinemaProfile
+        ?.getPromptDirectives(cinemaProfile.defaultProfile)
+        .shotPlanningDirectives.join(" ")
+        .toLowerCase(),
+    ).not.toContain("theinediblekitchen");
   });
 });

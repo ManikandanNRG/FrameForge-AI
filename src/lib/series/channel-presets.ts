@@ -30,7 +30,7 @@ export const DEFAULT_CHANNEL_PRESETS: ChannelRulePreset[] = [
     tone: "Satisfying, Crisp & Hypnotic",
     dialogueMode: "PURE_ASMR_FOLEY",
     aspectRatio: "PORTRAIT_9_16",
-    targetRuntime: 20,
+    targetRuntime: 60,
     storyLanguage: "English",
     defaultStudioEnvironment:
       "Ultra-Clean 8K Commercial Culinary Studio (Sleek Mirror-Gloss Jet-Black Obsidian Countertop & Pristine White Marble, Clear Acrylic Display Trays, Crisp Multi-Point 5600K Softbox Studio Lighting)",
@@ -42,7 +42,7 @@ export const DEFAULT_CHANNEL_PRESETS: ChannelRulePreset[] = [
       genre: "Culinary & Cooking ASMR",
       visualStyle: "CULINARY_MACRO_ASMR",
       storytellingApproach:
-        "Showroom-clean physical disassembly -> bulk tactile culinary preparation -> colossal brass/copper vessel cooking -> macro cross-section reveal with zero spoken dialogue.",
+        "Minimum 8 fast-paced scenes: showroom-clean bulk disassembly -> tactile multi-stage preparation -> unusual bulk cooking vessel spectacle -> macro cross-section reveal with zero spoken dialogue.",
       cinematography:
         "85mm probe macro + 90-degree flat lay overhead tracking, 4X speed-ramped timelapse velocity, bright 5600K commercial softbox studio lighting.",
       characterIdentity: {

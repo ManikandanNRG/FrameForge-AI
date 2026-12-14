@@ -507,7 +507,7 @@ export function generateInediblePipelineScenes(params: {
 
   const hasExplicitStructure = Boolean(structure);
   const totalScenes = sceneCount
-    ? Math.min(8, Math.max(5, Math.round(sceneCount)))
+    ? Math.min(12, Math.max(5, Math.round(sceneCount)))
     : hasExplicitStructure
       ? resolvedStructure.stages.length
       : targetRuntime >= 55
@@ -562,7 +562,7 @@ export function generateInediblePipelineScenes(params: {
 
   const scenes: InedibleSceneTemplate[] = [];
 
-  if (isBicycle && totalScenes === 8) {
+  if (isBicycle && !comparisonTable?.length && totalScenes === 8) {
     // 60-second 8-scene Epic Bicycle Catering Experience
     scenes.push(
       {
@@ -638,7 +638,7 @@ export function generateInediblePipelineScenes(params: {
         estimatedDurationSeconds: 7,
       }
     );
-  } else if (isBicycle && totalScenes === 5) {
+  } else if (isBicycle && !comparisonTable?.length && totalScenes === 5) {
     // 20-second 5-scene Rapid Bicycle Experience
     scenes.push(
       {
@@ -687,7 +687,7 @@ export function generateInediblePipelineScenes(params: {
         estimatedDurationSeconds: 4,
       }
     );
-  } else if (isNokia && totalScenes === 8) {
+  } else if (isNokia && !comparisonTable?.length && totalScenes === 8) {
     // 60-second 8-scene Bulk Nokia Phones Village Feast Experience
     scenes.push(
       {
@@ -763,7 +763,7 @@ export function generateInediblePipelineScenes(params: {
         estimatedDurationSeconds: 7,
       }
     );
-  } else if (isNokia && totalScenes === 5) {
+  } else if (isNokia && !comparisonTable?.length && totalScenes === 5) {
     // 20-second 5-scene Rapid Bulk Nokia Village Feast Experience
     scenes.push(
       {
@@ -1039,6 +1039,24 @@ export function generateInediblePipelineScenes(params: {
             shotSize: "Low-Angle Rim-Level Macro",
             cameraMovement: "Low-Angle Surface-Skimming Push",
             foley: s5.foley,
+            estimatedDurationSeconds: tc.duration,
+          });
+        } else if (sceneNum > 5 && sceneNum < totalScenes - 2) {
+          const extraRow = comparisonTable[(sceneNum - 2) % comparisonTable.length] ?? row0;
+          const extraVessel = cleanVesselLabel(extraRow.cookingVessel, vesselForDish);
+          const extraStage = buildStageAction({
+            row: extraRow,
+            vessel: extraVessel,
+            timeStart: tc.start,
+            stageRole: "ROW2_RIBBON_CRAFT",
+          });
+          scenes.push({
+            num: sceneNum,
+            heading: `INT. ${extraStage.headingTag} ${tc.label}`,
+            action: extraStage.action,
+            shotSize: "Macro Close-Up 45-Degree",
+            cameraMovement: "Dynamic Tracking Glide",
+            foley: extraStage.foley,
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === totalScenes - 2) {

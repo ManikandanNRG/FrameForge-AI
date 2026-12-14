@@ -36,7 +36,7 @@ describe("Series & Episodic Architecture Engine", () => {
           tone: "Hypnotic, Acoustic, Surreal",
           dialogueMode: "PURE_ASMR_FOLEY",
           aspectRatio: "PORTRAIT_9_16",
-          targetRuntime: 20,
+          targetRuntime: 60,
           storyLanguage: "English",
         },
       }));
@@ -110,7 +110,7 @@ describe("Series & Episodic Architecture Engine", () => {
     expect(series?.visualStyle).toBe("CULINARY_MACRO_ASMR");
     expect(series?.dialogueMode).toBe("PURE_ASMR_FOLEY");
     expect(series?.aspectRatio).toBe("PORTRAIT_9_16");
-    expect(series?.targetRuntime).toBe(20);
+    expect(series?.targetRuntime).toBe(60);
 
     // Should have linked Episode 1 & Episode 2
     expect(series?.episodes.length).toBeGreaterThanOrEqual(2);
@@ -159,7 +159,7 @@ describe("Series & Episodic Architecture Engine", () => {
       expect(ep3.visualStyle).toBe("CULINARY_MACRO_ASMR");
       expect(ep3.aspectRatio).toBe("PORTRAIT_9_16");
       expect(ep3.dialogueMode).toBe("PURE_ASMR_FOLEY");
-      expect(ep3.targetRuntime).toBe(20);
+      expect(ep3.targetRuntime).toBe(60);
       expect(ep3.studioEnvironment).toBe(customStudio);
     } finally {
       // Clean up test episode

@@ -1103,4 +1103,15 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors), `npx vitest run` (`35/35` files, `175/175` tests), `npm run build` (`0` outside Windows sandbox), `npm run test:e2e` (`14/14` Playwright Chromium tests in `33.8s`), `prisma/dev.db` SHA-256 unchanged (`b54861fe36b5f9edcfaf1154b7e7b4a0c0c8e4366d6a6066704d7bbd4a4584c4`).
 
+## ADR-062: Vessel-Authentic Mid-Scene Choreography & Multi-Angle Camera Diversity for TheInedibleKitchen
+- **Date**: 2026-12-14 · **Status**: Implemented & Verified
+- **Context**:
+  - Episodes 10, 11, 12, and 13 revealed four generator defects: `"cooking abundance"` splitting into `"Bundance"`, `"X transformed into Y"` retaining `"Transformed"`, non-Indian pastry/candy Comparison Table vessels falling back to hardcoded Indian masala/mixie/dum-handi templates, and custom industrial episodes pasting identical clamping/roller/blowtorch choreography and `"Fixed 45-degree"` locks across middle scenes S2–S7.
+- **Decision**:
+  1. **Clean Hero Object Boundaries (`world-engine.ts`, `transformation-graph.ts`)**: Enforce space boundaries before articles in `verbObjMatch`, prioritize arrow-delimited `->` headlines, strip trailing transformation participles before `into`/`->`, and widen confectionery/craft triggers (`carameliz\w*`, `tart`, `halwa`, `honeycomb`, `kuthuvilakku`, `pocket watch`).
+  2. **Process-Matched Choreography & Camera Rotation (`inedible-pipeline.ts`, `prompt-compiler.ts`)**: Classify each Comparison Table row's `cookingVessel` + `cookingMethod` via `classifyProcessKind()` instead of hardcoded hydraulic clamps/rollers, guard prefix concatenation (`withScalePrefix`), route each middle scene (S2–S7) through distinct shot framings (Overhead 90°, Horizontal Side-Profile, Medium-Macro with Chef, Low-Angle Rim-Skimming, 45° Pour, Overhead Flat Lay), and keep Indian street-food masala fallback scoped strictly to Indian dishes.
+  3. **Prop Bible Hygiene (`episode-service.ts`)**: Purge stale `PROP` assets when `replaceExistingScenes` rebuilds an episode so legacy hero/vessel names never pollute updated prompts.
+- **Verification**:
+  - `npx tsc --noEmit` (`0` errors), `pnpm test` (**43/43 test files, 218/218 tests passed**), and full recompile verification across Episodes `10`, `11`, `12`, and `13`.
+
 

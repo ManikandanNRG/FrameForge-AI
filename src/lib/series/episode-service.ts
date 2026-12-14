@@ -136,6 +136,7 @@ async function persistEpisodeProduction(params: {
     await prisma.shotAssetReference.deleteMany({ where: { shot: { projectId: project.id } } });
     await prisma.shot.deleteMany({ where: { projectId: project.id } });
     await prisma.scene.deleteMany({ where: { projectId: project.id } });
+    await prisma.productionAsset.deleteMany({ where: { projectId: project.id, assetType: "PROP" } });
   }
 
   // Ensure Continuity Bible includes Location & Key Tool/Vessel Props alongside lead character
@@ -179,9 +180,12 @@ async function persistEpisodeProduction(params: {
     `Authentic intact ${heroObject} and dismantled hardware components used for ${dishName || heroObject}.`,
     `Preserve genuine physical geometry and material identity of ${heroObject}.`,
   );
+  const cleanVesselNameRaw = activeKit.mainCookingVessel?.replace(/[.,;\s]+$/g, "").trim() || "";
   const vesselAssetName =
-    activeKit.mainCookingVessel && !/^none$/i.test(activeKit.mainCookingVessel)
-      ? activeKit.mainCookingVessel.slice(0, 72)
+    cleanVesselNameRaw && !/^none$/i.test(cleanVesselNameRaw)
+      ? cleanVesselNameRaw.length <= 72
+        ? cleanVesselNameRaw
+        : cleanVesselNameRaw.slice(0, 72).replace(/[,\s]+[^\s,]*$/, "").trim() || cleanVesselNameRaw.slice(0, 72)
       : "Signature Culinary Vessel";
   const vesselPropAsset =
     activeKit.mainCookingVessel && !/^none$/i.test(activeKit.mainCookingVessel)

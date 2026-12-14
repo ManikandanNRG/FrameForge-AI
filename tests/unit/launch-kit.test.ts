@@ -99,6 +99,7 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     });
     const conchC1 = selectThumbnailPromptForConcept(conchKit, "OBJECT_VS_FINAL_DISH", "16:9");
     const conchC2 = selectThumbnailPromptForConcept(conchKit, "EXTREME_MACRO_TRANSFORMATION", "16:9");
+    const conchC4 = selectThumbnailPromptForConcept(conchKit, "PURE_DISH_HERO", "9:16");
     expect(conchKit.youtube.titles[0]).toContain("Conch");
     expect(conchKit.youtube.titles.join(" ")).not.toMatch(/quartz|idiyappam/i);
     expect(conchC1).toContain("glossy striped pink-ivory conch shells");
@@ -106,6 +107,10 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(conchC2).toContain("pour a slow-motion cascading ribbon");
     expect(conchC2).not.toMatch(/quartz|idiyappam|molten cheese|tearing/i);
     expect(conchC2).not.toContain("white ceramic dinner plate");
+    expect(conchC4).toContain("ONLY 100% the finished Iridescent Saffron Appam Lace Bowl");
+    expect(conchC4).toContain("pure pitch-black studio background");
+    expect(conchC4).toContain("ZERO chef, ZERO human hands");
+    expect(conchC4).toContain("Strictly text-free base artwork");
 
     // Dual 3-Second Opening Hook Prompts (Pre-Scene Hooks)
     expect(kit.hookPrompts).toBeDefined();
@@ -481,6 +486,7 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(ghibliKit.concepts.OBJECT_VS_FINAL_DISH.landscape16x9).not.toBe(
       ghibliKit.concepts.EXTREME_MACRO_TRANSFORMATION.landscape16x9,
     );
+    expect(ghibliKit.concepts.PURE_DISH_HERO.portrait9x16).toContain("Focus strictly 100%");
     expect(ghibliKit.metadataValidation.isValid).toBe(true);
   });
 });

@@ -695,21 +695,27 @@ ${projectData?.description || projectData?.sourceIdea || "An original generative
   }> = [
     {
       id: "OBJECT_VS_FINAL_DISH",
-      shortLabel: "1. Object vs Dish",
-      label: "1. Object vs Final Dish",
-      description: "50/50 split contrast showing raw intact object alongside finished plated dish (text-free artwork).",
+      shortLabel: "1. Dish + Raw Proof",
+      label: "1. Main Dish Hero + Raw Proof",
+      description: "Single-frame hero dish (70%) with prominent raw proof beside it on dark obsidian — zero grid split.",
     },
     {
       id: "EXTREME_MACRO_TRANSFORMATION",
-      shortLabel: "2. Extreme Macro",
-      label: "2. Extreme Macro Transformation",
-      description: "Close-up macro food pull or dissection spotlighting texture transformation (text-free artwork).",
+      shortLabel: "2. Macro Dish",
+      label: "2. Extreme Macro Dish Showcase",
+      description: "85mm macro slice, lift, or glaze pour centered 80% on the finished dish over dark obsidian.",
     },
     {
       id: "CHARACTER_PRESENTATION",
-      shortLabel: "3. Character",
-      label: "3. Character Presentation",
-      description: "Protagonist/chef dual-hand presentation over cooking vessel with clean overlay headroom (text-free artwork).",
+      shortLabel: "3. Chef + Dish",
+      label: "3. Chef + Giant Mass-Cooking Dish",
+      description: "Giant finished dish dominates foreground (70%) with masked chef & raw proof framing behind.",
+    },
+    {
+      id: "PURE_DISH_HERO",
+      shortLabel: "4. Finished Dish Only",
+      label: "4. Pure Finished Dish (Dark Macro)",
+      description: "100% finished hero dish on pitch-black background with rising steam & glaze droplets — no chef, no clutter.",
     },
   ];
 
@@ -1779,8 +1785,8 @@ ${projectData?.description || projectData?.sourceIdea || "An original generative
                         )}
                       </div>
 
-                      {/* 3-Concept Selector Bar */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {/* 4-Concept Selector Bar */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                         {THUMBNAIL_CONCEPT_OPTIONS.map((opt) => (
                           <button
                             key={opt.id}

@@ -143,6 +143,7 @@ describe("Phase 5 — Thumbnail API Route (3 Concepts, Text-Free Artwork & Histo
     expect(json.data.launchKit.concepts.OBJECT_VS_FINAL_DISH).toBeDefined();
     expect(json.data.launchKit.concepts.EXTREME_MACRO_TRANSFORMATION).toBeDefined();
     expect(json.data.launchKit.concepts.CHARACTER_PRESENTATION).toBeDefined();
+    expect(json.data.launchKit.concepts.PURE_DISH_HERO).toBeDefined();
   });
 
   it("PATCH persists concept selection, user-confirmed credits, and configurable disclosures", async () => {

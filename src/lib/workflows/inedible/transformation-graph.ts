@@ -929,10 +929,13 @@ export function extractCleanHeroObjectName(params: {
       .replace(/\s*\(asmr\)\s*$/i, "")
       .trim();
     const intoMatch = stripped.match(
-      /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?(.+?)\s+(?:into|to|→|->)\s+.+$/i,
+      /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?(.+?)(?:\s+(?:is|was|gets?)?\s*(?:transformed|turned|converted|cooked|reshaped))?\s+(?:into|to|→|->)\s+.+$/i,
     );
     if (intoMatch?.[1] && intoMatch[1].trim().length >= 3) {
-      const cleanedObj = intoMatch[1].replace(/^(?:an|a|the)\s+/i, "").trim();
+      const cleanedObj = intoMatch[1]
+        .replace(/^(?:an|a|the)\s+/i, "")
+        .replace(/\s+(?:transformed|turned|converted|cooked|reshaped)$/i, "")
+        .trim();
       return cleanedObj.replace(/\b([a-z])/g, (m) => m.toUpperCase());
     }
   }

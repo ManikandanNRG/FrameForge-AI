@@ -18,6 +18,7 @@ export const THUMBNAIL_CONCEPT_IDS = [
   "OBJECT_VS_FINAL_DISH",
   "EXTREME_MACRO_TRANSFORMATION",
   "CHARACTER_PRESENTATION",
+  "PURE_DISH_HERO",
 ] as const;
 
 export type ThumbnailConceptId = (typeof THUMBNAIL_CONCEPT_IDS)[number];
@@ -53,16 +54,16 @@ export interface LaunchKitOptions {
 
 export interface LaunchMetadataValidationIssue {
   code:
-    | "MISSING_OBJECT_IN_TITLE"
-    | "MISSING_OBJECT_IN_DESCRIPTION"
-    | "MISSING_OBJECT_IN_THUMBNAIL"
-    | "MISSING_DISH_IN_TITLE"
-    | "MISSING_DISH_IN_DESCRIPTION"
-    | "MISSING_DISH_IN_THUMBNAIL"
-    | "QUANTITY_MISMATCH"
-    | "MISSING_QUANTITY_IN_THUMBNAIL"
-    | "MISSING_QUANTITY_IN_DESCRIPTION"
-    | "TEXT_IN_THUMBNAIL_PROMPT";
+  | "MISSING_OBJECT_IN_TITLE"
+  | "MISSING_OBJECT_IN_DESCRIPTION"
+  | "MISSING_OBJECT_IN_THUMBNAIL"
+  | "MISSING_DISH_IN_TITLE"
+  | "MISSING_DISH_IN_DESCRIPTION"
+  | "MISSING_DISH_IN_THUMBNAIL"
+  | "QUANTITY_MISMATCH"
+  | "MISSING_QUANTITY_IN_THUMBNAIL"
+  | "MISSING_QUANTITY_IN_DESCRIPTION"
+  | "TEXT_IN_THUMBNAIL_PROMPT";
   field: "thumbnailPrompt" | "title" | "description";
   severity: "error" | "warning";
   message: string;
@@ -95,6 +96,8 @@ export interface SocialLaunchKit {
     portrait9x16: string;
     objectVsDish16x9: string;
     objectVsDish9x16: string;
+    pureDishHero16x9?: string;
+    pureDishHero9x16?: string;
     heroFoodCrack?: string;
     heroFoodCrack16x9?: string;
     hookOptionA_cleaverSlam?: string;
@@ -640,6 +643,10 @@ function buildWorkflowIsolatedLaunchKit(
   const character16x9 = `High-impact 16:9 widescreen character presentation thumbnail for "${title}" in ${styleDesc} style. Subject: ${leadChar ? `${leadHandle} (${leadChar.description})` : "central narrative protagonist"} captured mid-story — ${heroBeat}. Environment: ${envDesc}. Lighting: ${lightDesc}. Clean composition with generous upper headroom. ${TEXT_FREE_DIRECTIVE}`;
   const character9x16 = `Vertical 9:16 character presentation thumbnail for "${title}" in ${styleDesc} style. Subject: ${leadChar ? `${leadHandle} (${leadChar.description})` : "central narrative protagonist"} framed vertically — ${heroBeat}. Environment: ${envDesc}. Lighting: ${lightDesc}. Generous top headroom for separate overlay typography. ${TEXT_FREE_DIRECTIVE}`;
 
+  // Concept 4: Pure Subject / Finale Only Showcase (Zero distraction)
+  const pureDish16x9 = `High-impact 16:9 widescreen hero centerpiece thumbnail for "${title}" in ${styleDesc} style. Focus strictly 100% on "${finaleBeat}" against a deep dark pitch-black moody backdrop with dramatic rim lighting and crisp texture separation — zero side panels, zero white walls. ${TEXT_FREE_DIRECTIVE}`;
+  const pureDish9x16 = `Vertical 9:16 hero centerpiece thumbnail for "${title}" in ${styleDesc} style. Focus strictly 100% on "${finaleBeat}" framed tight vertically against a deep dark moody studio backdrop with crisp rim lighting — zero split grids, zero white walls. ${TEXT_FREE_DIRECTIVE}`;
+
   const selectedConcept: ThumbnailConceptId =
     project.launchOptions?.selectedConcept || "CHARACTER_PRESENTATION";
 
@@ -665,21 +672,28 @@ function buildWorkflowIsolatedLaunchKit(
       landscape16x9: character16x9,
       portrait9x16: character9x16,
     },
+    PURE_DISH_HERO: {
+      id: "PURE_DISH_HERO",
+      label: "4. Pure Showcase Hero",
+      summary: "100% centerpiece finale against moody dark backdrop — zero clutter.",
+      landscape16x9: pureDish16x9,
+      portrait9x16: pureDish9x16,
+    },
   };
 
   const timestamps = scenes.length > 0
     ? (() => {
-        let cumulative = 0;
-        return scenes
-          .map((s) => {
-            const mins = Math.floor(cumulative / 60);
-            const secs = String(cumulative % 60).padStart(2, "0");
-            cumulative += s.estimatedDurationSeconds || resolved.profile.durationPolicy.defaultShotSeconds || 8;
-            const snippet = (s.actionSummary || s.action || "").slice(0, 55).trim();
-            return `${mins}:${secs} - ${s.heading} (${snippet}...)`;
-          })
-          .join("\n");
-      })()
+      let cumulative = 0;
+      return scenes
+        .map((s) => {
+          const mins = Math.floor(cumulative / 60);
+          const secs = String(cumulative % 60).padStart(2, "0");
+          cumulative += s.estimatedDurationSeconds || resolved.profile.durationPolicy.defaultShotSeconds || 8;
+          const snippet = (s.actionSummary || s.action || "").slice(0, 55).trim();
+          return `${mins}:${secs} - ${s.heading} (${snippet}...)`;
+        })
+        .join("\n");
+    })()
     : `0:00 - Opening Hook\n0:15 - Core Story Development\n0:45 - Climax & Resolution`;
 
   const workflowTag = resolved.module.displayName.replace(/[^a-zA-Z0-9]/g, "");
@@ -758,6 +772,8 @@ function buildWorkflowIsolatedLaunchKit(
       portrait9x16: character9x16,
       objectVsDish16x9,
       objectVsDish9x16,
+      pureDishHero16x9: pureDish16x9,
+      pureDishHero9x16: pureDish9x16,
       heroFoodCrack: extremeMacro9x16,
       heroFoodCrack16x9: extremeMacro16x9,
     },
@@ -834,7 +850,7 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
       };
       designMainVessel = parsedDesign.dish?.equipmentKit?.mainCookingVessel?.trim() || "";
       designVisualAppearance = parsedDesign.dish?.finalVisualAppearance?.trim() || "";
-    } catch {}
+    } catch { }
   }
   const finalSceneSnippet = scenes
     .slice(-2)
@@ -1150,6 +1166,24 @@ Lighting & Atmosphere: ${thumbnailLighting}
 
 Strict Constraints: Main Dish (${dishName}) commands maximum attention; chef & raw material remain secondary. Zero white wall washout. ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
 
+  // Concept 4: Pure Finished Dish Only Hero (100% Main Dish, Pitch-Black Studio, Steam & Glaze Splash, Zero Chef)
+  const isDessertOrSweetDish = /\b(torte|crepe|cake|kunafa|waffle|chocolate|ganache|truffle|dessert|caramel|macaron|halwa)\b/i.test(
+    `${dishName} ${combinedText}`,
+  );
+  const pureDishSplashGarnish = isDessertOrSweetDish
+    ? "suspended glossy berry & warm caramel glaze splash droplets freezing mid-air, wispy delicate rising steam, mirror-bright specular glaze drips cascading cleanly down the dark wet slate surface"
+    : "suspended golden spiced oil and crimson saffron glaze splash droplets flying mid-air, lush wispy white steam rising into darkness, vibrant blistered herb/chili micro-accents and crisp golden lace/crust gleams dripping over wet dark basalt slate";
+
+  const pureDishHero16x9 = `Award-winning 16:9 luxury macro commercial culinary photography showcasing ONLY 100% the finished ${dishName} crafted from ${heroObject} — strictly ZERO chef, ZERO human hands, ZERO background kitchen clutter, ZERO white walls, ZERO split grids.
+Centerpiece Hero (100% Frame Focus): Colossal steaming sculpted masterpiece of finished ${dishName} (${cookedSpatulaPile})${storyboardPlatingAnchor} perched boldly on a dark wet obsidian/basalt surface against a deep pitch-black shadow studio background (#050505).
+Dynamic Sensory Action: ${pureDishSplashGarnish}, razor-sharp 85mm f/2.0 shallow depth of field, warm amber rim backlight catching glistening wet glaze drips and vivid jewel-saturated textures.
+Strict Constraints: Strictly finished dish masterpiece ONLY (zero people, zero white dinner plate, zero raw workbench tools). ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+
+  const pureDishHero9x16 = `Vertical 9:16 ultra-viral luxury macro food commercial portrait showcasing ONLY 100% the finished ${dishName} crafted from ${heroObject} — strictly ZERO chef, ZERO human hands, ZERO background kitchen clutter, ZERO white walls, ZERO split grids.
+Centerpiece Hero (100% Frame Focus): Towering steaming sculpted masterpiece of finished ${dishName} (${cookedSpatulaPile})${storyboardPlatingAnchor} rising heroically from a wet dark basalt rock surface against a pure pitch-black studio background (#050505) with clean upper dark headroom for separate title typography.
+Dynamic Sensory Action: ${pureDishSplashGarnish}, razor-sharp 85mm f/2.0 shallow depth of field, crisp golden specular highlights on every dripping glaze edge and vibrant color layer.
+Strict Constraints: Strictly finished dish masterpiece ONLY (zero people, zero white plate, zero kitchen clutter). ${TEXT_FREE_DIRECTIVE} ${negativeConstraintsText}`;
+
   const selectedConcept: ThumbnailConceptId =
     project.launchOptions?.selectedConcept || "OBJECT_VS_FINAL_DISH";
 
@@ -1174,6 +1208,13 @@ Strict Constraints: Main Dish (${dishName}) commands maximum attention; chef & r
       summary: "Giant banquet Main Dish dominates foreground (70%) with masked chef & raw proof framing behind.",
       landscape16x9: thumbnailLandscape16x9,
       portrait9x16: thumbnailPortrait9x16,
+    },
+    PURE_DISH_HERO: {
+      id: "PURE_DISH_HERO",
+      label: "4. Pure Finished Dish (Dark Macro)",
+      summary: "100% finished dish on pitch-black backdrop with steam & flying glaze droplets — no chef, no clutter.",
+      landscape16x9: pureDishHero16x9,
+      portrait9x16: pureDishHero9x16,
     },
   };
 
@@ -1459,7 +1500,7 @@ ${hashtagsList.join(" ")}`;
   try {
     const attrs = JSON.parse(leadChar?.attributes || "{}");
     leadWardrobeLock = attrs.wardrobeLock || attrs.wardrobe;
-  } catch {}
+  } catch { }
 
   const dualHooks = compileDualHookPrompts({
     heroObject,
@@ -1485,6 +1526,8 @@ ${hashtagsList.join(" ")}`;
     portrait9x16: thumbnailPortrait9x16,
     objectVsDish16x9,
     objectVsDish9x16,
+    pureDishHero16x9,
+    pureDishHero9x16,
     heroFoodCrack: thumbnailHeroFoodCrack,
     heroFoodCrack16x9: thumbnailHeroFoodCrack16x9,
     hookOptionA_cleaverSlam: dualHooks.optionA_cleaverSlam.googleFlowPrompt,

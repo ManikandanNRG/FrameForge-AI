@@ -1676,11 +1676,24 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     framingLower.includes("bird") ||
     framingLower.includes("flat lay");
 
+  const isSideProfileFraming =
+    framingLower.includes("side-profile") ||
+    framingLower.includes("side-level") ||
+    framingLower.includes("eye-level cross-section");
+
+  const isRimLevelFraming =
+    framingLower.includes("rim-level") ||
+    framingLower.includes("surface-skimming") ||
+    framingLower.includes("low-angle rim");
+
+  const isMediumChefFraming = framingLower.includes("medium-macro");
+
   const startFrameAction = isCulinary ? extractStillStartPose(actionCleaned) : actionCleaned;
 
   const isHandsOnlyMacroStation =
     isCulinary &&
     !isTopDownFraming &&
+    !isMediumChefFraming &&
     ["TOOL_DISASSEMBLY", "MANUAL_FRACTURE", "KITCHEN_MACHINERY", "CULINARY_CUTTING", "LIQUID_MARINADE", "STOVE_COOK"].includes(
       station
     ) &&
@@ -1703,11 +1716,15 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   const fluxCameraPositionLock = isCulinary
     ? isTopDownFraming
       ? `Camera Position Lock: Strictly 90-degree vertical overhead bird's-eye flat-lay camera looking straight down at the ${topDownSurface}; show ONLY ${characterHandOwner} black textured grip-gloved hands, tattooed forearms, and dark rolled-sleeve shirt cuffs entering from the bottom edge of the frame (keep chef face/head completely out of frame so camera never tilts sideways or upside-down).`
-      : station === "OBJECT_SOURCING"
-        ? "Camera Position Lock: Dynamic Hollywood commercial macro-to-wide depth shot inside the sunlit origin location; crisp foreground subject separation (ONE hero object focus in Beat 1, abundant background/cascading props in shallow f/2.0 depth across the open sunlit sideline)."
-        : isHandsOnlyMacroStation
-          ? `Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on ${characterHandOwner} black textured grip-gloved hands and tattooed forearms, dark rolled-sleeve cuffs, active studio tools, and hero items (chef head and torso out of frame).`
-          : `Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the ${isModernMarbleOrObsidianEnv ? "sleek spotless obsidian & marble studio countertop" : "bright natural oak counter"} toward the upright standing ${hasRealCharacter && bracketedCharTag ? bracketedCharTag : "chef"}; consistent studio camera height and straight horizontal orientation.`
+      : isSideProfileFraming
+        ? `Camera Position Lock: Strict 90-degree horizontal side-profile eye-level macro camera aligned perpendicular to the active cutting blade, mold platen, or vessel wall, locking tight 90% focus on ${characterHandOwner} gloved hands and raw-to-culinary cross-section silhouette (chef head out of frame).`
+        : isRimLevelFraming
+          ? `Camera Position Lock: Dramatic low-angle rim-skimming macro camera positioned right at the hot vessel edge looking across rising steam, foaming golden oil/ghee, or molten caramel coils toward studio rim backlight (${characterHandOwner} gloved hands steadying utensil).`
+          : station === "OBJECT_SOURCING"
+            ? "Camera Position Lock: Dynamic Hollywood commercial macro-to-wide depth shot inside the sunlit origin location; crisp foreground subject separation (ONE hero object focus in Beat 1, abundant background/cascading props in shallow f/2.0 depth across the open sunlit sideline)."
+            : isHandsOnlyMacroStation
+              ? `Camera Position Lock: Fixed 45-degree front three-quarter tight 90%-fill workstation macro camera locked strictly on ${characterHandOwner} black textured grip-gloved hands and tattooed forearms, dark rolled-sleeve cuffs, active studio tools, and hero items (chef head and torso out of frame).`
+              : `Camera Position Lock: Fixed 45-degree front three-quarter elevated workstation macro camera looking cleanly across the ${isModernMarbleOrObsidianEnv ? "sleek spotless obsidian & marble studio countertop" : "bright natural oak counter"} toward the upright standing ${hasRealCharacter && bracketedCharTag ? bracketedCharTag : "chef"}; consistent studio camera height and straight horizontal orientation.`
     : null;
 
   const fluxTwoHandLock = isCulinary

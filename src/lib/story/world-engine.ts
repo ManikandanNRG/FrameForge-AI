@@ -1024,7 +1024,7 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
   const hasPeriodSetting = has1900s || hasGeneralPeriod;
   const periodEra = has1900s ? "1900s" : hasGeneralPeriod ? "historical_vintage" : undefined;
 
-  const hasCulinaryAction = /\b(chop|chopping|slice|slicing|dice|dicing|diced|grate|grating|graiding|peel|peeling|sear|searing|sizzle|sizzling|pan-fry|stir-fry|deep-fry|fry|fried|simmer|simmering|saut[eé]|whisk|whisking|knead|kneading|temper|tempering|melt|melting|carameliz|ganache|bain-marie|blowtorch|shave|shaving|mortar|crushing|milling|cutting board|chopping board|skillet|saucepan|stovetop burner|raw meat|ribeye|garlic clove|olive oil drizzle|tawa|kadai|wok|cleaver|marinade|marinating|batter|breadcrumbs?|panko)\b/i.test(combined);
+  const hasCulinaryAction = /\b(chop|chopping|slice|slicing|dice|dicing|diced|grate|grating|graiding|peel|peeling|sear|searing|sizzle|sizzling|pan-fry|stir-fry|deep-fry|fry|fried|simmer|simmering|saut[eé]|whisk|whisking|knead|kneading|temper|tempering|melt|melting|carameliz\w*|infus\w*|emulsif\w*|ganache|bain-marie|blowtorch|shave|shaving|mortar|crushing|milling|cutting board|chopping board|skillet|saucepan|stovetop burner|raw meat|ribeye|garlic clove|olive oil drizzle|tawa|kadai|wok|cleaver|marinade|marinating|batter|breadcrumbs?|panko)\b/i.test(combined);
   let culinaryFocus: string | undefined = undefined;
   if (hasCulinaryAction) {
     if (/\b(chop|slice|dice|knife|cutting board|grate|peel|shave)\b/i.test(combined)) culinaryFocus = "knife_prep";
@@ -1037,12 +1037,12 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
   // Universal Inedible / Non-Food Object Discovery:
   const isCookingContext =
     hasCulinaryAction ||
-    /\b(chef|chefs|cooks?|cooked|cooking|culinary|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|wok|woks|skillet|skillets|frying pan|saucepan|grill pan|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab|biryani|dum handi|torte|crepe|lasagna|kunafa|appam)\b/i.test(combined);
+    /\b(chef|chefs|cooks?|cooked|cooking|culinary|stir-fry|stir-fried|pan-fry|fry|fries|fried|frying|deep-fry|sizzle|sizzles|sizzling|sear|sears|searing|recipe|recipes|soup|soups|stew|stews|saute|masala|curry|roast|roasts|roasting|bake|bakes|baking|braise|braising|butcher block|cutting board|chopping board|wok|woks|skillet|skillets|frying pan|saucepan|grill pan|kitchen|marinade|marinate|marinating|plating|garnish|garnishes|tweezers?|cleaver|cleavers|tawa|kadai|dessert|truffle|ganache|pastry|patisserie|chocolate|confectionery|temper|kettle|marble slab|biryani|dum handi|torte|crepe|lasagna|kunafa|appam|tart|tarts|halwa|honeycomb|custard|spun[- ]sugar|praline|toffee|fudge|feast|banquet)\b/i.test(combined);
 
   const hasExplicitNonFood =
     /\b(inedible|non-food|hardware|scrap|e-waste|tech|gadget|odd object|unimaginable|mechanical)\b/i.test(combined) ||
     /\b(bicycles?|bycycles?|cycles?|bikes?|motorcycles?|scooters?|skateboards?|chains?|tires?|tyres?|tiers?|sponge|sponch|wheels?|pedals?|spokes?|saddles?|seats?|handlebars?|knitted|t-?shirts?|garments?|fabrics?|textiles?|conch|seashells?|barnacles?|driftwood)\b/i.test(combined) ||
-    /\b(typewriters?|typebars?|platens?|gramophones?|pianos?|walkman|cassette(?:s)?|cassette player|tape player|game\s*boy|gameboy|nintendo|cartridges?|pokemon|keyboards?|keycaps?|cherry mx|switch(?:es)?|pcb|circuit boards?|motherboards?|resistors?|capacitors?|airbuds?|airpods?|earphones?|headphones?|smartphones?|mobile phones?|cellphones?|nokia|3310|1100|batter(?:y|ies)|screws?|bolts?|copper wire|wires?|cables?|stones?|granite|rocks?|pebbles?|glass|marbles?|crystals?|gems?|diamonds?|watch(?:es)?|clock|gears?|bearings?|spark plugs?|engines?|motors?|sneakers?|shoes?|boots?|rubber|leather|chess|violins?|guitars?|cameras?|lens(?:es)?|light bulbs?|coins?|cards?|billiards?|drones?|tools?|cricket(?:\s+bat|\s+ball)?|baseball bat|tennis racket)\b/i.test(combined);
+    /\b(brass\s+oil\s+lamps?|oil\s+lamps?|kuthuvilakku|lanterns?|brassware|pocket\s+watch(?:es)?|typewriters?|typebars?|platens?|gramophones?|pianos?|walkman|cassette(?:s)?|cassette player|tape player|game\s*boy|gameboy|nintendo|cartridges?|pokemon|keyboards?|keycaps?|cherry mx|switch(?:es)?|pcb|circuit boards?|motherboards?|resistors?|capacitors?|airbuds?|airpods?|earphones?|headphones?|smartphones?|mobile phones?|cellphones?|nokia|3310|1100|batter(?:y|ies)|screws?|bolts?|copper wire|wires?|cables?|stones?|granite|rocks?|pebbles?|glass|marbles?|crystals?|gems?|diamonds?|watch(?:es)?|clock|gears?|bearings?|spark plugs?|engines?|motors?|sneakers?|shoes?|boots?|rubber|leather|chess|violins?|guitars?|cameras?|lens(?:es)?|light bulbs?|coins?|cards?|billiards?|drones?|tools?|cricket(?:\s+bat|\s+ball)?|baseball bat|tennis racket)\b/i.test(combined);
 
   const isInedibleCooking = isCookingContext && hasExplicitNonFood;
 
@@ -1052,11 +1052,30 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
     const cleanActionOnly = stripCulinaryToolTerms(text || "");
     const cleanCombined = `${cleanSourceIdea} ${cleanActionOnly}`.trim();
 
-    // 1. First priority: Check OBJECT_COMPONENT_REGISTRY against sourceIdea first so action tool names (e.g., "granite mortar") never hijack the episode hero
-    for (const entry of OBJECT_COMPONENT_REGISTRY) {
-      if (entry.category !== "GENERAL_PHYSICAL_OBJECT" && cleanSourceIdea && entry.detectRegex.test(cleanSourceIdea)) {
-        inedibleHeroObject = entry.canonicalHeroName;
-        break;
+    // 1. First priority: Explicit "Hero -> Dish" or "Hero → Dish" arrow headline in sourceIdea
+    const headline = (cleanSourceIdea.split(/\r?\n/)[0] || cleanSourceIdea)
+      .replace(/^episode\s*\d+\s*:\s*/i, "")
+      .trim();
+    const explicitArrowObj = headline.match(
+      /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?([^.!?\n]{3,110}?)(?:\s+(?:is|was|gets?)?\s*(?:transformed|turned|converted|cooked|reshaped))?\s*(?:->|→)\s+.+$/i,
+    );
+    if (explicitArrowObj?.[1]?.trim()) {
+      const candidate = explicitArrowObj[1]
+        .replace(/^(?:an|a|the)\s+/i, "")
+        .replace(/\s+(?:transformed|turned|converted|cooked|reshaped)$/i, "")
+        .trim();
+      if (candidate.length >= 3 && !/^(?:mass|bulk|extreme)\b/i.test(candidate)) {
+        inedibleHeroObject = candidate;
+      }
+    }
+
+    // 2. Second priority: Check OBJECT_COMPONENT_REGISTRY against sourceIdea first so action tool names (e.g., "granite mortar") never hijack the episode hero
+    if (!inedibleHeroObject) {
+      for (const entry of OBJECT_COMPONENT_REGISTRY) {
+        if (entry.category !== "GENERAL_PHYSICAL_OBJECT" && cleanSourceIdea && entry.detectRegex.test(cleanSourceIdea)) {
+          inedibleHeroObject = entry.canonicalHeroName;
+          break;
+        }
       }
     }
     if (!inedibleHeroObject) {
@@ -1068,31 +1087,33 @@ export function detectPhysicalEntities(text: string, sourceIdea?: string | null)
       }
     }
 
-    // 2. Second priority: Dynamic extraction for custom objects from phrases like "cooks a [object]" or "stir-fry [object]"
+    // 3. Third priority: Dynamic extraction for custom objects from phrases like "cooks a [object]" or "stir-fry [object]"
+    // Require word-boundary whitespace after optional articles so "cooking abundance" never yields "Bundance".
     if (!inedibleHeroObject) {
       const scanTarget = cleanSourceIdea || cleanCombined;
-      const verbObjMatch = scanTarget.match(/\b(?:cook(?:s|ing)?|fr(?:y|ies|ying)|stir-fr(?:y|ies|ying)|prepar(?:e|es|ing)|sizzl(?:e|es|ing)|roast(?:s|ing)?)\s+(?:a|an|the|some)?\s*([a-z0-9\s-]+?)(?:\s+(?:in|with|on|onto|into|for|inside|dish|masala|stir-fry|soup|fry|sauce)\b|$)/i);
+      const verbObjMatch = scanTarget.match(/\b(?:cook(?:s|ing)?|fr(?:y|ies|ying)|stir-fr(?:y|ies|ying)|prepar(?:e|es|ing)|sizzl(?:e|es|ing)|roast(?:s|ing)?)\s+(?:(?:a|an|the|some)\s+)?([a-z0-9][a-z0-9\s-]{2,}?)(?:\s+(?:in|with|on|onto|into|for|inside|dish|masala|stir-fry|soup|fry|sauce)\b|$)/i);
       if (verbObjMatch && verbObjMatch[1]) {
         const candidate = verbObjMatch[1].trim().replace(/^(a|an|the|one|some)\s+/i, "").trim();
-        const stopWords = new Set(["the", "a", "an", "one", "some", "this", "that", "it", "all", "its", "each", "these", "those"]);
-        if (candidate.length > 2 && !stopWords.has(candidate.toLowerCase()) && !candidate.toLowerCase().includes("gourmet") && !candidate.toLowerCase().includes("hero object") && !candidate.toLowerCase().includes("inedible")) {
+        const stopWords = new Set([
+          "the", "a", "an", "one", "some", "this", "that", "it", "all", "its", "each", "these", "those",
+          "abundance", "bulk", "scale", "mass", "feast", "masterpiece", "episode", "edition", "style", "recipe", "process",
+        ]);
+        if (
+          candidate.length > 2 &&
+          !stopWords.has(candidate.toLowerCase()) &&
+          !candidate.toLowerCase().includes("gourmet") &&
+          !candidate.toLowerCase().includes("hero object") &&
+          !candidate.toLowerCase().includes("inedible")
+        ) {
           inedibleHeroObject = candidate.charAt(0).toUpperCase() + candidate.slice(1);
         }
       }
     }
 
-    // 3. Fallback to specialized keyword detector (scan sourceIdea before falling back to action tools)
+    // 4. Fallback to specialized keyword detector (scan sourceIdea before falling back to action tools)
     const fallbackText = cleanSourceIdea || cleanCombined;
     if (!inedibleHeroObject) {
-      const arrowLine = (fallbackText.split(/\r?\n/)[0] || fallbackText)
-        .replace(/^episode\s*\d+\s*:\s*/i, "")
-        .trim();
-      const explicitIntoObj = arrowLine.match(
-        /^(?:(?:transform(?:ing)?|turn(?:ing)?|cook(?:ing)?|convert(?:ing)?|mak(?:e|ing))\s+)?(?:(?:an|a|the)\s+)?([^.?!\n]{3,90}?)\s+(?:->|→)\s+.+$/i,
-      );
-      if (explicitIntoObj?.[1]?.trim()) {
-        inedibleHeroObject = explicitIntoObj[1].trim();
-      } else if (/\b(bicycles?|bycycles?|cycles?|bikes?)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Bicycle";
+      if (/\b(bicycles?|bycycles?|cycles?|bikes?)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Bicycle";
       else if (/\b(game\s*boy|gameboy|nintendo|cartridge|pokemon)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Game Boy Color";
       else if (/\b(keyboard|keycaps?)\b/i.test(fallbackText)) inedibleHeroObject = "Mechanical Keyboard";
       else if (/\b(walkman|cassette player)\b/i.test(fallbackText)) inedibleHeroObject = "Vintage Sony Walkman";

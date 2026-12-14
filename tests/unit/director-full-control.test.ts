@@ -647,5 +647,136 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(garmentEntities.inedibleHeroObject).toBe(
       "50-Layer High-Density Rainbow Tiruppur Knitted T-Shirt Fabric Lay Stack",
     );
+
+    // "cooking abundance" never gets split into "Bundance"
+    const abundanceEntities = detectPhysicalEntities(
+      "Episode 11: 50-Layer Rainbow Knitted T-Shirt Bale",
+      "50-Layer High-Density Rainbow Tiruppur Knitted T-Shirt Bale — extreme mass-cooking abundance on obsidian bench",
+    );
+    expect(abundanceEntities.inedibleHeroObject?.toLowerCase()).not.toContain("bundance");
+
+    // "X transformed into Y" never leaves trailing "Transformed" on heroObject
+    const pocketWatchIdea =
+      "An ornate Victorian brass pocket watch with delicate internal cogs, glass face, and winding crown transformed into a golden saffron caramelized honeycomb tart with spun-sugar clock springs.";
+    const watchEntities = detectPhysicalEntities("Episode 12: Pocket Watch Tart", pocketWatchIdea);
+    expect(watchEntities.inedibleHeroObject).toBe("Mechanical Watch");
+
+    // Pocket Watch Clock Tart uses custom pastry/candy cookware without Indian masala leakage
+    const tartPipeline = generateInediblePipelineScenes({
+      heroObject: "Ornate Victorian Brass Pocket Watch",
+      sourceIdea: pocketWatchIdea,
+      studioEnvironment: "Luxury Obsidian Engineering Studio",
+      targetRuntime: 60,
+      dishName: "Golden Saffron Caramelized Honeycomb Tart & Spun-Sugar Clock Springs",
+      sceneCount: 8,
+      equipmentKit: {
+        prepTools: "Jeweler precision tools, stone mortar & cold marble tray",
+        searingVessel: "Cast-iron griddle for caramel ribbon forming.",
+        mainCookingVessel: "Heavy-duty polished copper candy saucepan.",
+        utensils: "Miniature brass tongs and delicate wire whisk.",
+        servingPlatter: "Oversized antique silver pocket watch case back resting on a dark velvet display slate.",
+      },
+      comparisonTable: [
+        {
+          inedibleCounterpart: "Polished brass pocket watch casing",
+          realElement: "Shimmering golden honeycomb crust",
+          cookingMethod: "Thermal melting & caramelizing in copper candy saucepan",
+          cookingVessel: "Heavy-duty polished copper candy saucepan.",
+        },
+        {
+          inedibleCounterpart: "Mainspring tension coils & hairspring wires",
+          realElement: "Crisp brittle caramel ribbon coils",
+          cookingMethod: "Precision heating and uncoiling on iron plate",
+          cookingVessel: "Cast-iron griddle for caramel ribbon forming.",
+        },
+        {
+          inedibleCounterpart: "Delicate internal brass cogs",
+          realElement: "Crystallized spun-sugar filigree",
+          cookingMethod: "High-heat sugar spinning over brass gear forms",
+          cookingVessel: "Rotary caramel sugar spinner",
+        },
+        {
+          inedibleCounterpart: "Glass watch crystal face",
+          realElement: "Velvet amber saffron custard filling",
+          cookingMethod: "Silky emulsion whisking over bain-marie",
+          cookingVessel: "Double-walled copper bain-marie & whisk",
+        },
+      ],
+    });
+    expect(tartPipeline.scenes).toHaveLength(8);
+    const tartAllText = tartPipeline.scenes.map((s) => `${s.heading} ${s.action}`).join(" ");
+    expect(tartAllText).not.toMatch(/indian kitchen mixie|masala gravy|brass dum handi|box grater/i);
+    expect(tartAllText).not.toContain("forming..");
+
+    // Middle scenes S2-S6 get distinct shot sizes and camera locks so frames don't look identical
+    const midShotSizes = tartPipeline.scenes.slice(1, 6).map((s) => s.shotSize);
+    expect(new Set(midShotSizes).size).toBe(5);
+    const s3SideBundle = compileCinematicPrompt({
+      actionDescription: tartPipeline.scenes[2].action,
+      shotSize: tartPipeline.scenes[2].shotSize,
+      heroObject: "Ornate Victorian Brass Pocket Watch",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "PURE_ASMR_FOLEY",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    const s5RimBundle = compileCinematicPrompt({
+      actionDescription: tartPipeline.scenes[4].action,
+      shotSize: tartPipeline.scenes[4].shotSize,
+      heroObject: "Ornate Victorian Brass Pocket Watch",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      dialogue: "PURE_ASMR_FOLEY",
+      storyLanguage: "English",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(s3SideBundle.fluxStillPrompt).toContain("horizontal side-profile");
+    expect(s5RimBundle.fluxStillPrompt).toContain("low-angle rim-skimming");
+
+    // Cauldron/Wok Halwa avoids clamping rollers, jaw shatters, duplicate prefixes, and "layers/bowls"
+    const halwaPipeline = generateInediblePipelineScenes({
+      heroObject: "Giant Vintage Indian Brass Oil Lamp",
+      sourceIdea: "Transforming a giant vintage Indian brass oil lamp into golden saffron-brass halwa.",
+      studioEnvironment: "Luxury Obsidian Engineering Studio",
+      targetRuntime: 60,
+      dishName: "Saffron-Infused Honey-Brass Halwa",
+      sceneCount: 8,
+      equipmentKit: {
+        prepTools: "Hydraulic press, Stone Mortar & Pestle",
+        searingVessel: "Commercial Cast-Iron Wok",
+        mainCookingVessel: "50-Gallon Custom-Welded Brass Cauldron",
+        utensils: "Industrial stainless steel paddle, heavy brass tongs",
+        servingPlatter: "Giant 3-Tier Carved Granite Banquet Pedestal",
+      },
+      comparisonTable: [
+        {
+          inedibleCounterpart: "Shredded Red Cotton Wicks",
+          realElement: "Saffron Threads",
+          cookingMethod: "High-Heat Infusion",
+          cookingVessel: "50-Gallon Brass Cauldron",
+        },
+        {
+          inedibleCounterpart: "Industrial Liquid Silicone Blend",
+          realElement: "Clarified Butter (Ghee)",
+          cookingMethod: "High-Temp Emulsification",
+          cookingVessel: "Commercial Cast-Iron Wok",
+        },
+        {
+          inedibleCounterpart: "Fine Crushed Brass Filings",
+          realElement: "Roasted Semolina (Rava)",
+          cookingMethod: "Rapid Sear & Dry-Roasting",
+          cookingVessel: "50-Gallon Brass Cauldron",
+        },
+        {
+          inedibleCounterpart: "Ground Brass Nuts & Bolts",
+          realElement: "Cardamom & Nutmeg Spices",
+          cookingMethod: "Heavy Pulverization",
+          cookingVessel: "Stone Mortar & Pestle",
+        },
+      ],
+    });
+    const halwaText = halwaPipeline.scenes.map((s) => `${s.heading} ${s.action}`).join(" ");
+    expect(halwaText).not.toMatch(/Industrial Industrial|COLOSSAL COLOSSAL|layers\/bowls/i);
+    expect(halwaText).not.toMatch(/clamps onto|hydraulic steel jaws|rotary brass drum/i);
+    expect(halwaText.toLowerCase()).toContain("halwa banquet blocks");
   });
 });

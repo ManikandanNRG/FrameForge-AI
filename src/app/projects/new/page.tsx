@@ -8,7 +8,7 @@ import { Sparkles, Tv, ShieldCheck, Layers } from "lucide-react";
 const GENRES = [
   "Rural Village Drama / Realistic",
   "Civic & Public Grievance Cinema",
-  "Kids Music & Tamil Song Dance Sketch",
+  "Tamil Cinema Multi-Panel Sketch & Plotter Art",
   "Sports / Motivational Drama",
   "Culinary & Cooking ASMR",
   "Friendship / Buddy Comedy",
@@ -410,7 +410,7 @@ export default function NewProjectPage() {
                 activeChannel?.slug === "tvkadviser"
                   ? "e.g. Streetlight Grievance — Municipal Ward 12"
                   : activeChannel?.slug === "cinemascenescetch"
-                    ? "e.g. Kutti Pattas Kids Group Dance Sketch"
+                    ? "e.g. '96 Kadhale Kadhale — 3-Panel Train Nostalgia Sketch"
                     : "e.g. Pudukkottai Chronicles"
               }
               className={inputCls} />
@@ -445,7 +445,7 @@ export default function NewProjectPage() {
                 activeChannel?.slug === "tvkadviser"
                   ? "e.g. Night public grievance short film showing unlit railway crossing hazards and proposing solar smart streetlamps to Pudukkottai Municipality..."
                   : activeChannel?.slug === "cinemascenescetch"
-                    ? "e.g. Joyful hand-drawn 2D sketch animation of 5 kids dancing in colorful Tamil traditional outfits to a cheerful folk rhythm in a sunny village courtyard..."
+                    ? "e.g. Vertical 3-panel pencil & colored-pencil sketch of Ram & Janu meeting in the '96 train corridor, revealed stroke-by-stroke from blank sheet to finished art..."
                     : "e.g. One small boy running in the agriculture sugarcane land and suddenly sees an elephant eating sugarcane leaves..."
               }
               className={inputCls}

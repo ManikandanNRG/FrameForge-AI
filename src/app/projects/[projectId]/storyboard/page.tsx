@@ -90,6 +90,10 @@ export default function StoryboardPage() {
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
   const [importing, setImporting]         = useState<string | null>(null);
   const [chainingEndFrame, setChainingEndFrame] = useState<string | null>(null);
+  const [renderingSketch, setRenderingSketch] = useState<string | null>(null);
+  const [sketchStyle, setSketchStyle]     = useState<"plotter" | "hand" | "clean">("plotter");
+  const [sketchDuration, setSketchDuration] = useState<number>(50);
+  const [sketchAudio, setSketchAudio]     = useState<boolean>(true);
   const [imgProgress, setImgProgress]     = useState<{ done: number; total: number } | null>(null);
   const [vidProgress, setVidProgress]     = useState<{ done: number; total: number } | null>(null);
   const [promptTab, setPromptTab]         = useState<"flux" | "video" | "flow" | "kling" | "chatgpt" | "gemini" | "script" | "json">("flux");
@@ -431,6 +435,45 @@ export default function StoryboardPage() {
       setError(err instanceof Error ? err.message : "Failed to extract previous clip final frame");
     } finally {
       setChainingEndFrame(null);
+    }
+  }
+
+  async function renderSketchVideo(shotId: string, file?: File) {
+    setRenderingSketch(shotId);
+    setError(null);
+    try {
+      const r = file
+        ? await fetch(`/api/projects/${projectId}/shots/${shotId}/render-sketch`, {
+            method: "POST",
+            body: (() => {
+              const form = new FormData();
+              form.append("file", file);
+              form.append("style", sketchStyle);
+              form.append("durationSeconds", String(sketchDuration));
+              form.append("includeAudio", sketchAudio ? "1" : "0");
+              return form;
+            })(),
+          })
+        : await fetch(`/api/projects/${projectId}/shots/${shotId}/render-sketch`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              style: sketchStyle,
+              durationSeconds: sketchDuration,
+              includeAudio: sketchAudio,
+            }),
+          });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        setActiveMediaView("video");
+        await load();
+      } else {
+        setError(d.error?.message ?? "Progressive sketch render failed");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Progressive sketch render failed");
+    } finally {
+      setRenderingSketch(null);
     }
   }
 
@@ -2090,6 +2133,79 @@ export default function StoryboardPage() {
                             </span>
                           </label>
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Built-In 1080x1920 Progressive Sketch & Virtual Pen-Plotter Renderer */}
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3.5 space-y-2.5 text-left">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-extrabold text-rose-950 flex items-center gap-1.5">
+                            ✏️ Built-In Progressive Sketch &amp; Plotter Video Renderer (9:16 1080×1920)
+                          </p>
+                          <p className="text-[11px] text-rose-800/80">
+                            Converts ANY artwork or photo into Outlines → Pencil Shading → Full Color MP4 automatically (no external subscription).
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <select
+                            value={sketchStyle}
+                            onChange={e => setSketchStyle(e.target.value as "plotter" | "hand" | "clean")}
+                            className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-slate-800 font-semibold"
+                            aria-label="Drawing tool style"
+                          >
+                            <option value="plotter">🟠 Virtual Orange Plotter</option>
+                            <option value="hand">✏️ Artist Pencil</option>
+                            <option value="clean">✨ Clean Strokes Only</option>
+                          </select>
+                          <select
+                            value={sketchDuration}
+                            onChange={e => setSketchDuration(Number(e.target.value))}
+                            className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-slate-800 font-semibold"
+                            aria-label="Render duration"
+                          >
+                            <option value={45}>45s (Fast Shorts)</option>
+                            <option value={50}>50s (Standard Shorts)</option>
+                            <option value={55}>55s (Detailed Reveal)</option>
+                          </select>
+                          <label className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-slate-700 font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={sketchAudio}
+                              onChange={e => setSketchAudio(e.target.checked)}
+                            />
+                            🎧 Sketch ASMR Audio
+                          </label>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="cursor-pointer">
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={renderingSketch === selected.id}
+                            onChange={e => {
+                              const f = e.target.files?.[0];
+                              if (f && selected) void renderSketchVideo(selected.id, f);
+                            }}
+                          />
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-xs ${renderingSketch === selected.id ? "opacity-50 pointer-events-none" : ""}`}>
+                            <Upload className="h-3.5 w-3.5" />
+                            {renderingSketch === selected.id ? "Rendering 1080×1920 Sketch MP4…" : "Upload Any Image & Render 1080×1920 MP4"}
+                          </span>
+                        </label>
+                        {selectedImage && (
+                          <button
+                            type="button"
+                            disabled={renderingSketch === selected.id}
+                            onClick={() => void renderSketchVideo(selected.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-900 border border-rose-300 text-xs font-bold transition disabled:opacity-50"
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-rose-600" />
+                            {renderingSketch === selected.id ? "Rendering…" : "Render From Current Still"}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

@@ -263,7 +263,7 @@ function resolveChannelFromText<
       lower.includes(c.title.toLowerCase()) ||
       lower.includes(c.slug.toLowerCase()) ||
       (c.slug === "tvkadviser" && /\btvk\s*adviser\b|\bgarudan\b/i.test(lower)) ||
-      (c.slug === "cinemascenescetch" && /\bcinema\s*scene\s*sc?etch\b|\bkids\s*danc/i.test(lower)) ||
+      (c.slug === "cinemascenescetch" && /\bcinema\s*scene\s*sc?etch\b|\bpen[\s-]*plotter\b|\b3[\s-]*panel.*sketch\b|\btamil\s+cinema.*sketch\b/i.test(lower)) ||
       (c.slug === "inedible-tech-asmr" &&
         /\bthe\s*(?:in)?edible\s*kitchen\b|\btheediblekitchen\b|\binedible\s*kitchen\b|\btheinediblekitchen\b/i.test(lower))
   );
@@ -2331,7 +2331,7 @@ ${memoryBlock}${hasAttachments
      * Move through physical dismantling/extraction -> tactile culinary prep -> cooking inside real cookware/patisserie vessels -> dramatic macro reveal. NEVER replace culinary action with "magical transmutation" in mid-air, and NEVER output "None" for equipment.
      * Include the 4-column Markdown Comparison Table and populate "comparisonTable" and "equipmentPlan".
    - **If the user asks for 'TVKadviser'**: set channelTitle: "TVKadviser", workflowModule: "general-cinema" (PHOTOREALISTIC_CINEMATIC, DIALOGUE, Tamil, 9:16 civic public-interest concept film, zero cooking tropes).
-   - **If the user asks for 'cinemascenescetch'**: set channelTitle: "cinemascenescetch", workflowModule: "general-cinema" (CARTOON_2D, HYBRID, Tamil, 16:9 hand-drawn 2D sketch & cheerful kids group dance choreography).
+   - **If the user asks for 'cinemascenescetch'**: set channelTitle: "cinemascenescetch", workflowModule: "general-cinema" (WATERCOLOR, NO_DIALOGUE, Tamil, 9:16 vertical Tamil cinema nostalgia multi-panel pencil & colored-pencil sketch tribute revealed progressively via virtual pen-plotter or artist hand drawing — clean audio so licensed Tamil song is attached on YouTube Shorts).
 3. Keep each channel 100% isolated — NEVER leak Garudan/Tamil rules into 'theinediblekitchen', and NEVER leak cooking/Alchemist into 'TVKadviser' or 'cinemascenescetch'.
 4. Ask briefly for approval BEFORE creating anything (populate "proposedEpisodePlan", keep "actions": []).
 5. If the user asks about earlier decisions or existing episodes ("what did we decide...", "history", "previous episodes"), answer accurately using Long-Term Memory, Recent Chat History, and Series Ground Truth.

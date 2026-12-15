@@ -103,39 +103,40 @@ export const DEFAULT_CHANNEL_PRESETS: ChannelRulePreset[] = [
     slug: "cinemascenescetch",
     title: "cinemascenescetch",
     description:
-      "Drawing / hand-inked 2D sketch animation & AI kids group dancing videos choreographed to upbeat Tamil songs.",
+      "9:16 Tamil cinema nostalgia multi-panel pencil & colored-pencil sketch Shorts revealed via progressive pen-plotter & artist-stroke animation.",
     workflowModule: "general-cinema",
-    visualStyle: "CARTOON_2D",
-    genre: "Kids Music & Tamil Song Dance Sketch",
-    tone: "Joyful, Playful, Rhythmic & Wholesome",
-    dialogueMode: "HYBRID",
-    aspectRatio: "LANDSCAPE_16_9",
-    targetRuntime: 60,
+    visualStyle: "WATERCOLOR",
+    genre: "Tamil Cinema Multi-Panel Sketch & Plotter Art",
+    tone: "Nostalgic, Artistic, Detailed & Emotionally Evocative",
+    dialogueMode: "NO_DIALOGUE",
+    aspectRatio: "PORTRAIT_9_16",
+    targetRuntime: 54,
     storyLanguage: "Tamil",
     defaultStudioEnvironment:
-      "Vibrant hand-drawn 2D sketch & pastel watercolor Tamil village courtyard musical stage, sunlit open sky, playful chalk and ink contours",
+      "Clean archival ivory textured sketchpad paper under bright even 5600K overhead illumination, crisp fine-liner & graphite pencil outlines blooming into warm colored-pencil and soft watercolor cinema artwork",
     badgeColor: "rose",
     creativeProfileOverrides: {
       workflowModuleId: "general-cinema",
-      genre: "Kids Music & Tamil Song Dance Sketch",
+      genre: "Tamil Cinema Multi-Panel Sketch & Plotter Art",
       creativeConcept:
-        "Hand-drawn 2D sketch & bright storybook animation featuring cheerful children dancing in synchronized groups to upbeat Tamil songs.",
-      targetAudience: "Kids, Families & Tamil Music Viewers",
-      visualStyle: "CARTOON_2D",
+        "Vertical 9:16 hand-drawn Tamil cinema tribute combining iconic movie scenes, nostalgic film songs, and satisfying progressive sketch-to-color drawing reveals.",
+      targetAudience: "Tamil Cinema Fans, Sketch Art Lovers & YouTube Shorts Viewers",
+      visualStyle: "WATERCOLOR",
       storytellingApproach:
-        "Structure scenes around rhythmic Tamil song beats: energetic kids troupe group dance formations, joyful hand-drawn sketch/illustration visual transitions, clapping & synchronized footwork, wholesome expressive choreography, and upbeat chorus climax.",
+        "Build around iconic Tamil cinema emotions and memorable 3-panel visual storytelling: Stage 1 Blank Sketchpad -> Crisp Pencil/Ink Outlines -> Stage 2 Graphite Shading -> Stage 3 Colored-Pencil & Watercolor Cinema Reveal ready for YouTube Shorts licensed Tamil audio.",
       cinematography:
-        "Wide full-body group dance framing keeping all 4-6 dancing kids completely visible head-to-toe with clean hand-drawn 2D sketch ink outlines, bright pastel watercolor washes, and energetic rhythmic tracking glides.",
+        "9:16 vertical stacked 3-panel cinema collage or detailed portrait illustration on clean cream archival paper, expressive faithful actor likenesses, delicate cross-hatching, and warm nostalgic hand-drawn color grading.",
       characterIdentity: {
         requiresHumanCharacter: true,
         continuityNotes: [
-          "Keep a consistent cheerful kids dance troupe (4-6 children in colorful festive Tamil traditional/playful outfits) with joyful smiling animated expressions and synchronized full-body dance poses.",
-          "Preserve expressive hand-drawn 2D sketch ink-line contours and bright watercolor fills across every frame; pure family-safe musical illustration throughout.",
+          "Preserve faithful, recognizable Tamil cinema actor expressions, classic film wardrobe, and hand-drawn pencil/colored-pencil texture across all three stacked panels.",
+          "Zero cartoonish distortion or generic AI faces; maintain genuine archival sketchpad paper tooth and fine graphite line quality throughout.",
         ],
       },
       launchRequirements: {
         requiresSafetyDisclaimer: false,
-        thumbnailConceptFocus: "Joyful kids group dance formation in vibrant 2D Tamil song sketch art",
+        thumbnailConceptFocus:
+          "Vertical 3-panel Tamil cinema hand-drawn colored-pencil sketch collage with half-drawn outline contrast",
       },
     },
   },

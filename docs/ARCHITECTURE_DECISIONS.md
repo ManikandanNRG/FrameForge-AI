@@ -1142,3 +1142,12 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Verified with `npx tsc --noEmit` (`0` errors), Episode 14 recompilation check (`cmxo9rd9c0001u8kctneuvf8u`), and full Vitest suite (`pnpm test`).
 
+## ADR-066: `cinemascenescetch` Realignment & Built-In `1080×1920` Progressive Sketch / Virtual Plotter Renderer
+- **Date**: 2026-12-15 · **Status**: Implemented & Verified
+- **Context**: Review of `vathikuchi_pathikadhuda` (*Dheena* pen-plotter Short) and `WhiteboardAnimation.ai` output (`109.2s`, `450×646`, download-locked, non-`9:16`) showed `cinemascenescetch` needed `9:16` Tamil cinema multi-panel sketch prompts plus a local automated progressive drawing renderer that works on any uploaded image without broken plotter hardware or external subscriptions.
+- **Decision**:
+  1. **Preset & Prompt Realignment (`channel-presets.ts`, `chat-director.ts`, `prompt-compiler.ts`, `prisma/dev.db`)**: Switched `cinemascenescetch` from `16:9 CARTOON_2D Kids Dance` to **`9:16` `WATERCOLOR` (`NO_DIALOGUE`, `54s`) Tamil Cinema Multi-Panel Sketch & Plotter Art**.
+  2. **Deterministic Local Progressive Renderer (`scripts/sketch_renderer.py`, `src/lib/media/sketch-renderer.ts`, `render-sketch/route.ts`, `storyboard/page.tsx`)**: Used pre-installed `Python 3.11` (`numpy` + `Pillow`) + `FFmpeg` to trace adaptive Sobel/local contours in panel-aware nearest-neighbor order, reveal monochrome shading then color washes at `1080×1920` `30fps` (`plotter` / `hand` / `clean`), synthesize subtle pencil/servo ASMR audio, and bind directly as `VIDEO_CLIP` on any shot.
+- **Verification**:
+  - Live `1080×1920` (`30fps`, `15.0s`) smoke render verified via `ffprobe` + frame sheet on real 3-panel cinema artwork (`test_plotter.mp4`), `npx tsc --noEmit` (`0` errors), and full `pnpm test`.
+

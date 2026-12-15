@@ -443,9 +443,15 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     styleUpper === "DOCUMENTARY_CINEMATIC" ||
     (genre || "").toLowerCase().includes("documentary");
 
+  const isCinemaSceneSketch =
+    /\b(cinemascenescetch|cinema\s*scene\s*sc?etch|3[\s-]*panel.*sketch|pen[\s-]*plotter|multi[\s-]*panel.*sketch)\b/i.test(
+      `${actionLower} ${ideaLower} ${genreLower} ${(channelName || "").toLowerCase()} ${(channelRules || "").toLowerCase()}`,
+    );
+
   const isVintage =
     !isCulinary &&
     !isDocumentary &&
+    !isCinemaSceneSketch &&
     (styleUpper === "VINTAGE_FILM" ||
       entities.hasPeriodSetting ||
       ideaLower.includes("1900") ||
@@ -460,11 +466,6 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     ideaLower.includes("ghibli") ||
     ideaLower.includes("zibly");
   const isCartoon = styleUpper === "CARTOON_2D" || styleUpper === "CARTOON";
-  const isKidsDanceSketch =
-    isCartoon &&
-    /\b(dance|danc\w*|choreograph\w*|song|music|sketch|draw|drawing|troupe|kids|children|cinemascenescetch)\b/i.test(
-      `${actionLower} ${ideaLower} ${genreLower} ${(channelName || "").toLowerCase()} ${(channelRules || "").toLowerCase()}`,
-    );
   const is3DAnim = styleUpper === "ANIMATION_3D" || styleUpper === "KIDS_3D_ANIMATION" || styleUpper === "3D_ANIMATION";
   const isAnime = styleUpper === "ANIME" || isGhibli;
   const isAnimated = isAnime || isGhibli || isCartoon || is3DAnim;
@@ -494,9 +495,9 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
   } else if (isGhibli) {
     dynamicStyleDirective = "Enchanting Studio Ghibli hand-painted feature animation aesthetic, lush watercolor landscapes, vibrant rolling green hills, fluffy clouds in azure skies, warm whimsical character design with expressive eyes and fluid hand-drawn 24fps motion, Hayao Miyazaki pastoral nature";
     dynamicPeriodDirective = "- Ghibli & Nature Scenery Integrity: Vibrant pastoral scenery, soft watercolor meadows, sparkling clear daylight, joyful wholesome atmosphere. Strictly NO live-action, NO realistic human skin, NO dark or gritty themes.";
-  } else if (isKidsDanceSketch) {
-    dynamicStyleDirective = "Expressive hand-drawn 2D sketch illustration & vibrant storybook cartoon animation, crisp ink-line contours with bright pastel watercolor fills, joyful animated children dancing together in synchronized wide group choreography synced to upbeat Tamil music rhythm at 24fps";
-    dynamicPeriodDirective = "- Kids Tamil Song Dance Sketch Continuity: Keep 4-6 joyful expressive animated children visible head-to-toe in full-body group dance framing across colorful rhythmic poses and hand-drawn sketch backgrounds. Pure joyful, wholesome family musical animation throughout.";
+  } else if (isCinemaSceneSketch) {
+    dynamicStyleDirective = "Detailed hand-drawn graphite pencil & fine ink cinema illustration on textured archival cream sketchpad paper with delicate colored-pencil and translucent watercolor washes, faithful expressive Tamil cinema character likenesses";
+    dynamicPeriodDirective = "- Cinema Scene Sketch Continuity: Preserve faithful multi-panel or portrait cinema framing on clean archival ivory paper with crisp hand-drawn graphite outlines, expressive shading, and warm colored-pencil washes. Strictly zero cartoonish distortion or messy AI text.";
   } else if (isCartoon) {
     dynamicStyleDirective = "Charming 2D storybook kids cartoon animation, bright playful colors, bold expressive line art, cheerful character animation, joyful sunny atmosphere at 24fps";
     dynamicPeriodDirective = "- Kids Cartoon Integrity: Fun, vibrant, colorful storybook aesthetics. Child-friendly joyful expressions.";
@@ -1475,8 +1476,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `An authentic 1900s vintage 35mm archival film still, ${shotFraming}.`
         : isGhibli
           ? `A breathtaking Studio Ghibli style hand-painted anime still, ${shotFraming}.`
-          : isKidsDanceSketch
-            ? `A charming hand-drawn 2D sketch & pastel watercolor kids musical dance still, ${shotFraming}.`
+          : isCinemaSceneSketch
+            ? `A detailed hand-drawn graphite pencil & colored-pencil cinema illustration on clean cream archival paper, ${shotFraming}.`
             : isCartoon
               ? `A charming colorful 2D children's storybook cartoon illustration still, ${shotFraming}.`
               : is3DAnim
@@ -1511,8 +1512,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `Cinematography: Shot on early 20th-century vintage 35mm prime lens, authentic cellulose film grain, soft warm sepia and muted earth tones, period-accurate natural daylight, gentle optical bloom, authentic hand-spun khadi textile weave.`
         : isGhibli
           ? `Art Direction: Hand-painted Studio Ghibli background art, lush watercolor meadows, vibrant painted skies, whimsical soft lighting, Hayao Miyazaki aesthetic, warm nostalgic colors.`
-          : isKidsDanceSketch
-            ? `Art Direction: Expressive hand-drawn 2D ink-sketch lines with vibrant pastel watercolor washes, cheerful smiling animated kids in synchronized full-body dance poses, sunny festive Tamil Nadu musical background.`
+          : isCinemaSceneSketch
+            ? `Art Direction: Authentic hand-drawn pencil & fine ink cinema sketch on textured ivory sketchbook paper with warm colored-pencil washes, crisp cross-hatching, and emotional nostalgic Tamil film framing.`
             : isCartoon
               ? `Art Direction: Vibrant storybook illustration, playful character expression, bright saturated colors, cheerful sunny outdoor environment.`
               : is3DAnim
@@ -1945,8 +1946,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ? `Vehicular Integrity: Any draft animals (bullocks/oxen) must be hitched strictly and exclusively to the front wooden yoke pole facing forward; no animals behind carts or on both sides.`
         : isGhibli
           ? `Animation Integrity: Studio Ghibli watercolor aesthetic, lush pastoral scenery, wholesome character expressions, fluid 24fps hand-drawn motion.`
-          : isKidsDanceSketch
-            ? `Animation Integrity: Hand-drawn 2D sketch & colorful pastel Tamil kids group dance choreography, full-body rhythmic group poses, joyful smiling faces.`
+          : isCinemaSceneSketch
+            ? `Sketch Integrity: Crisp hand-drawn graphite pencil contours and warm colored-pencil shading on clean archival sketch paper, preserving faithful Tamil cinema expressions.`
             : isCartoon
               ? `Animation Integrity: 2D storybook cartoon animation, playful expressions, bright cheerful colors.`
               : is3DAnim

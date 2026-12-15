@@ -108,33 +108,33 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     expect(promptBundle.fluxStillPrompt).not.toContain("The Shadow Alchemist");
   });
 
-  it("inherits cinemascenescetch 2D sketch & Tamil kids group dance rules without cooking leakage", async () => {
-    const dancePreset = DEFAULT_CHANNEL_PRESETS.find((c) => c.title === "cinemascenescetch")!;
-    const danceChannel = await prisma.series.create({
+  it("inherits cinemascenescetch 9:16 Tamil cinema sketch & plotter rules without cooking leakage", async () => {
+    const sketchPreset = DEFAULT_CHANNEL_PRESETS.find((c) => c.title === "cinemascenescetch")!;
+    const sketchChannel = await prisma.series.create({
       data: {
         ownerId: mockOwner.id,
-        title: dancePreset.title,
-        slug: `${dancePreset.slug}-${Date.now()}`,
-        description: dancePreset.description,
-        workflowModule: dancePreset.workflowModule,
-        visualStyle: dancePreset.visualStyle,
-        genre: dancePreset.genre,
-        tone: dancePreset.tone,
-        dialogueMode: dancePreset.dialogueMode,
-        aspectRatio: dancePreset.aspectRatio,
-        targetRuntime: dancePreset.targetRuntime,
-        storyLanguage: dancePreset.storyLanguage,
-        defaultStudioEnvironment: dancePreset.defaultStudioEnvironment,
-        creativeProfileJson: JSON.stringify(dancePreset.creativeProfileOverrides),
+        title: sketchPreset.title,
+        slug: `${sketchPreset.slug}-${Date.now()}`,
+        description: sketchPreset.description,
+        workflowModule: sketchPreset.workflowModule,
+        visualStyle: sketchPreset.visualStyle,
+        genre: sketchPreset.genre,
+        tone: sketchPreset.tone,
+        dialogueMode: sketchPreset.dialogueMode,
+        aspectRatio: sketchPreset.aspectRatio,
+        targetRuntime: sketchPreset.targetRuntime,
+        storyLanguage: sketchPreset.storyLanguage,
+        defaultStudioEnvironment: sketchPreset.defaultStudioEnvironment,
+        creativeProfileJson: JSON.stringify(sketchPreset.creativeProfileOverrides),
       },
     });
 
     const req = new NextRequest("http://localhost/api/projects", {
       method: "POST",
       body: JSON.stringify({
-        title: "Chinna Chinna Aasai Kids Dance Sketch",
-        sourceIdea: "Five joyful children in colorful traditional attire dance together to an upbeat Tamil song.",
-        seriesId: danceChannel.id,
+        title: "96 Kadhale Kadhale — 3-Panel Train Sketch",
+        sourceIdea: "Vertical 3-panel hand-drawn Tamil cinema sketch of Ram and Janu meeting on a train.",
+        seriesId: sketchChannel.id,
       }),
     });
     const res = await createProjectRoute(req, { params: Promise.resolve({}) } as any);
@@ -142,31 +142,31 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
 
     expect(res.status).toBe(200);
     const proj = json.data.project;
-    expect(proj.seriesId).toBe(danceChannel.id);
-    expect(proj.visualStyle).toBe("CARTOON_2D");
-    expect(proj.dialogueMode).toBe("HYBRID");
+    expect(proj.seriesId).toBe(sketchChannel.id);
+    expect(proj.visualStyle).toBe("WATERCOLOR");
+    expect(proj.dialogueMode).toBe("NO_DIALOGUE");
     expect(proj.storyLanguage).toBe("Tamil");
-    expect(proj.aspectRatio).toBe("LANDSCAPE_16_9");
+    expect(proj.aspectRatio).toBe("PORTRAIT_9_16");
 
-    const resolved = resolveProjectCreativeProfile(proj, danceChannel);
-    const rules = formatChannelPromptRules(resolved.profile, danceChannel.title);
+    const resolved = resolveProjectCreativeProfile(proj, sketchChannel);
+    const rules = formatChannelPromptRules(resolved.profile, sketchChannel.title);
     expect(rules).toContain('Channel "cinemascenescetch"');
 
     const promptBundle = compileCinematicPrompt({
       actionDescription:
-        "Five animated children spin and clap together in synchronized dance choreography to upbeat Tamil folk beats.",
-      shotSize: "Wide Group Shot",
+        "Vertical 3-panel pencil and colored-pencil illustration of two nostalgic Tamil lovers standing inside a vintage train carriage.",
+      shotSize: "Vertical 3-Panel Split",
       visualStyle: proj.visualStyle,
       genre: resolved.profile.genre,
       sourceIdea: proj.sourceIdea,
       storyLanguage: proj.storyLanguage,
-      channelName: danceChannel.title,
+      channelName: sketchChannel.title,
       channelRules: rules,
     });
 
-    expect(promptBundle.fluxStillPrompt).toContain("hand-drawn 2D sketch");
+    expect(promptBundle.fluxStillPrompt).toContain("hand-drawn graphite pencil");
     expect(promptBundle.fluxStillPrompt).toContain("Channel Rulebook (cinemascenescetch)");
-    expect(promptBundle.googleFlowPrompt).toContain("Kids Tamil Song Dance Sketch Continuity");
+    expect(promptBundle.googleFlowPrompt).toContain("Cinema Scene Sketch Continuity");
     expect(promptBundle.googleFlowPrompt.toLowerCase()).not.toContain("culinary");
     expect(promptBundle.googleFlowPrompt).not.toContain("The Shadow Alchemist");
   });

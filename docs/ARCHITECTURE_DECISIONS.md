@@ -1133,3 +1133,12 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - `npx tsc --noEmit` (`0` errors) and `pnpm test` (**43/43 test files, 218/218 tests passed**).
 
+## ADR-065: Stage-Gate Prompt Isolation & Final-Frame Video-to-Next-Start-Frame Chaining (`theinediblekitchen` & Shot Studio)
+- **Date**: 2026-12-15 · **Status**: Implemented & Verified
+- **Context**: Frame-by-frame audit of `Episode_14.mp4` (`64.02s`) revealed premature finished-dish leaks inside Scenes 3 (`0:22`), 5 (`0:34, 0:38`), and 6 (`0:42–0:46`), raw billiard-ball drop resets in Scene 5 (`0:32`), and unbridged visual jumps between consecutive clips.
+- **Decision**:
+  1. **Scene-1-Only `OBJECT_SOURCING` & Stage-Gate Locks (`src/lib/story/prompt-compiler.ts`, `src/lib/story/inedible-pipeline.ts`, `src/lib/series/episode-service.ts`)**: Passed `sceneNumber` into `compileCinematicPrompt()` / `detectCulinaryStation()` so Scene >= 2 never re-triggers `OBJECT_SOURCING` intact raw drops. Added `isMidPrepStage` guards stripping finished platter/dish references from mid-prep stills/motions (`Stage-Gate Lock`), sanitized `comparisonTable` plating/slice leaks in Scenes 2–6 (`sanitizeMidStageMethod()`), kept Scene 7 uncut/intact before Scene 8's cross-section slice, and added `End-Frame Bridge` resting instructions.
+  2. **FFmpeg End-Frame Extraction & Chaining UI (`src/lib/edit/ffmpeg.ts`, `extract-end-frame/route.ts`, `storyboard/page.tsx`)**: Added `extractLastFrame()` (`ffmpeg -sseof -0.15 -frames:v 1`) and `POST /api/projects/[projectId]/shots/[shotId]/extract-end-frame` to capture the preceding shot's rendered final frame and bind it (`modelId: "chained-end-frame"`) as the next shot's start frame with `Captured Final Frame Continuity` active in `storyboard/page.tsx`.
+- **Verification**:
+  - Verified with `npx tsc --noEmit` (`0` errors), Episode 14 recompilation check (`cmxo9bd820001u8ig3rb59vu4`), and full Vitest suite (`pnpm test`).
+

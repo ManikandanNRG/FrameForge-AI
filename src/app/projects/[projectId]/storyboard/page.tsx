@@ -89,6 +89,7 @@ export default function StoryboardPage() {
   const [showCharDetails, setShowCharDetails] = useState(false);
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
   const [importing, setImporting]         = useState<string | null>(null);
+  const [chainingEndFrame, setChainingEndFrame] = useState<string | null>(null);
   const [imgProgress, setImgProgress]     = useState<{ done: number; total: number } | null>(null);
   const [vidProgress, setVidProgress]     = useState<{ done: number; total: number } | null>(null);
   const [promptTab, setPromptTab]         = useState<"flux" | "video" | "flow" | "kling" | "chatgpt" | "gemini" | "script" | "json">("flux");
@@ -407,6 +408,29 @@ export default function StoryboardPage() {
       load();
     } else {
       setError(d.error?.message ?? "Import failed");
+    }
+  }
+
+  async function chainPrevEndFrame(shotId: string, sourceShotId?: string) {
+    setChainingEndFrame(shotId);
+    setError(null);
+    try {
+      const r = await fetch(`/api/projects/${projectId}/shots/${shotId}/extract-end-frame`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sourceShotId ? { sourceShotId } : {}),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) {
+        setActiveMediaView("still");
+        await load();
+      } else {
+        setError(d.error?.message ?? "Failed to extract previous clip final frame");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to extract previous clip final frame");
+    } finally {
+      setChainingEndFrame(null);
     }
   }
 
@@ -771,6 +795,14 @@ export default function StoryboardPage() {
       ? selected.mediaVersions.find((m) => m.id === selected.selectedVideoId)
       : undefined) || selected?.mediaVersions.find((m) => m.kind === "VIDEO_CLIP");
   const selectedScene     = scenes.find(sc => sc.shots.some(sh => sh.id === selected?.id));
+  const selectedShotIndex = selected ? allShots.findIndex(s => s.id === selected.id) : -1;
+  const prevShotInOrder   = selectedShotIndex > 0 ? allShots[selectedShotIndex - 1] : null;
+  const prevShotVideo     = prevShotInOrder
+    ? ((prevShotInOrder.selectedVideoId
+        ? prevShotInOrder.mediaVersions.find((m) => m.id === prevShotInOrder.selectedVideoId)
+        : undefined) || prevShotInOrder.mediaVersions.find((m) => m.kind === "VIDEO_CLIP"))
+    : undefined;
+  const isCurrentShotChained = selectedImage?.modelId === "chained-end-frame";
 
   // Derive primary character for the selected shot
   const characterAssets = bibleAssets.filter(a => a.assetType === "CHARACTER");
@@ -1082,6 +1114,8 @@ export default function StoryboardPage() {
     aspectRatio: projectData?.aspectRatio,
     storyLanguage: projectData?.storyLanguage,
     targetDurationSeconds: selected.targetDurationSeconds,
+    sceneNumber: selectedScene?.sceneNumber,
+    isFrameChained: isCurrentShotChained,
     creditSaverMode,
     visualStyle: projectData?.visualStyle,
     sourceIdea: projectData?.sourceIdea,
@@ -1927,7 +1961,12 @@ export default function StoryboardPage() {
                           </div>
                         ) : (
                           <span className="text-xs text-slate-500 font-medium">
-                            {selectedVideo ? "🎬 Video Clip Ready" : selectedImage ? "📷 Still Image Ready" : "Awaiting Generation"}
+                            {selectedVideo ? "🎬 Video Clip Ready" : selectedImage ? (isCurrentShotChained ? "🔗 Chained Final-Frame Still Ready" : "📷 Still Image Ready") : "Awaiting Generation"}
+                          </span>
+                        )}
+                        {isCurrentShotChained && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            🔗 Start Frame Chained
                           </span>
                         )}
                       </div>
@@ -1986,6 +2025,19 @@ export default function StoryboardPage() {
                               ? "🔄 Regenerate Still (FLUX.1)"
                               : "🎨 Generate AI Still (Free FLUX.1)"}
                           </button>
+
+                          {prevShotInOrder && prevShotVideo && (
+                            <button
+                              type="button"
+                              onClick={() => chainPrevEndFrame(selected.id, prevShotInOrder.id)}
+                              disabled={chainingEndFrame === selected.id}
+                              className="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold transition shadow-2xs disabled:opacity-50"
+                              title="Capture the final frame of the preceding video clip via FFmpeg and lock it as this scene's exact Start Frame"
+                            >
+                              <Video className="h-3.5 w-3.5 text-indigo-600" />
+                              {chainingEndFrame === selected.id ? "Extracting Frame…" : "🎞️ Use Prev Clip Final Frame"}
+                            </button>
+                          )}
 
                           {selectedImage && (
                             <button

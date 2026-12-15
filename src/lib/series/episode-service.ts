@@ -241,6 +241,7 @@ async function persistEpisodeProduction(params: {
       tone: project.tone,
       aspectRatio: project.aspectRatio,
       targetDurationSeconds: shotDuration,
+      sceneNumber: t.num,
       sourceIdea: project.sourceIdea,
       audioPrompt: t.foley,
       dialogue: "PURE_ASMR_FOLEY",

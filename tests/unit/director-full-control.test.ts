@@ -831,5 +831,24 @@ Audio: Only Garudan, off-screen on its speaker, firm: “தம்பிகள�
     expect(tartPipeline.scenes[5].action).toContain("crystal-clear borosilicate glass");
     expect(s5RimBundle.videoMotionPrompt).toContain("0.2s quiet micro-pauses");
     expect(s5RimBundle.videoMotionPrompt).toContain("1.0s-1.5s rhythmic ASMR jump-cut");
+
+    // Stage-Gate + Frame-Chaining rules (ADR-065): mid-prep scenes never reset to OBJECT_SOURCING whole drops or leak finished plated dishes
+    const midPrepBundle = compileCinematicPrompt({
+      actionDescription: tartPipeline.scenes[4].action,
+      shotSize: tartPipeline.scenes[4].shotSize,
+      cameraMovement: tartPipeline.scenes[4].cameraMovement,
+      heroObject: "Antique Brass Pocket Watches",
+      assetBibleBlock: "HERO OBJECT LOCK: used for Spun-Sugar Clock Tart | Serving platter: white porcelain pedestal.",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      targetDurationSeconds: 8,
+      sceneNumber: 5,
+      isFrameChained: true,
+    });
+    expect(midPrepBundle.fluxStillPrompt).toContain("Stage-Gate Lock");
+    expect(midPrepBundle.fluxStillPrompt).not.toContain("Serving platter:");
+    expect(midPrepBundle.fluxStillPrompt).not.toContain("used for Spun-Sugar Clock Tart");
+    expect(midPrepBundle.videoMotionPrompt).toContain("End-Frame Bridge");
+    expect(midPrepBundle.videoMotionPrompt).toContain("Captured Final Frame Continuity");
+    expect(midPrepBundle.videoMotionPrompt).not.toContain("starts and remains 100% whole");
   });
 });

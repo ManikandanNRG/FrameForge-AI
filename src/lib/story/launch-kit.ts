@@ -456,10 +456,16 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
     .replace(/\s*\[(?:ASMR|4K|Shorts|Viral)\]\s*/gi, "")
     .trim();
 
+  const dashSplit = cleanTitle.match(/^(.+?)\s*(?:—|–|->|→)\s*(.+)$/);
+  const splitObjectCandidate = dashSplit?.[1]?.trim();
+  const splitDishCandidate = dashSplit?.[2]?.trim();
+
   let dishName = project.launchOptions?.dishNameOverride?.trim() || "Gourmet Feast";
   if (!project.launchOptions?.dishNameOverride?.trim()) {
     if (/\b(crepe\s*torte|mille[\s-]*crepe|torte|crepes?|rainbow.*cake)\b/i.test(combined)) {
       dishName = "Rainbow 20-Layer Crepe Torte";
+    } else if (/\b(lava\s*spheres?|entremet\s*spheres?)\b/i.test(combined)) {
+      dishName = "Ruby Mirror-Glaze Red Velvet Lava Spheres";
     } else if (/\b(appam|lace\s*bowl)\b/i.test(combined)) {
       dishName = "Iridescent Saffron Appam Lace Bowl";
     } else if (/\bfuturistic\s+chocolate\s+machine\s+dessert\b/i.test(combined)) {
@@ -494,12 +500,14 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
       dishName = "Soup";
     } else if (/\b(burger|patty)\b/i.test(combined)) {
       dishName = "Burger";
+    } else if (splitDishCandidate && splitDishCandidate.length >= 4 && !/^(?:village|gourmet)\s*feast$/i.test(splitDishCandidate)) {
+      dishName = splitDishCandidate;
     } else if (/\bfeast\b/i.test(cleanTitle)) {
       dishName = "Gourmet Feast";
     }
   }
 
-  let heroObject = cleanTitle;
+  let heroObject = splitObjectCandidate && splitObjectCandidate.length >= 3 ? splitObjectCandidate : cleanTitle;
   const dishRegex = new RegExp(`\\b(?:Dum\\s+${dishName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|${dishName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|Feast|Gourmet|Street|Food|The|A|An)\\b`, "gi");
   const candidateObject = heroObject.replace(dishRegex, "").replace(/\s+/g, " ").trim();
   if (candidateObject.length >= 3) {
@@ -512,7 +520,10 @@ function extractSubjectAndDish(project: ProjectContextInput): ParsedSubjectAndDi
 
   let expectedQuantity = detectedQty;
 
-  if (/\b(game\s*boy|gameboy|pokemon|nintendo)\b/i.test(combined)) {
+  if (/\b(billiard|snooker|pool\s*balls?)\b/i.test(combined)) {
+    expectedQuantity = detectedQty || "25";
+    heroObject = `${expectedQuantity} Glossy Red & Striped Billiard Balls & Chalk`;
+  } else if (/\b(game\s*boy|gameboy|pokemon|nintendo)\b/i.test(combined)) {
     heroObject = "Vintage Game Boy Color";
     expectedQuantity = detectedQty || "1";
   } else if (/\b(bicycles?|bycycles?|cycles?|bikes?)\b/i.test(combined)) {
@@ -904,7 +915,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // A. Left Hand / Raw Object Proof
   let rawObjectHalf = `a cleanly fractured, raw unworked chunk of ${qtyText ? `${qtyText}` : "the "}${heroObject}, held firmly with black-gloved hands at chest height exposing authentic raw internal materials, components, and textures`;
 
-  if (/game\s*boy|gameboy/i.test(heroObject)) {
+  if (/\b(billiard|snooker|pool\s*balls?)\b/i.test(heroObject)) {
+    rawObjectHalf =
+      "intact glossy crimson solid (#3, #7) and red-striped (#11) billiard balls with blue chalk cubes resting cleanly on bright white stone";
+  } else if (/game\s*boy|gameboy/i.test(heroObject)) {
     rawObjectHalf =
       "the cleanly fractured, severed translucent purple Game Boy Color with the golden Pokémon 8-bit cartridge slot, raw emerald PCB circuit board backing, and dangling colorful ribbon cables";
   } else if (/bicycle/i.test(heroObject)) {
@@ -982,7 +996,10 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // D. Cooked Food Pile on Tool
   let cookedSpatulaPile = `a tall sticky mound of glossy seared ${heroObject} ${dishName} components dripping with long stretching strands of thick, bubbling golden-amber glaze cascading downward`;
 
-  if (/crepe\s*torte|mille[\s-]*crepe/i.test(dishName) || /knitted|t-?shirt|tiruppur/i.test(heroObject)) {
+  if (/lava\s*spheres?|entremet/i.test(dishName) || /\b(billiard|snooker)\b/i.test(heroObject)) {
+    cookedSpatulaPile =
+      "three stacked glossy ruby mirror-glaze red-velvet entremet spheres on a gleaming white porcelain cake stand, the top crimson sphere cleanly sliced open to release molten snowy-white mascarpone-raspberry lava cream cascading over vivid red velvet sponge";
+  } else if (/crepe\s*torte|mille[\s-]*crepe/i.test(dishName) || /knitted|t-?shirt|tiruppur/i.test(heroObject)) {
     cookedSpatulaPile =
       `a colossal towering whole banquet Rainbow 20-Layer Mille-Crepe Torte with a sharp cut cross-section slice revealing ultra-dense alternating crimson, saffron yellow, emerald green, cobalt blue, and purple crepe layers with glossy ivory mascarpone cream stripes, crowned with an airy golden crispy spun-caramel yarn nest, two gold-dusted macarons, and mirror-gloss ruby berry coulis cascading down the edge`;
   } else if (/typewriter/i.test(heroObject) || /chocolate\s+machine\s+dessert|chocolate\s+dessert|ganache|truffle/i.test(dishName)) {
@@ -1466,7 +1483,10 @@ Drop your vote below! 👇`;
   const instagramHashtags = `#reels #asmr #asmrfood #oddlysatisfying #${cleanDishTag.toLowerCase()} #${cleanHeroTag.toLowerCase()} #creativecooking #satisfyingvideos #sounddesign #cinematicreels #foodart #viralreels #techart #satisfying #asmrcommunity #chefsofinstagram`;
 
   let instagramAudio = `Original Audio · 100% Pure ASMR Foley Sound Design (${heroObject} crunch & sizzle)`;
-  if (/game\s*boy|gameboy/i.test(heroObject)) {
+  if (/\b(billiard|snooker|pool\s*balls?)\b/i.test(heroObject)) {
+    rawObjectHalf =
+      "intact glossy crimson solid (#3, #7) and red-striped (#11) billiard balls with blue chalk cubes resting cleanly on bright white stone";
+  } else if (/game\s*boy|gameboy/i.test(heroObject)) {
     instagramAudio = "Original Audio · ASMR Game Boy Snap & Tempura Oil Sizzle";
   } else if (/bicycle/i.test(heroObject)) {
     instagramAudio = "Original Audio · ASMR Bicycle Chain Snap & Giant Kadai Oil Sizzle";

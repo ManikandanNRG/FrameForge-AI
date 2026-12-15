@@ -883,12 +883,22 @@ export function generateInediblePipelineScenes(params: {
 
     const inferDishPlatingNoun = (dish: string, primaryElement: string): string => {
       if (/\bhalwa\b/i.test(dish)) return "gleaming saffron-infused halwa banquet blocks & carved domes";
+      if (/\b(sphere|entremet|lava)\b/i.test(dish)) return "glossy mirror-glazed dessert spheres sliced open over flowing white lava cream";
       if (/\b(torte|crepe|cake)\b/i.test(dish)) return "towering multi-layered crepe torte slices & spun-caramel crowns";
       if (/\btart\b/i.test(dish)) return "fluted golden honeycomb tart shells & crystalline caramel crown rings";
       if (/\b(appam|bowl)\b/i.test(dish)) return "crispy pearlescent saffron appam lace bowls";
       if (/\b(lasagna|pasta|noodle|ramen)\b/i.test(dish)) return "layered artisan ribbons & glistening noodle nests";
       return `${primaryElement} banquet portions`;
     };
+
+    const sanitizeMidStageMethod = (method: string): string =>
+      method
+        .replace(/;\s*slice with heated[^.;]*/gi, "")
+        .replace(/;\s*unmold onto[^.;]*/gi, "")
+        .replace(/\bon\s+(?:a\s+)?white porcelain (?:pedestal|stand|plate)\b/gi, "inside chill trays")
+        .replace(/\bto release molten[^.;,]*/gi, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
 
     const buildStageAction = (paramsStage: {
       row: InedibleComparisonRow;
@@ -897,12 +907,13 @@ export function generateInediblePipelineScenes(params: {
       stageRole: "ROW3_PREP_EXTRACT" | "ROW0_CORE_TRANSFORM" | "ROW2_RIBBON_CRAFT" | "ROW1_HIGH_HEAT";
     }): { headingTag: string; action: string; foley: string } => {
       const { row, vessel, timeStart, stageRole } = paramsStage;
-      const kind = classifyProcessKind(vessel, row.cookingMethod, row.realElement);
+      const safeMethod = sanitizeMidStageMethod(row.cookingMethod);
+      const kind = classifyProcessKind(vessel, safeMethod, row.realElement);
 
       if (kind === "EXTRACT_SIPHON") {
         return {
-          headingTag: `MASS EXTRACTION LAB - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: Hands-only 90%-fill overhead framing as gloved hands drop an overflowing wholesale batch of vivid ${row.inedibleCounterpart} into crystal-clear vertical ${vessel} (*CLATTER-DROP*). Beat 2: High-speed vortex separation and glowing coils execute ${row.cookingMethod} (*WHIRR-BUBBLE*). Beat 3: Contrast color shock as saturated ${row.realElement} surges and layers cleanly through clear glass chambers in brisk 1.5s cuts (*WHOOSH-HISS*). Beat 4: Mirror-bright ${row.realElement} decants continuously into a satin white ceramic & clear glass bowl with razor-sharp specular highlights.`,
+          headingTag: `EXTRACTION & PREP LAB - ${vessel.toUpperCase()}`,
+          action: `[${timeStart}] Beat 1: Hands-only 90%-fill close-up as gloved hands feed processed ${row.inedibleCounterpart} chunks directly into ${vessel} (*CLATTER-FEED*). Beat 2: High-speed extraction and chilling execute ${safeMethod} (*WHIRR-BUBBLE*). Beat 3: Saturated raw cream, chilled shards, or liquid base swirls cleanly through clear glass chambers in brisk 1.5s cuts (*WHOOSH-HISS*). Beat 4: Unfinished raw culinary base settles smoothly inside a clear borosilicate prep bowl (strictly raw ingredient prep — zero plated dessert).`,
           foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Brief 0.2s quiet pause -> deep turbine hum (*WHIRR*), intense vacuum-boiling glass bubble (*BLOOP-HISS*), crisp liquid siphon surge.`,
         };
       }
@@ -912,7 +923,7 @@ export function generateInediblePipelineScenes(params: {
           stageRole === "ROW0_CORE_TRANSFORM" ? "Side-profile hands-only view as" : "Close-up hands-only workstation angle as";
         return {
           headingTag: `PRECISION SCULPTING BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: ${openingAngle} ${vessel} engages an overflowing colorful stack of ${row.inedibleCounterpart} in crisp 5600K light (*WHIRR-LOCK*). Beat 2: Guided edge shears, bores, or shaves across the bulk mass via ${row.cookingMethod} into vibrant ${row.realElement} (*SHHHK-SLICE*). Beat 3: Rapid 1.5s rhythmic jump-cuts peel uniform crisp ribbons and sculpted curves across the contrasting prep block (*SLICE-CRISP*). Beat 4: Sorted high-density multicolored ${row.realElement} stacks tall filling 90% of frame.`,
+          action: `[${timeStart}] Beat 1: ${openingAngle} ${vessel} engages an overflowing crisp stack of ${row.inedibleCounterpart} in crisp 5600K light (*WHIRR-LOCK*). Beat 2: Guided edge shears, bores, or shaves across the bulk mass via ${row.cookingMethod} into vibrant ${row.realElement} (*SHHHK-SLICE*). Beat 3: Rapid 1.5s rhythmic jump-cuts peel uniform crisp ribbons and sculpted curves across the contrasting prep block (*SLICE-CRISP*). Beat 4: Sorted high-contrast jewel-toned ${row.realElement} stacks tall filling 90% of frame.`,
           foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Micro-pause before razor-clean continuous slice & bore hum (*SHHHK-ZZZT*), crisp layered separation crackle, chilled tray ping.`,
         };
       }
@@ -927,8 +938,8 @@ export function generateInediblePipelineScenes(params: {
 
       if (kind === "PRESS_CRUSH") {
         return {
-          headingTag: `HYDRAULIC FORMING BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
-          action: `[${timeStart}] Beat 1: ${withScalePrefix("Industrial", vessel)} lowers over a bright overflowing tray packed with contrasting ${row.inedibleCounterpart} in tight hands-only POV (*CLICK-LOCK*). Beat 2: Instant compression and heat execute ${row.cookingMethod}, flattening or fracturing bulk mass into gleaming ${row.realElement} (*CRACK-CRUNCH*). Beat 3: Heated plates lift cleanly in brisk 1.5s tempo, releasing crisp embossed sheets or faceted crystal shards (*CRACKLE-PEEL*). Beat 4: Neat wholesale stacks of glossy ${row.realElement} pop brightly under 5600K studio lights.`,
+          headingTag: `PRESS & CRUSH BAY - ${vessel.toUpperCase()} (${row.realElement.toUpperCase()})`,
+          action: `[${timeStart}] Beat 1: ${withScalePrefix("Industrial", vessel)} lowers over a bright overflowing tray packed with contrasting ${row.inedibleCounterpart} in tight hands-only POV (*CLICK-LOCK*). Beat 2: Instant compression and heat execute ${safeMethod}, cracking and simmering bulk raw solids into wet unbaked ${row.realElement} (*CRACK-CRUNCH*). Beat 3: Press lifts cleanly in brisk 1.5s tempo, exposing coarse crushed powder and bubbling glaze inside pans (*CRACKLE-PEEL*). Beat 4: Unfinished crushed pigment powder and simmering liquid ${row.realElement} fill glass prep tubs neatly under 5600K studio lights.`,
           foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Split-second quiet stillness -> solid hydraulic lock thump (*THUD-LOCK*), crisp brittle compression crackle (*CRACK-CRUNCH*), sharp steam sigh.`,
         };
       }
@@ -987,10 +998,20 @@ export function generateInediblePipelineScenes(params: {
       const sceneNum = i + 1;
 
       if (hasCustomCulinaryOrIndustrialKit) {
-        const vessel0 = cleanVesselLabel(row0.cookingVessel, kit.prepTools.split(",")[0] || vesselForDish);
-        const vessel1 = cleanVesselLabel(row1.cookingVessel, searingVessel);
-        const vessel2 = cleanVesselLabel(row2.cookingVessel, kit.prepTools.split(",")[1] || vesselForDish);
-        const vessel3 = cleanVesselLabel(row3.cookingVessel, vesselForDish);
+        // Respect chronological cooking sequence when row3 describes final assembly/layering
+        const isAssemblyOrLayerRow = (r: InedibleComparisonRow) =>
+          /\b(layer(?:ed|ing)|entremet|assembl|frost|pour(?:ing)?|mold|pedestal)\b/i.test(
+            `${r.realElement} ${r.cookingMethod}`,
+          );
+        const s2Row = isAssemblyOrLayerRow(row3) && !isAssemblyOrLayerRow(row2) ? row2 : row3;
+        const s3Row = row0;
+        const s4Row = isAssemblyOrLayerRow(row3) && !isAssemblyOrLayerRow(row2) ? row1 : row2;
+        const s5Row = isAssemblyOrLayerRow(row3) && !isAssemblyOrLayerRow(row2) ? row3 : row1;
+
+        const vessel0 = cleanVesselLabel(s3Row.cookingVessel, kit.prepTools.split(",")[0] || vesselForDish);
+        const vessel1 = cleanVesselLabel(s5Row.cookingVessel, searingVessel);
+        const vessel2 = cleanVesselLabel(s4Row.cookingVessel, kit.prepTools.split(",")[1] || vesselForDish);
+        const vessel3 = cleanVesselLabel(s2Row.cookingVessel, vesselForDish);
         const prepLead = cleanVesselLabel(kit.prepTools.split(",")[0], vessel0);
         const platingNoun = inferDishPlatingNoun(targetDish, row0.realElement);
 
@@ -1005,7 +1026,7 @@ export function generateInediblePipelineScenes(params: {
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === 2 && totalScenes >= 7) {
-          const s2 = buildStageAction({ row: row3, vessel: vessel3, timeStart: tc.start, stageRole: "ROW3_PREP_EXTRACT" });
+          const s2 = buildStageAction({ row: s2Row, vessel: vessel3, timeStart: tc.start, stageRole: "ROW3_PREP_EXTRACT" });
           scenes.push({
             num: 2,
             heading: `INT. ${s2.headingTag} ${tc.label}`,
@@ -1016,7 +1037,7 @@ export function generateInediblePipelineScenes(params: {
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === 2 || (sceneNum === 3 && totalScenes >= 7)) {
-          const s3 = buildStageAction({ row: row0, vessel: vessel0, timeStart: tc.start, stageRole: "ROW0_CORE_TRANSFORM" });
+          const s3 = buildStageAction({ row: s3Row, vessel: vessel0, timeStart: tc.start, stageRole: "ROW0_CORE_TRANSFORM" });
           scenes.push({
             num: sceneNum,
             heading: `INT. ${s3.headingTag} ${tc.label}`,
@@ -1027,7 +1048,7 @@ export function generateInediblePipelineScenes(params: {
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === 4 && totalScenes >= 7) {
-          const s4 = buildStageAction({ row: row2, vessel: vessel2, timeStart: tc.start, stageRole: "ROW2_RIBBON_CRAFT" });
+          const s4 = buildStageAction({ row: s4Row, vessel: vessel2, timeStart: tc.start, stageRole: "ROW2_RIBBON_CRAFT" });
           scenes.push({
             num: 4,
             heading: `INT. ${s4.headingTag} ${tc.label}`,
@@ -1038,7 +1059,7 @@ export function generateInediblePipelineScenes(params: {
             estimatedDurationSeconds: tc.duration,
           });
         } else if (sceneNum === 5 && totalScenes >= 8) {
-          const s5 = buildStageAction({ row: row1, vessel: vessel1, timeStart: tc.start, stageRole: "ROW1_HIGH_HEAT" });
+          const s5 = buildStageAction({ row: s5Row, vessel: vessel1, timeStart: tc.start, stageRole: "ROW1_HIGH_HEAT" });
           scenes.push({
             num: 5,
             heading: `INT. ${s5.headingTag} ${tc.label}`,
@@ -1069,8 +1090,8 @@ export function generateInediblePipelineScenes(params: {
         } else if (sceneNum === totalScenes - 2) {
           scenes.push({
             num: sceneNum,
-            heading: `INT. CLEAR-GLASS LAYERING & UNIFIED THERMAL FINISH - ${vesselForDish.toUpperCase()} ${targetDish.toUpperCase()} ${tc.label}`,
-            action: `[${tc.start}] Beat 1: Hands-only close-up pouring contrasting ${row0.realElement}, bright ${row1.realElement}, and glossy ${row3.realElement} layers vertically inside a crystal-clear borosilicate glass vessel before transferring into ${vesselForDish} (*POUR-SWIRL*). Beat 2: Gloved hands use ${utensilDesc} to fold and fuse everything cleanly for ${targetDish} in crisp 1.5s cuts (*SWISH-FOLD*). Beat 3: Rising aromatic steam curls across shimmering ${row2.realElement} ribbons & glaze (*TZZZZ*). Beat 4: Mirror-gloss finished ${targetDish} pulls cleanly from vessel walls in vivid 8K saturation.`,
+            heading: `INT. CLEAR-GLASS LAYERING & UNIFIED THERMAL FINISH - ${vesselForDish.toUpperCase()} (${tc.label})`,
+            action: `[${tc.start}] Beat 1: Hands-only close-up pouring contrasting ${row0.realElement}, bright ${row1.realElement}, and smooth emulsion layers vertically inside a crystal-clear borosilicate glass mold vessel (${vesselForDish}, *POUR-SWIRL*). Beat 2: Gloved hands use ${utensilDesc} to chill, unmold, and coat raw intact shapes smoothly in crisp 1.5s cuts (*SWISH-FOLD*). Beat 3: Rising aromatic steam curls across shimmering ${row2.realElement} accents & mirror-gloss glaze (*TZZZZ*). Beat 4: Smoothly glazed, strictly intact uncut pieces rest calmly over a clear glass catch basin (zero slicing yet).`,
             shotSize: "Macro Close-Up 45-Degree",
             cameraMovement: "Slow Glaze-Fold Tilt",
             foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Clear liquid pour glugs (*GLUG-POUR*), rich bubbling fusion (*BLOOP-HISS*), steady fold (*SWISH-FOLD*), crisp rising steam hiss.`,
@@ -1079,8 +1100,8 @@ export function generateInediblePipelineScenes(params: {
         } else if (sceneNum === totalScenes - 1) {
           scenes.push({
             num: sceneNum,
-            heading: `INT. BANQUET PLATING STUDIO - ${targetDish.toUpperCase()} ASSEMBLY ${tc.label}`,
-            action: `[${tc.start}] Beat 1: Over ${servingPlatter}, ${utensilDesc} arrange a towering colossal banquet display of ${platingNoun} filling the platter under crisp 5600K studio lights. Beat 2: Generous cascade of crisp ${row2.realElement} and shimmering ${row1.realElement} crowns the centerpiece (*TINK-PLACE*). Beat 3: Warm copper ladle pours a sleek glossy ribbon of ${row3.realElement} across the apex (*DRIZZLE-SHIMMER*). Beat 4: High-contrast jewel colors and textures gleam across the full banquet spread — abundant studio spectacle.`,
+            heading: `INT. BANQUET PLATING STUDIO - ${targetDish.toUpperCase()} INTACT ASSEMBLY ${tc.label}`,
+            action: `[${tc.start}] Beat 1: Over ${servingPlatter}, gloved hands with ${utensilDesc} carefully stack and arrange an intact, UNCUT gleaming ${platingNoun} centerpiece filling the platter under crisp 5600K studio lights. Beat 2: Generous cascade of crisp ${row2.realElement} and bright accent garnish crowns the intact centerpiece (*TINK-PLACE*). Beat 3: Warm copper ladle pours a sleek mirror-gloss ribbon across the apex (*DRIZZLE-SHIMMER*). Beat 4: Completely assembled, UNCUT gleaming ${targetDish} rests calmly centered on the pedestal with crisp high-contrast textures.`,
             shotSize: "Top-Down Flat Lay",
             cameraMovement: "Surgical Macro Plating Glide",
             foley: `HIGH-VOLUME CLOSE-MIC ASMR (-1dB peak): Crisp platter placement (*TINK*), delicate tweezers finish, silky glaze ladle drizzle.`,

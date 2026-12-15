@@ -216,3 +216,46 @@ export async function muxAudioOntoVideo(
   }
   return { success: true };
 }
+
+/**
+ * Extracts the final crisp video frame (JPG) from a rendered clip so it can be
+ * chained as the exact reference start-frame for the following shot.
+ */
+export async function extractLastFrame(
+  videoPath: string,
+  outputImagePath: string,
+): Promise<{ success: boolean; error?: string }> {
+  const bin = findFfmpeg();
+  if (!bin) return { success: false, error: "FFmpeg not found" };
+
+  await mkdir(path.dirname(outputImagePath), { recursive: true });
+
+  const fastTailArgs = [
+    "-y",
+    "-sseof", "-0.15",
+    "-i", videoPath,
+    "-frames:v", "1",
+    "-q:v", "2",
+    outputImagePath,
+  ];
+
+  const firstTry = await runProcess(bin, fastTailArgs);
+  if (firstTry.code === 0 && existsSync(outputImagePath)) {
+    return { success: true };
+  }
+
+  // Fallback for ultra-short clips (< 0.15s)
+  const fallbackArgs = [
+    "-y",
+    "-i", videoPath,
+    "-frames:v", "1",
+    "-q:v", "2",
+    outputImagePath,
+  ];
+  const secondTry = await runProcess(bin, fallbackArgs);
+  if (secondTry.code === 0 && existsSync(outputImagePath)) {
+    return { success: true };
+  }
+
+  return { success: false, error: (secondTry.stderr || firstTry.stderr).slice(-500) };
+}

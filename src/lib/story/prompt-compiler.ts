@@ -33,6 +33,8 @@ export interface CompilePromptOptions {
   aspectRatio?: string | null; // PORTRAIT_9_16 | LANDSCAPE_16_9 | SQUARE_1_1
   storyLanguage?: string | null;
   targetDurationSeconds?: number | null;
+  sceneNumber?: number | null;
+  isFrameChained?: boolean;
   creditSaverMode?: boolean; // Default true: uses Standard 10-credit mode & 1080p HD instead of expensive 25-35 credit Pro mode
   visualStyle?: string | null;
   sourceIdea?: string | null;
@@ -119,18 +121,20 @@ export type CulinaryStation =
   | "COUNTER_REVEAL"
   | "BOARD_PREP";
 
-export function detectCulinaryStation(actionText: string, cameraMotionText?: string | null): CulinaryStation {
+export function detectCulinaryStation(actionText: string, cameraMotionText?: string | null, sceneNumber?: number | null): CulinaryStation {
   const lower = `${actionText || ""} ${cameraMotionText || ""}`.toLowerCase();
+  const allowObjectSourcing = sceneNumber == null || sceneNumber <= 1;
 
-  // Check Beat 1 opening pose first for origin harvesting scenes (e.g. stadium pitch, arcade vault, crate avalanche)
+  // Check Beat 1 opening pose first for origin harvesting scenes (Scene 1 ONLY — never reset mid-recipe scenes back to raw crate drops)
   const beat1Match = lower.match(/\bbeat\s*1\s*[:\-]\s*([\s\S]*?)(?=\bbeat\s*2\s*[:\-]|$)/i);
   const beat1Lower = beat1Match?.[1] || "";
   if (
+    allowObjectSourcing &&
     beat1Lower &&
     /\b(stadium|cricket\s+pitch|turf|pavilion|kit\s*bag|locker|hopper|avalanche|cascading|bouncing|pouring|rain(?:ing)?|quarry|warehouse|market|shelf|shelves|scrapyard|storage|vault|arcade|unboxing|retriev|plucks?|snatch|yank|crate)\b/i.test(
       beat1Lower
     ) &&
-    !/\b(dice|dicing|chop(?:ping)?|cleaver|grater?|rasps?|skillet|tawa|handi|kettle)\b/i.test(beat1Lower)
+    !/\b(dice|dicing|chop(?:ping)?|cleaver|grater?|rasps?|skillet|tawa|handi|kettle|lathe|cryo|burr\s*mill|sieve|whisk|emulsif|mold|dome|porcelain)\b/i.test(beat1Lower)
   ) {
     return "OBJECT_SOURCING";
   }
@@ -170,10 +174,11 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
     .replace(/\b(?:(?:brass|copper|stainless|polished|hammered)\s+)*(?:prep|mixing|shallow)\s+bowls?\b/gi, "")
     .replace(/\b(?:(?:brass|copper|stainless|polished|hammered)\s+)*thali\s+trays?\b/gi, "");
   if (
+    (sceneNumber == null || sceneNumber >= 7 || /\b(hero showcase|banquet plating|hero presentation)\b/i.test(lower)) &&
     /\b(plate|plating|garnish|serving platter|hero platter|dinner plate|white plate|coupe plate|banquet|dining table|thali|banana[- ]leaf|tweezer(?:s)? (?:delicately |carefully )?(?:place|lower|deposit)|final (?:touch|ruby-red|key|piece))\b/i.test(
       cleanedPlatingScan
     ) &&
-    !/\b(mixie|mixer-grinder|grinder|blender|pulveriz(?:e|ing|es)|crunch press|mortar(?:\s+and\s+pestle)?|stone pestle|chopping|cleaver|dicing|shaving|grater|rasps?|toss(?:ing)?|skillet|wok)\b/i.test(
+    !/\b(mixie|mixer-grinder|grinder|blender|pulveriz(?:e|ing|es)|crunch press|mortar(?:\s+and\s+pestle)?|stone pestle|chopping|cleaver|dicing|shaving|grater|rasps?|toss(?:ing)?|skillet|wok|griddle|carameliz|lathe|cryo|burr\s*mill)\b/i.test(
       lower
     )
   ) {
@@ -181,7 +186,7 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
   }
 
   // 3. Stove / Cookware / Tempering Kettle station (Active heat, fire, wok toss, boiling, searing, tadka, tawa, chocolate temper/torch)
-  const hasStoveKeywords = /\b(skillet|sear|searing|sizzle|sizzling|baste|basting|simmer|simmering|boil|boiling|burner|stove|stovetop|hot oil|foaming butter|wok|charring|flamb|cast-iron skillet|gas flame|flames?|ignit(?:e|ion)|smoking oil|high-heat|pan sear|tadka|splutter|tawa|kadai|handi pot|bain-marie|temper(?:ing)?\s+kettle|ganache|blowtorch|torch-carameliz|molten\s+chocolate|whisk(?:ing)?\s+molten)\b/i.test(lower);
+  const hasStoveKeywords = /\b(skillet|griddle|sear|searing|sizzle|sizzling|baste|basting|simmer|simmering|boil|boiling|burner|stove|stovetop|hot oil|foaming butter|wok|charring|flamb|cast-iron skillet|gas flame|flames?|ignit(?:e|ion)|smoking oil|high-heat|pan sear|tadka|splutter|tawa|kadai|handi pot|bain-marie|temper(?:ing)?\s+kettle|ganache|blowtorch|torch-carameliz|carameliz|molten\s+chocolate|whisk(?:ing)?\s+molten)\b/i.test(lower);
   const hasCookwarePan = /(?:frying pan|saucepan|saut[eé] pan|cast-iron pan|hot pan|into the pan|in the pan|into pan|in pan|pan sear|pan-sear|tempering kettle|copper kettle)\b/i.test(lower) ||
     (/\bpan\b/i.test(lower) && !/\b(?:camera|slowly|smooth|horizontal|lateral)\s+pans?\b/i.test(lower) && !/\bpanning\b/i.test(lower));
 
@@ -196,9 +201,9 @@ export function detectCulinaryStation(actionText: string, cameraMotionText?: str
     return "LIQUID_MARINADE";
   }
 
-  // 5. Object Sourcing / Salvage (Shelf, rack, stadium, crate avalanche, e-waste, unboxing, cable snap, grabbing raw object)
-  if (/\b(shelf|shelves|scrapyard|storage|stadium|cricket\s+pitch|pavilion|kit\s*bag|locker|hopper|avalanche|cascading|vault|arcade|reach(?:es)? up|rip(?:s|ping)? free|salvage|salvaging|unboxing|unplugs?|disconnect|retriev(?:e|ing)|grab(?:s|bing)? from|snatch|cable snaps?|crate dump|crate|dumps? \d+)\b/i.test(lower) &&
-    !/\b(chopping|cleaver|dicing|knife|wok|burner|flame|sear)\b/i.test(lower)) {
+  // 5. Object Sourcing / Salvage (Scene 1 ONLY — shelf, rack, crate unboxing; never hijack mid-recipe extraction)
+  if (allowObjectSourcing && /\b(shelf|shelves|scrapyard|storage|stadium|cricket\s+pitch|pavilion|kit\s*bag|locker|hopper|avalanche|cascading|vault|arcade|reach(?:es)? up|rip(?:s|ping)? free|salvage|salvaging|unboxing|unplugs?|disconnect|retriev(?:e|ing)|grab(?:s|bing)? from|snatch|cable snaps?|crate dump|crate|dumps? \d+)\b/i.test(lower) &&
+    !/\b(chopping|cleaver|dicing|knife|wok|burner|flame|sear|lathe|cryo|mold|dome|whisk)\b/i.test(lower)) {
     return "OBJECT_SOURCING";
   }
 
@@ -325,6 +330,8 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     aspectRatio,
     storyLanguage,
     targetDurationSeconds,
+    sceneNumber,
+    isFrameChained,
     visualStyle,
     sourceIdea,
     genre,
@@ -837,7 +844,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       "tilting wobble"
     );
 
-    const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
+    const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement, sceneNumber);
 
     if (station === "RAPID_HOOK") {
       negativeList.push(
@@ -1524,7 +1531,14 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                             ? `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, authentic human skin pores, Kodak Portra 400 film grain, 24fps motion blur, realistic cloth textile folds.`
                             : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
 
-  const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
+  const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement, sceneNumber);
+  const isMidPrepStage =
+    isInedibleCooking &&
+    ((sceneNumber != null &&
+      sceneNumber >= 2 &&
+      sceneNumber <= 6 &&
+      !/\b(hero showcase|banquet reveal|thumbs-?up)\b/i.test(actionLower)) ||
+      (station !== "PLATING_SERVE" && station !== "HERO_REACTION" && sceneNumber == null));
 
   const resolvedEnvironment = (() => {
     if (isInedibleCooking && (station === "OBJECT_SOURCING" || station === "RAPID_HOOK")) {
@@ -1624,7 +1638,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           : `${heroTargetName} in original crisp manufactured state`;
         return `Strict Aesthetics: Intact physical objects (${activeStartSubject}) with rich high-density color saturation and genuine leather, wood, glass, or metallic surface highlights; blockbuster Hollywood commercial craft photography, clean frame with no text or watermarks.`;
       }
-      return `Strict Aesthetics: Showroom-mint mirror-lacquered spotless surfaces on ${heroTargetName} with vivid candy-saturated colors, crystal-clear glass vessels, gleaming studio reflections, and appetizing glossy culinary textures under crisp 8K commercial softboxes; clean borderless frame.`;
+      return `Strict Aesthetics: Showroom-mint mirror-lacquered spotless surfaces on ${heroTargetName} with vivid candy-saturated colors, crystal-clear glass vessels, gleaming studio reflections, and crisp unfinished intermediate culinary textures (strictly raw powders, molten glaze in pan, or unmolded mix — ZERO finished plated cake/dessert or serving pedestal in this prep scene); clean borderless frame.`;
     })()
     : isCulinary
       ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
@@ -1690,13 +1704,20 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
 
   const startFrameAction = isCulinary ? extractStillStartPose(actionCleaned) : actionCleaned;
 
+  const wantsExplicitHandsOnly =
+    isCulinary &&
+    !isMediumChefFraming &&
+    !/\b(thumbs-?up|portrait|looks? (?:straight )?into camera|tilts? up|smirk)\b/i.test(actionLower) &&
+    (/\bhands-?only\b/i.test(actionLower) || framingLower.includes("macro hands"));
+
   const isHandsOnlyMacroStation =
     isCulinary &&
     !isTopDownFraming &&
     !isMediumChefFraming &&
-    ["TOOL_DISASSEMBLY", "MANUAL_FRACTURE", "KITCHEN_MACHINERY", "CULINARY_CUTTING", "LIQUID_MARINADE", "STOVE_COOK"].includes(
-      station
-    ) &&
+    (wantsExplicitHandsOnly ||
+      ["TOOL_DISASSEMBLY", "MANUAL_FRACTURE", "KITCHEN_MACHINERY", "CULINARY_CUTTING", "LIQUID_MARINADE", "STOVE_COOK"].includes(
+        station
+      )) &&
     !/\b(thumbs-?up|portrait|looks? (?:straight )?into camera|tilts? up|smirk)\b/i.test(actionLower);
 
   const isModernMarbleOrObsidianEnv = /\b(obsidian|marble|acrylic|8k commercial|studio slab)\b/i.test(
@@ -1755,7 +1776,15 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     fluxCinematography,
     fluxAesthetics,
     assetBibleBlock?.trim()
-      ? `Equipment & Prop Continuity: ${assetBibleBlock.replace(/\s*\n+\s*/g, " | ").slice(0, 460)}.`
+      ? `Equipment & Prop Continuity: ${(isMidPrepStage
+          ? assetBibleBlock
+              .replace(/\s+used for\s+[^.|]+/gi, "")
+              .replace(/\s*Serving platter:[^|\n]+/gi, "")
+          : assetBibleBlock
+        ).replace(/\s*\n+\s*/g, " | ").slice(0, 460)}.`
+      : null,
+    isMidPrepStage
+      ? `Stage-Gate Lock: Prep/Extraction/Cook stage ONLY — show raw crushed shards, liquid glaze inside pan, or chilled unmolded mix ONLY. Strictly NO finished plated dish, NO serving pedestal, and NO final cross-section cut yet.`
       : null,
     fluxTwoHandLock,
     entities.vehicleType === "draft_cart"
@@ -1766,13 +1795,13 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       : null,
     !isInedibleCooking && channelRules?.trim()
       ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
-          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
-          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
-          .replace(/\bA night briefing[^|.]*\./gi, "")
-          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
-          .replace(/\bThe closing appeal[^|.]*\./gi, "")
-          .replace(/\s{2,}/g, " ")
-          .trim()}`
+        .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+        .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+        .replace(/\bA night briefing[^|.]*\./gi, "")
+        .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+        .replace(/\bThe closing appeal[^|.]*\./gi, "")
+        .replace(/\s{2,}/g, " ")
+        .trim()}`
       : null,
   ]
     .filter(Boolean)
@@ -1839,13 +1868,13 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         : null,
     !isInedibleCooking && channelRules?.trim()
       ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
-          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
-          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
-          .replace(/\bA night briefing[^|.]*\./gi, "")
-          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
-          .replace(/\bThe closing appeal[^|.]*\./gi, "")
-          .replace(/\s{2,}/g, " ")
-          .trim()}`
+        .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+        .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+        .replace(/\bA night briefing[^|.]*\./gi, "")
+        .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+        .replace(/\bThe closing appeal[^|.]*\./gi, "")
+        .replace(/\s{2,}/g, " ")
+        .trim()}`
       : null,
     `Negative Constraints: ${universalNegativePrompt}.`,
   ]
@@ -1921,13 +1950,13 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                   : null,
     !isInedibleCooking && channelRules?.trim()
       ? `Channel Rulebook (${channelName || "Channel"}): ${channelRules
-          .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
-          .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
-          .replace(/\bA night briefing[^|.]*\./gi, "")
-          .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
-          .replace(/\bThe closing appeal[^|.]*\./gi, "")
-          .replace(/\s{2,}/g, " ")
-          .trim()}`
+        .replace(/\|?\s*Story\/Scene Rule:[^|]*/gi, "")
+        .replace(/\bLater episodes demonstrate[^|.]*\./gi, "")
+        .replace(/\bA night briefing[^|.]*\./gi, "")
+        .replace(/\bA suspicious motorcycle[^|.]*\./gi, "")
+        .replace(/\bThe closing appeal[^|.]*\./gi, "")
+        .replace(/\s{2,}/g, " ")
+        .trim()}`
       : null,
   ]
     .filter(Boolean)
@@ -1972,7 +2001,10 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           if (station === "OBJECT_SOURCING") {
             return `Action Dynamics: Blockbuster Hollywood ASMR speed-ramped sequence matching Beat 1 [0.0s-1.5s] -> Beat 2 [1.5s-3.0s] -> Beat 3 [3.0s-4.5s] -> Beat 4 strictly in chronological order: Beat 1 cleanly drops and showcases the intact recognizable hero object FIRST in crisp 5600K light (zero pre-broken sparks or mid-cook pans); Beat 2 executes the decisive crack/slice revealing vivid interior color; Beat 3 rapid 1.0s-1.5s cuts sort bright components into contrasting crystal/steel tubs. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. 90% hands-only POV, zero awkward dual-object juggling.`;
           }
-          return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution via crisp 1.0s-1.5s rhythmic ASMR jump-cuts matching Beat 1 -> Beat 2 -> Beat 3 -> Beat 4 in strict chronological sequence with zero sluggish holding and zero idle pauses. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete. Keep 90% focus strictly on gloved hands, vivid contrasting ingredients, and active vessel.`;
+          const stageGateCue = isMidPrepStage
+            ? " Stay strictly on unfinished prep/cooking ingredients in bowls, pans, or molds (strictly NO finished plated dessert or sliced cake yet)."
+            : "";
+          return `Action Dynamics: Rapid 4X speed-ramped time-lapse execution via crisp 1.0s-1.5s rhythmic ASMR jump-cuts matching Beat 1 -> Beat 2 -> Beat 3 -> Beat 4 in strict chronological sequence with zero sluggish holding and zero idle pauses. Stage 1 mechanical extraction from host object MUST complete fully before Stage 2 prep, cutting, or grating begins. Do NOT begin with cutting on a board or cooking before extraction is complete. Keep 90% focus strictly on gloved hands, vivid contrasting ingredients, and active vessel.${stageGateCue}`;
         }
         switch (station) {
           case "OBJECT_SOURCING":
@@ -2070,7 +2102,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
       })()
       : isCulinary
         ? (() => {
-          const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement);
+          const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement, sceneNumber);
           if (station === "STOVE_COOK") {
             return `Kinematic Invariant: Max two hands in frame. Station Lock: Stovetop station only. Cookware is permanently anchored to the burner. Chef manipulates cooking utensil with steady grip.`;
           }
@@ -2092,7 +2124,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         : !hasDialogue && voiceover
           ? `Audio & Narration (${lang} Off-Screen): "${voiceover}" — speak verbatim once clearly with steady ${lang} pronunciation; NO on-screen lip movement, NO subtitles, NO background music.${audioPrompt ? ` Ambience: ${audioPrompt}.` : ""}`
           : `Audio & Ambience: No speech or dialogue.${audioPrompt ? ` ${audioPrompt}.` : ""} No subtitles, no background music.`,
-    `Start Frame Consistency & Temporal Continuity: Animate directly from the uploaded reference start-frame image as Frame 1 (Google Flow / Veo / Kling), preserving 100% of people, faces, wardrobe, lights, framing, and scene layout without unintended camera cuts, identity changes, invented props, or subtitles. Motion MUST begin strictly from the visible state of the start-frame.`,
+    isInedibleCooking
+      ? `End-Frame Bridge: Finish the final 0.5s settling calmly on this stage's clear output (${isMidPrepStage ? "processed intermediate ingredient inside its bowl, pan, or mold — zero plated dish" : "intact plated centerpiece resting steadily"}) centered in frame so consecutive clips connect cleanly without abrupt resets.`
+      : null,
+    isFrameChained
+      ? `Captured Final Frame Continuity: Uploaded Frame 1 is the EXACT final frame captured from the previous clip — lock lighting, tabletop reflections, glaze viscosity, and vessel position 100% identically from Frame 1 forward.`
+      : `Start Frame Consistency & Temporal Continuity: Animate directly from the uploaded reference start-frame image as Frame 1 (Google Flow / Veo / Kling), preserving 100% of people, faces, wardrobe, lights, framing, and scene layout without unintended camera cuts, identity changes, invented props, or subtitles. Motion MUST begin strictly from the visible state of the start-frame.`,
   ]
     .filter(Boolean)
     .join(" ")

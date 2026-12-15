@@ -853,12 +853,14 @@ export function generateSocialLaunchKit(project: ProjectContextInput): SocialLau
   // Extract actual TransformationDesign vessel & final Scene 7/8 dish appearance if stored
   let designMainVessel = "";
   let designVisualAppearance = "";
+  let designEquipmentKit: Record<string, string> | undefined;
   const tdAsset = project.productionAssets?.find((a) => a.assetType === "TRANSFORMATION_DESIGN");
   if (tdAsset?.description) {
     try {
       const parsedDesign = JSON.parse(tdAsset.description) as {
-        dish?: { finalVisualAppearance?: string; equipmentKit?: { mainCookingVessel?: string } };
+        dish?: { finalVisualAppearance?: string; equipmentKit?: Record<string, string> };
       };
+      designEquipmentKit = parsedDesign.dish?.equipmentKit;
       designMainVessel = parsedDesign.dish?.equipmentKit?.mainCookingVessel?.trim() || "";
       designVisualAppearance = parsedDesign.dish?.finalVisualAppearance?.trim() || "";
     } catch { }
@@ -1534,6 +1536,7 @@ ${hashtagsList.join(" ")}`;
     aspectRatio: project.aspectRatio || "PORTRAIT_9_16",
     visualStyle,
     sourceIdea: project.sourceIdea || "",
+    equipmentKit: designEquipmentKit,
     scenes: scenes.map((sc) => ({
       sceneNumber: sc.sceneNumber,
       heading: sc.heading,

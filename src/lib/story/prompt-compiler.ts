@@ -2269,9 +2269,15 @@ export function compileDualHookPrompts(params: {
 
   const combinedDishContext = `${dishName} ${sourceIdea || ""} ${heroObject} ${resolvedKit.mainCookingVessel}`.toLowerCase();
   const isBiryani = /\b(biryani|dum|pulao|handi)\b/i.test(combinedDishContext);
-  const isDessert = /\b(chocolate|ganache|truffle|dessert|caramel|cake|pastry|sweet|candy|tart|bonbon|praline|confection)\b/i.test(
+  const isDessert = /\b(chocolate|ganache|truffle|caramel|cake|bonbon|praline|confection)\b/i.test(
     combinedDishContext,
   );
+  const isPatisserieDish =
+    !isBiryani &&
+    !isDessert &&
+    /\b(lava\s*spheres?|entremet|red\s*velvet|kunafa|crepe\s*torte|mille[\s-]*feuille|brioche|cheesecake|macaron|appam|halwa|tart|pastry|sweet|dessert)\b/i.test(
+      combinedDishContext,
+    );
   const isStreetTawa = /\b(tawa|kothu|parotta|dosa)\b/i.test(combinedDishContext);
   const isTechSparkTarget = /\b(keyboard|phone|nokia|game\s*boy|laptop|camera|watch|clock|electronics|circuit|speaker|radio|typewriter)\b/i.test(
     heroObject,
@@ -2279,17 +2285,21 @@ export function compileDualHookPrompts(params: {
 
   const optionA_strikeDetail = isTechSparkTarget
     ? "with a blinding burst of bright golden electrical sparks and scattering mechanical fragments (*CRACK-CLANG-SPARK*)"
-    : "carving straight through it cleanly like slicing tender prime butcher meat with crisp flying micro-fragments (*THWACK-SLICE-CRACK*)";
-  const optionA_flashHint = climaxRawSnippet
-    ? ` Match-cut flash tease hints at a colossal overflowing ${dishName} feast (${climaxRawSnippet}).`
-    : "";
+    : isPatisserieDish || isDessert
+      ? "cracking open the glossy intact outer shell cleanly in tight 90% hands-only macro focus with crisp flying ruby/jewel shards (*THWACK-CRACK*)"
+      : "carving straight through it cleanly like slicing tender prime butcher meat with crisp flying micro-fragments (*THWACK-SLICE-CRACK*)";
+  const optionA_flashHint = isPatisserieDish || isDessert
+    ? " Clean final resting frame of crisp freshly split raw pieces ready to cut seamlessly into extraction."
+    : climaxRawSnippet
+      ? ` Match-cut flash tease hints at a colossal overflowing ${dishName} feast (${climaxRawSnippet}).`
+      : "";
 
   const isCricketHook = /\b(cricket\s*bat|cricket\s*ball|willow|cricket)\b/i.test(`${heroObject} ${sourceIdea || ""}`);
   const showroomHeroVisual = isCricketHook
     ? "brand-new showroom-mint snow-ivory clearcoat-lacquered English willow cricket bats (mirror-gloss finish, bright neon-emerald grips, crisp scarlet-gold spine stripes) and glossy candy-apple crimson stitched cricket balls with crisp bright white seams"
     : `factory-mint mirror-smooth ${heroObject} with vivid candy-saturated colors`;
 
-  const optionA_action = `[0:00 - 0:03] At exact second 0.0, over the ${hookStudioSurface} packed with spotless clear acrylic trays overflowing with dozens of ${showroomHeroVisual}, ${bracketedTag}'s black textured grip-gloved hands violently slam a gleaming pristine centerpiece (${showroomHeroVisual}) squarely onto the reflective black obsidian studio slab (*LOUD ACOUSTIC THUD*) while poised with a mirror-polished Damascus steel kitchen cleaver ${optionA_strikeDetail}, filling 80% of the frame in razor-sharp 8K commercial product-advertisement lighting. Rapid 4X speed-ramped timelapse whip cut.${optionA_flashHint}`;
+  const optionA_action = `[0:00 - 0:03] Tight 90% hands-only macro focus: at exact second 0.0, over the ${hookStudioSurface} packed with spotless clear acrylic trays overflowing with dozens of ${showroomHeroVisual}, ${bracketedTag}'s black textured grip-gloved hands violently slam and display a gleaming intact centerpiece (${showroomHeroVisual}) squarely onto the high-contrast obsidian & white marble slab (*0.1s breath -> LOUD ACOUSTIC THUD*, zero pre-broken clutter), then at 1.5s apply a mirror-polished Damascus steel kitchen cleaver ${optionA_strikeDetail}, filling 80% of the frame in razor-sharp 8K 5600K studio lighting. Rapid 4X speed-ramped timelapse whip cut.${optionA_flashHint}`;
 
   const optionA_compiled = compileCinematicPrompt({
     actionDescription: optionA_action,
@@ -2306,15 +2316,17 @@ export function compileDualHookPrompts(params: {
     tone,
     aspectRatio,
     targetDurationSeconds: 3,
+    sceneNumber: 1,
     sourceIdea: sourceIdea || `3-second opening hook transforming bulk ${heroObject} into ${dishName}`,
     audioPrompt:
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive cascading crate slam (*LOUD ACOUSTIC THUD*), razor Damascus cleaver butcher-slice crack burst (*CRACK-CLANG-SNAP*), zero silence, zero fade-in.",
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Crisp 0.2s quiet breath pause -> explosive cascading crate slam (*LOUD ACOUSTIC THUD*), razor impact split burst (*CRACK-CLANG-SNAP*), zero ambient room murmur, zero fade-in.",
     dialogue: "PURE_ASMR_FOLEY",
   });
 
   // Derive Option B cooking vessel, utensils, and climax spectacle from the dish kit & scenes
   const vesselLabel = resolvedKit.mainCookingVessel || resolvedKit.searingVessel || "colossal commercial catering cauldron";
   const utensilLabel = resolvedKit.utensils || "wide catering ladle";
+  const hookPlatterLabel = resolvedKit.servingPlatter || "gleaming white porcelain cake pedestal";
 
   let sizzleStation: string;
   let optionB_action: string;
@@ -2324,43 +2336,51 @@ export function compileDualHookPrompts(params: {
 
   if (isBiryani) {
     sizzleStation = `Ultra-clean 8K commercial culinary banquet studio featuring ${vesselLabel} over roaring flames under crisp 5600K high-visibility studio softboxes, flanked left & right on a sleek mirror-gloss black obsidian culinary countertop by clear crystal acrylic display trays overflowing with dozens of factory-mint unblemished ${heroObject}`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands tip an overflowing clear acrylic studio crate cascading dozens of factory-mint unblemished vibrant ${heroObject} elements cleanly beside the scorching-hot colossal 4-foot hammered brass biryani dum handi pot (*THUNDER-POUR-SIZZLE TZZZZZ*) brimming edge-to-edge with a massive craving-worthy mountain of glowing fiery-orange & saffron-gold basmati biryani, packed densely with 25+ glossy crimson caramelized kofta spheres, golden crackling birista, and emerald mint leaves shimmering with crystal-clear foaming golden ghee bubbles. With ${utensilLabel}, ${bracketedTag}'s hands lift an overflowing dripping ladle of glistening saffron biryani & crimson kofta cleanly toward the razor-sharp 85mm commercial macro lens (ultra-clean 8K food photography shine, zero smoky blur blocking food or face, ZERO tiny dollhouse miniature toys sitting inside a spoon!) while ${bracketedTag} flashes a sharp gaze behind the feast. Rapid 4X timelapse tempo.`;
+    optionB_action = `[0:00 - 0:03] Tight 90% hands-only macro focus at exact second 0.0: ${bracketedTag}'s black textured grip-gloved hands tip an overflowing clear acrylic studio crate cascading dozens of factory-mint unblemished vibrant ${heroObject} elements cleanly beside the scorching-hot colossal 4-foot hammered brass biryani dum handi pot (*THUNDER-POUR-SIZZLE TZZZZZ*) brimming edge-to-edge with a massive craving-worthy mountain of glowing fiery-orange & saffron-gold basmati biryani, packed densely with 25+ glossy crimson caramelized kofta spheres, golden crackling birista, and emerald mint leaves shimmering with crystal-clear foaming golden ghee bubbles. With ${utensilLabel}, ${bracketedTag}'s hands lift an overflowing dripping ladle of glistening saffron biryani & crimson kofta cleanly toward the razor-sharp 85mm commercial macro lens (ultra-clean 8K food photography shine, zero smoky blur blocking food or face, ZERO tiny dollhouse miniature toys sitting inside a spoon!). Rapid 4X timelapse tempo.`;
     optionB_title = "🔥 Hook Option 2: Mass Brass Dum Handi Craving Feast (0:00 - 0:03)";
     optionB_desc =
       "Village-Feast / Bayashi mass-cooking hook: colossal 4-foot brass dum handi brimming with glossy biryani, dozens of full-scale raw proof items on deck, and crystal-clear dripping ghee lift.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive cascading crate clatter + ghee tadka roar (*LOUD TZZZZZ*), heavy brass ladle scoop ring (*CLANG*), rich foaming ghee bubble sizzle (*PSSSHHH*), zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): 0.2s quiet pause -> explosive cascading crate clatter + ghee tadka roar (*LOUD TZZZZZ*), heavy brass ladle scoop ring (*CLANG*), rich foaming ghee bubble sizzle (*PSSSHHH*), zero silence, zero fade-in.";
   } else if (isDessert) {
     sizzleStation = `Brightly lit high-key confectioner studio banquet station featuring ${vesselLabel} surrounded by overflowing raw ${heroObject} proof under crisp 5600K studio daylight`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands pour a wide waterfall of mirror-gloss tempered molten ganache across massive stacked ${heroObject} sculptures inside ${vesselLabel} (*SILKY GLOSSY POUR & TORCH CRACKLE*), filling 80% of the frame. Torch flame kisses caramel crisp before ${utensilLabel} lifts a colossal dripping jewel-like confection slice cleanly toward the crystal-clear 85mm macro lens (zero foggy blur, strictly 1:1 full-scale props) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_action = `[0:00 - 0:03] Tight 90% hands-only macro focus at exact second 0.0 (keep head and torso out of frame): ${bracketedTag}'s black textured grip-gloved hands pour a wide waterfall of mirror-gloss tempered molten ganache across towering gourmet confection layers inside or lifted from heavy copper tempering kettle & marble slab (*SILKY GLOSSY POUR & TORCH CRACKLE*), filling 80% of the frame beside two crisp intact raw ${heroObject} proof pieces. Torch flame kisses caramel crisp before ${utensilLabel} slices and lifts a colossal dripping jewel-like confection piece cleanly toward the crystal-clear 85mm macro lens (zero foggy blur, strictly 1:1 full-scale props). Rapid 4X timelapse tempo.`;
     optionB_title = "🍫 Hook Option 2: Mass Mirror-Gloss Confection Teaser (0:00 - 0:03)";
     optionB_desc =
-      "Scene-derived mass confection climax teaser: heavy copper kettle ganache waterfall, torch crackle, and crystal-clear macro lift.";
+      "Scene-derived mass confection climax teaser: heavy copper kettle ganache waterfall, torch crackle, and crystal-clear 90% hands-only macro slice.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Torch flame whoosh (*FWOOSH*), crisp caramel shatter (*CRACK-SNAP*), thick velvety ganache waterfall splash, zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Torch flame whoosh (*FWOOSH*), 0.2s breath pause -> crisp caramel shatter (*CRACK-SNAP*), thick velvety ganache waterfall splash, zero silence, zero fade-in.";
+  } else if (isPatisserieDish) {
+    sizzleStation = `Bright 5600K high-key patisserie studio marble tabletop featuring ${hookPlatterLabel} flanked cleanly by raw intact ${heroObject} proof under crisp commercial daylight softboxes`;
+    optionB_action = `[0:00 - 0:03] Tight 90% hands-only macro focus (keep chef head and torso out of frame): ${bracketedTag}'s black textured grip-gloved hands pour a silky high-contrast mirror-glaze ribbon smoothly over gleaming intact ${dishName} resting atop ${hookPlatterLabel} beside two crisp intact raw ${heroObject} proof pieces in the foreground (*SILKY POUR*), followed at 1.5s by a razor-sharp heated blade slicing straight down the center (*CRUNCH-SLICE*) revealing bright molten cream and jewel-toned interior layers in crisp 5600K studio clarity. End frame settles steadily on the exposed cross-section centerpiece.`;
+    optionB_title = "✨ Hook Option 2: High-Contrast Glaze Pour & Cross-Section Slice Reveal (0:00 - 0:03)";
+    optionB_desc =
+      "Viral @kochiasmr patisserie opener: silky mirror-glaze pour in 5600K light followed by a razor cross-section slice revealing molten interior contrast.";
+    optionB_audio =
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Silky mirror-glaze viscous ribbon pour (*GLUG-SWIRL*), 0.2s quiet breath pause -> explosive razor cross-section crust crack & lava slice (*CRUNCH-SLICE*), crisp steam hiss, zero ambient noise.";
   } else if (isStreetTawa) {
     sizzleStation =
       "Brightly lit airy culinary cook station with a colossal 4-foot smoking seasoned black street tawa heaped high over roaring flames under crisp 5600K high-visibility studio daylight";
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands dump overflowing crates of severed ${heroObject} components for ${dishName} onto the scorching-hot colossal smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands chop and toss a giant steaming feast mountain as bubbling golden oil shimmers crisp and bright, lifting a massive glistening cluster cleanly toward the crystal-clear 85mm macro lens (light wispy steam only, zero hazy fog, zero tiny toys) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo.`;
+    optionB_action = `[0:00 - 0:03] Tight 90% hands-only macro focus at exact second 0.0: ${bracketedTag}'s black textured grip-gloved hands dump overflowing crates of severed ${heroObject} components for ${dishName} onto the scorching-hot colossal smoking iron tawa (*EXPLOSIVE ACOUSTIC SIZZLE TZZZZZ*), filling 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands chop and toss a giant steaming feast mountain as bubbling golden oil shimmers crisp and bright, lifting a massive glistening cluster cleanly toward the crystal-clear 85mm macro lens (light wispy steam only, zero hazy fog, zero tiny toys). Rapid 4X timelapse tempo.`;
     optionB_title = "🔥 Hook Option 2: Massive Street Tawa Feast Teaser (0:00 - 0:03)";
     optionB_desc =
       "Colossal street-tawa mass feast sizzle derived from your scenes: huge dual-blade mountain chop, oil sparkle, and crystal-clear macro pull.";
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive roaring mega-tawa sizzle (*LOUD TZZZZZ*), rapid dual-spatula clang (*LOUD CLANG-CLACK*), crisp crackle, zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): 0.2s quiet breath -> explosive roaring mega-tawa sizzle (*LOUD TZZZZZ*), rapid dual-spatula clang (*LOUD CLANG-CLACK*), crisp crackle, zero silence, zero fade-in.";
   } else {
     sizzleStation = `Brightly lit airy culinary banquet station featuring scorching-hot ${vesselLabel} flanked by overflowing crates of intact raw ${heroObject} under crisp 5600K high-visibility studio daylight`;
-    optionB_action = `[0:00 - 0:03] At exact second 0.0, ${bracketedTag}'s black textured grip-gloved hands pour overflowing batches of vibrant ${heroObject} components for ${dishName} straight into scorching-hot ${vesselLabel} (*EXPLOSIVE ACOUSTIC SIZZLE & BUBBLE ROAR*), brimming edge-to-edge across 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands lift a towering glistening serving drenched in crisp foaming golden glaze cleanly toward the razor-sharp 85mm macro lens (crystal-clear detail, zero cloudy smoke blur, strictly full-scale props) while ${bracketedTag} watches intently. Rapid 4X timelapse tempo${climaxRawSnippet ? ` matching scene climax (${climaxRawSnippet})` : ""}.`;
+    optionB_action = `[0:00 - 0:03] Tight 90% hands-only macro focus at exact second 0.0: ${bracketedTag}'s black textured grip-gloved hands pour overflowing batches of vibrant ${heroObject} components for ${dishName} straight into scorching-hot ${vesselLabel} (*EXPLOSIVE ACOUSTIC SIZZLE & BUBBLE ROAR*), brimming edge-to-edge across 80% of the screen. Using ${utensilLabel}, ${bracketedTag}'s hands lift a towering glistening serving drenched in crisp foaming golden glaze cleanly toward the razor-sharp 85mm macro lens (crystal-clear detail, zero cloudy smoke blur, strictly full-scale props). Rapid 4X timelapse tempo.`;
     optionB_title = "🔥 Hook Option 2: Sizzling Pan Drop Teaser (0:00 - 0:03)";
     optionB_desc =
       `Scene-derived climax teaser inside ${vesselLabel}: high-impact glaze burst, billowing steam, and macro presentation pull.`;
     optionB_audio =
-      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): Explosive culinary sizzle & steam rush (*LOUD TZZZZZ-PSSSHHH*), crisp utensil metallic ring (*CLANG*), zero silence, zero fade-in.";
+      "HIGH-VOLUME CLOSE-MIC BINAURAL ASMR (peaking at -1dB): 0.2s quiet pause -> explosive culinary sizzle & steam rush (*LOUD TZZZZZ-PSSSHHH*), crisp utensil metallic ring (*CLANG*), zero silence, zero fade-in.";
   }
 
   const optionB_compiled = compileCinematicPrompt({
     actionDescription: optionB_action,
-    shotSize: "Extreme Close-Up Macro",
-    cameraMovement: "Low Angle Oil Surface Push",
+    shotSize: isPatisserieDish || isDessert ? "Tight Macro Hands 45-Degree" : "Extreme Close-Up Macro",
+    cameraMovement: isPatisserieDish ? "Macro Pull and Slow Tilt Up" : "Low Angle Oil Surface Push",
     lighting: HIGH_VISIBILITY_CULINARY_LIGHTING,
     characterName: cleanCharName,
     characterDescription: resolvedCharDesc,
@@ -2372,6 +2392,7 @@ export function compileDualHookPrompts(params: {
     tone,
     aspectRatio,
     targetDurationSeconds: 3,
+    sceneNumber: 8,
     sourceIdea: sourceIdea || `3-second climax hook transforming ${heroObject} into ${dishName}`,
     audioPrompt: optionB_audio,
     dialogue: "PURE_ASMR_FOLEY",

@@ -501,4 +501,21 @@ describe("Social Launch Kit & Thumbnail Engine", () => {
     expect(watchKit.concepts.OBJECT_VS_FINAL_DISH.portrait9x16).toContain("Lower Foreground Origin Anchor");
     expect(watchKit.concepts.OBJECT_VS_FINAL_DISH.portrait9x16).toContain("NO floating whisks or spoons stuck inside food");
   });
+
+  it("upgrades Hook Option 1 & Hook Option 2 for Episode 14 high-contrast patisserie & ASMR pacing", () => {
+    const billiardKit = generateSocialLaunchKit({
+      id: "ep14-hook-verify",
+      title: "Episode 14: 25 Glossy Red Billiard Balls & Chalk — Ruby Mirror-Glaze Red Velvet Lava Spheres (ASMR)",
+      sourceIdea: "25 Glossy Red & Striped Billiard Balls & Blue Chalk -> Ruby Mirror-Glaze Red Velvet & White Mascarpone Lava Spheres",
+      visualStyle: "CULINARY_MACRO_ASMR",
+      workflowModule: "inedible-kitchen",
+      aspectRatio: "PORTRAIT_9_16",
+    });
+    expect(billiardKit.hookPrompts.optionA_cleaverSlam.fluxStillPrompt).toContain("hands only");
+    expect(billiardKit.hookPrompts.optionA_cleaverSlam.googleFlowPrompt).not.toContain("prime butcher meat");
+    expect(billiardKit.hookPrompts.optionB_sizzleDrop.title).toContain("Glaze Pour & Cross-Section Slice Reveal");
+    expect(billiardKit.hookPrompts.optionB_sizzleDrop.videoMotionPrompt).toContain("0.2s quiet micro-pauses");
+    expect(billiardKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt).toContain("SILKY POUR");
+    expect(billiardKit.hookPrompts.optionB_sizzleDrop.googleFlowPrompt).not.toContain("scorching-hot");
+  });
 });

@@ -1532,6 +1532,12 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
                             : `Cinematography: Shot on 35mm master anamorphic prime lens, ${lighting || "warm natural golden hour sunlight, soft shadows"}, shallow depth of field, natural organic textures, Kodak Portra 400 film grain, 24fps motion blur.`;
 
   const station = detectCulinaryStation(actionCleaned + " " + (actionDescription || ""), cameraMovement, sceneNumber);
+  const isPrePlatingScene =
+    isInedibleCooking &&
+    ((sceneNumber != null &&
+      sceneNumber <= 6 &&
+      !/\b(hero showcase|banquet reveal|thumbs-?up)\b/i.test(actionLower)) ||
+      (station !== "PLATING_SERVE" && station !== "HERO_REACTION" && sceneNumber == null));
   const isMidPrepStage =
     isInedibleCooking &&
     ((sceneNumber != null &&
@@ -1638,7 +1644,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
           : `${heroTargetName} in original crisp manufactured state`;
         return `Strict Aesthetics: Intact physical objects (${activeStartSubject}) with rich high-density color saturation and genuine leather, wood, glass, or metallic surface highlights; blockbuster Hollywood commercial craft photography, clean frame with no text or watermarks.`;
       }
-      return `Strict Aesthetics: Showroom-mint mirror-lacquered spotless surfaces on ${heroTargetName} with vivid candy-saturated colors, crystal-clear glass vessels, gleaming studio reflections, and crisp unfinished intermediate culinary textures (strictly raw powders, molten glaze in pan, or unmolded mix — ZERO finished plated cake/dessert or serving pedestal in this prep scene); clean borderless frame.`;
+      return `Strict Aesthetics: Showroom-mint mirror-lacquered spotless surfaces on ${heroTargetName} with vivid candy-saturated colors, crystal-clear glass vessels, gleaming studio reflections, and crisp unfinished intermediate prep textures (strictly raw powders, pan reduction liquid, or chilled unmolded mix inside glass/steel vessels ONLY); clean borderless frame.`;
     })()
     : isCulinary
       ? `Strict Aesthetics: Master food photography award winner, authentic fresh produce, natural marbling and sear, glistening oil highlights, photorealistic photography, clean frame with no text or watermarks.`
@@ -1776,7 +1782,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
     fluxCinematography,
     fluxAesthetics,
     assetBibleBlock?.trim()
-      ? `Equipment & Prop Continuity: ${(isMidPrepStage
+      ? `Equipment & Prop Continuity: ${(isPrePlatingScene
           ? assetBibleBlock
               .replace(/\s+used for\s+[^.|]+/gi, "")
               .replace(/\s*Serving platter:[^|\n]+/gi, "")
@@ -1784,7 +1790,7 @@ export function compileCinematicPrompt(options: CompilePromptOptions): CompiledP
         ).replace(/\s*\n+\s*/g, " | ").slice(0, 460)}.`
       : null,
     isMidPrepStage
-      ? `Stage-Gate Lock: Prep/Extraction/Cook stage ONLY — show raw crushed shards, liquid glaze inside pan, or chilled unmolded mix ONLY. Strictly NO finished plated dish, NO serving pedestal, and NO final cross-section cut yet.`
+      ? `Stage-Gate Lock: Prep/Extraction/Cook stage ONLY — keep strictly on raw crushed shards, liquid pan glaze, or chilled unmolded mix inside prep bowls and industrial work trays ONLY.`
       : null,
     fluxTwoHandLock,
     entities.vehicleType === "draft_cart"

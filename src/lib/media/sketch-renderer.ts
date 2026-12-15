@@ -5,19 +5,51 @@ import path from "node:path";
 import { findFfmpeg, probeMedia } from "@/lib/edit/ffmpeg";
 
 export type SketchRendererStyle = "plotter" | "hand" | "clean";
+export type SketchPointerVariant =
+  | "plotter"
+  | "hand"
+  | "hand_light"
+  | "hand_tan"
+  | "hand_dark"
+  | "clean";
+export type SketchAspectRatio = "9:16" | "16:9" | "1:1";
+export type SketchFitMode = "contain" | "cover";
+export type SketchSurface = "paper" | "whiteboard" | "chalkboard";
+export type SketchDrawMode = "lines_color" | "lines_only";
+export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
+export type SketchPenHold = "light" | "medium" | "strong";
+export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute";
+
+export const SKETCH_ASPECT_DIMENSIONS: Record<SketchAspectRatio, { width: number; height: number }> = {
+  "9:16": { width: 1080, height: 1920 },
+  "16:9": { width: 1920, height: 1080 },
+  "1:1": { width: 1080, height: 1080 },
+};
 
 export interface RenderProgressiveSketchOptions {
   inputImagePath: string;
   outputVideoPath: string;
   style?: SketchRendererStyle;
+  pointer?: SketchPointerVariant;
+  aspect?: SketchAspectRatio;
+  fitMode?: SketchFitMode;
+  surface?: SketchSurface;
+  drawMode?: SketchDrawMode;
+  colorOrder?: SketchColorOrder;
+  penHold?: SketchPenHold;
+  linesRatio?: number;
   durationSeconds?: number;
   fps?: number;
   includeAudio?: boolean;
+  audioStyle?: SketchAudioStyle;
+  previewOnly?: boolean;
 }
 
 export interface RenderProgressiveSketchResult {
   success: boolean;
   outputPath: string;
+  width: number;
+  height: number;
   durationSeconds?: number;
   error?: string;
 }
@@ -38,16 +70,21 @@ export function findPython(): string | null {
 
 /**
  * Spawns `scripts/sketch_renderer.py` to convert ANY uploaded image into a
- * 1080x1920 9:16 progressive contour-stroke + color-bloom MP4.
+ * 1080p progressive contour-stroke + color-bloom MP4 (or fast 4-panel trace preview PNG).
  */
 export async function renderProgressiveSketchVideo(
   opts: RenderProgressiveSketchOptions,
 ): Promise<RenderProgressiveSketchResult> {
+  const aspect: SketchAspectRatio = opts.aspect ?? "9:16";
+  const dims = SKETCH_ASPECT_DIMENSIONS[aspect] ?? SKETCH_ASPECT_DIMENSIONS["9:16"];
+
   const pythonBin = findPython();
   if (!pythonBin) {
     return {
       success: false,
       outputPath: opts.outputVideoPath,
+      width: dims.width,
+      height: dims.height,
       error: "Python 3 executable not found on system PATH.",
     };
   }
@@ -57,6 +94,8 @@ export async function renderProgressiveSketchVideo(
     return {
       success: false,
       outputPath: opts.outputVideoPath,
+      width: dims.width,
+      height: dims.height,
       error: "FFmpeg binary not found on system.",
     };
   }
@@ -66,27 +105,51 @@ export async function renderProgressiveSketchVideo(
     return {
       success: false,
       outputPath: opts.outputVideoPath,
+      width: dims.width,
+      height: dims.height,
       error: `Missing renderer script at ${scriptPath}`,
     };
   }
 
   await mkdir(path.dirname(opts.outputVideoPath), { recursive: true });
 
-  const duration = Math.max(10, Math.min(90, opts.durationSeconds ?? 50));
+  const duration = Math.max(8, Math.min(120, opts.durationSeconds ?? 50));
   const fps = Math.max(15, Math.min(60, opts.fps ?? 30));
-  const style: SketchRendererStyle = opts.style ?? "plotter";
-  const audioFlag = opts.includeAudio !== false ? "1" : "0";
+  const pointer: SketchPointerVariant = opts.pointer ?? opts.style ?? "plotter";
+  const fitMode: SketchFitMode = opts.fitMode ?? "contain";
+  const surface: SketchSurface = opts.surface ?? "paper";
+  const drawMode: SketchDrawMode = opts.drawMode ?? "lines_color";
+  const colorOrder: SketchColorOrder = opts.colorOrder ?? "subject_first";
+  const penHold: SketchPenHold = opts.penHold ?? "medium";
+  const linesRatio = Math.max(0.35, Math.min(0.85, opts.linesRatio ?? 0.6));
+  const audioStyle: SketchAudioStyle =
+    opts.audioStyle ??
+    (opts.includeAudio === false
+      ? "mute"
+      : surface === "chalkboard"
+      ? "chalk"
+      : pointer === "plotter"
+      ? "plotter"
+      : "marker");
 
   const pyArgs = [
     ...(pythonBin === "py" ? ["-3"] : []),
     scriptPath,
     "--input", opts.inputImagePath,
     "--output", opts.outputVideoPath,
-    "--style", style,
+    "--pointer", pointer,
+    "--aspect", aspect,
+    "--fit", fitMode,
+    "--surface", surface,
+    "--draw-mode", drawMode,
+    "--color-order", colorOrder,
+    "--pen-hold", penHold,
+    "--lines-ratio", String(linesRatio),
     "--duration", String(duration),
     "--fps", String(fps),
-    "--audio", audioFlag,
+    "--audio-style", audioStyle,
     "--ffmpeg", ffmpegBin,
+    ...(opts.previewOnly ? ["--preview-only"] : []),
   ];
 
   const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
@@ -103,7 +166,18 @@ export async function renderProgressiveSketchVideo(
     return {
       success: false,
       outputPath: opts.outputVideoPath,
+      width: dims.width,
+      height: dims.height,
       error: result.stderr.slice(-600) || "Progressive sketch render failed.",
+    };
+  }
+
+  if (opts.previewOnly) {
+    return {
+      success: true,
+      outputPath: opts.outputVideoPath,
+      width: dims.width,
+      height: dims.height,
     };
   }
 
@@ -113,6 +187,8 @@ export async function renderProgressiveSketchVideo(
   return {
     success: true,
     outputPath: opts.outputVideoPath,
+    width: dims.width,
+    height: dims.height,
     durationSeconds: Number.isFinite(probedDur) && probedDur > 0 ? Math.round(probedDur * 100) / 100 : duration,
   };
 }

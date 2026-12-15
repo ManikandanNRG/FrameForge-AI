@@ -1160,3 +1160,12 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Verified `/sketch-studio` returns HTTP `200`, `npx tsc --noEmit` (`0` errors), and full `pnpm test` (`tests/unit/multi-channel-rules.test.ts` + all existing unit suites).
 
+## ADR-068: SpeedPaint & WhiteboardAnimation Controls Inside Cinema Sketch Studio
+- **Date**: 2026-12-15 · **Status**: Implemented & Verified
+- **Context**: Review of `speedpaint.io` and `whiteboardanimation.ai` highlighted key creator controls lacking in the first release: `Lines + Colour` vs `Lines Only`, `Subject First` vs `Background First` color fill order, realistic artist hand variants alongside the Plotter, `Pen Hold` contour detail density, Chalkboard/Whiteboard surfaces, `16:9` / `1:1` formats, adjustable `Lines vs Colour` timing split, and a fast pre-render tracing preview.
+- **Decision**:
+  1. **Renderer Upgrades (`scripts/sketch_renderer.py`, `src/lib/media/sketch-renderer.ts`)**: Added saliency/edge/chroma-based Subject Importance segmentation (`subject_first` vs `background_first` vs `sweep`), configurable `Pen Hold` edge extraction (`light`/`medium`/`strong`), 3 canvas surfaces (`paper`, `whiteboard`, `chalkboard`), `16:9`/`1:1`/`9:16` output, `lines_color`/`lines_only` modes, 5 pointer styles (`plotter`, `hand_light`, `hand_tan`, `hand_dark`, `clean`), 4 sound synthesis profiles (`plotter`, `marker`, `chalk`, `mute`), and `--preview-only` 4-panel trace preview sheets.
+  2. **API & Interactive Studio UI (`src/app/api/sketch-studio/route.ts`, `src/app/sketch-studio/page.tsx`)**: Added preset templates (`Cinema Shorts Plotter`, `Artist Hand Drawing`, `Chalkboard Lesson`, `Lines Only / Logo Sting`), interactive `8s–120s` length controls + visual `[Lines | Colour]` split bar, fast 2s trace preview button, and full watermark-free `1080p` MP4 rendering & download.
+- **Verification**:
+  - Live 4-panel `--preview-only` trace sheet + live `9:16` (`1080×1920`) `hand_tan` `subject_first` MP4 smoke render verified, `/sketch-studio` HTTP `200`, `npx tsc --noEmit` (`0` errors), and `pnpm test` (`43/43` files, `221/221` tests passing).
+

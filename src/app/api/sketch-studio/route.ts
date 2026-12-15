@@ -10,12 +10,40 @@ import { normalizeRoot, resolveSafe } from "@/lib/media/paths";
 import { fileSize, sha256File } from "@/lib/media/checksum";
 import {
   renderProgressiveSketchVideo,
-  type SketchRendererStyle,
+  SKETCH_ASPECT_DIMENSIONS,
+  type SketchAspectRatio,
+  type SketchAudioStyle,
+  type SketchColorOrder,
+  type SketchDrawMode,
+  type SketchFitMode,
+  type SketchPenHold,
+  type SketchPointerVariant,
+  type SketchSurface,
 } from "@/lib/media/sketch-renderer";
 import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
 
 const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
-const VALID_STYLES = new Set<SketchRendererStyle>(["plotter", "hand", "clean"]);
+const VALID_POINTERS = new Set<SketchPointerVariant>([
+  "plotter",
+  "hand",
+  "hand_light",
+  "hand_tan",
+  "hand_dark",
+  "clean",
+]);
+const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
+const VALID_FIT = new Set<SketchFitMode>(["contain", "cover"]);
+const VALID_SURFACES = new Set<SketchSurface>(["paper", "whiteboard", "chalkboard"]);
+const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
+const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
+const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
+const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
+
+function toDbAspectRatio(aspect: SketchAspectRatio) {
+  if (aspect === "16:9") return "LANDSCAPE_16_9" as const;
+  if (aspect === "1:1") return "SQUARE_1_1" as const;
+  return "PORTRAIT_9_16" as const;
+}
 
 async function ensureSketchSeries(ownerId: string) {
   const existing = await prisma.series.findFirst({
@@ -77,21 +105,27 @@ export const GET = apiHandler(async () => {
 });
 
 /**
- * POST — JSON mode returns instant ChatGPT/Gemini 9:16 Sketch Prompt + YouTube Shorts pack;
- * multipart/form-data mode uploads ANY image, creates/updates a clean 1-shot Sketch Studio
- * project (< 1s setup), and renders a 1080x1920 progressive plotter/pencil MP4.
+ * POST — dual action for dedicated Cinema Scene Sketch Studio:
+ *   1) JSON body `{ action: "prompt" }` -> instant ChatGPT/Gemini Art Prompt + YouTube Shorts pack
+ *   2) multipart/form-data `{ file?, projectId?, pointer, aspect, surface, drawMode, colorOrder, penHold, linesRatio, durationSeconds, audioStyle, previewOnly }`
+ *      -> saves uploaded image (or reuses existing project image), renders fast 4-panel preview OR full progressive MP4.
  */
 export const POST = apiHandler(async (req) => {
   const ownerId = await requireUserId();
   const contentType = req.headers.get("content-type") || "";
 
-  if (!contentType.includes("multipart/form-data")) {
-    const body = await req.json().catch(() => ({}));
-    const songOrMovie = typeof body?.songOrMovie === "string" ? body.songOrMovie : "";
-    const characterFocus = typeof body?.characterFocus === "string" ? body.characterFocus : "";
-    const panelLayout = typeof body?.panelLayout === "string" ? body.panelLayout : "3panel";
+  if (contentType.includes("application/json")) {
+    const body = (await req.json()) as {
+      songOrMovie?: string;
+      characterFocus?: string;
+      panelLayout?: string;
+    };
     return {
-      promptPack: buildCinemaSketchPromptPack({ songOrMovie, characterFocus, panelLayout }),
+      promptPack: buildCinemaSketchPromptPack({
+        songOrMovie: body.songOrMovie || "",
+        characterFocus: body.characterFocus,
+        panelLayout: body.panelLayout,
+      }),
     };
   }
 
@@ -101,14 +135,45 @@ export const POST = apiHandler(async (req) => {
   const songOrMovie = String(formData.get("songOrMovie") || titleInput || "Tamil Cinema Sketch").trim();
   const characterFocus = String(formData.get("characterFocus") || "").trim();
   const panelLayout = String(formData.get("panelLayout") || "3panel").trim();
-  const rawStyle = String(formData.get("style") || "plotter").trim() as SketchRendererStyle;
+
+  const rawPointer = String(formData.get("pointer") || formData.get("style") || "plotter").trim() as SketchPointerVariant;
+  const rawAspect = String(formData.get("aspect") || "9:16").trim() as SketchAspectRatio;
+  const rawFit = String(formData.get("fitMode") || "contain").trim() as SketchFitMode;
+  const rawSurface = String(formData.get("surface") || "paper").trim() as SketchSurface;
+  const rawDrawMode = String(formData.get("drawMode") || "lines_color").trim() as SketchDrawMode;
+  const rawColorOrder = String(formData.get("colorOrder") || "subject_first").trim() as SketchColorOrder;
+  const rawPenHold = String(formData.get("penHold") || "medium").trim() as SketchPenHold;
+  const rawLinesRatio = Number(formData.get("linesRatio") || 0.6);
   const rawDuration = Number(formData.get("durationSeconds") || 50);
-  const rawAudio = formData.get("includeAudio");
+  const rawAudioStyle = formData.get("audioStyle")
+    ? (String(formData.get("audioStyle")).trim() as SketchAudioStyle)
+    : undefined;
+  const rawIncludeAudio = formData.get("includeAudio");
+  const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
   const existingProjectId = String(formData.get("projectId") || "").trim();
 
-  const style: SketchRendererStyle = VALID_STYLES.has(rawStyle) ? rawStyle : "plotter";
-  const durationSeconds = Number.isFinite(rawDuration) ? Math.max(15, Math.min(90, rawDuration)) : 50;
-  const includeAudio = rawAudio !== "false" && rawAudio !== "0";
+  const pointer: SketchPointerVariant = VALID_POINTERS.has(rawPointer) ? rawPointer : "plotter";
+  const aspect: SketchAspectRatio = VALID_ASPECTS.has(rawAspect) ? rawAspect : "9:16";
+  const fitMode: SketchFitMode = VALID_FIT.has(rawFit) ? rawFit : "contain";
+  const surface: SketchSurface = VALID_SURFACES.has(rawSurface) ? rawSurface : "paper";
+  const drawMode: SketchDrawMode = VALID_DRAW_MODES.has(rawDrawMode) ? rawDrawMode : "lines_color";
+  const colorOrder: SketchColorOrder = VALID_COLOR_ORDERS.has(rawColorOrder) ? rawColorOrder : "subject_first";
+  const penHold: SketchPenHold = VALID_PEN_HOLD.has(rawPenHold) ? rawPenHold : "medium";
+  const linesRatio = Number.isFinite(rawLinesRatio) ? Math.max(0.35, Math.min(0.85, rawLinesRatio)) : 0.6;
+  const durationSeconds = Number.isFinite(rawDuration) ? Math.max(8, Math.min(120, rawDuration)) : 50;
+  const audioStyle: SketchAudioStyle =
+    rawAudioStyle && VALID_AUDIO_STYLES.has(rawAudioStyle)
+      ? rawAudioStyle
+      : rawIncludeAudio === "false" || rawIncludeAudio === "0"
+      ? "mute"
+      : surface === "chalkboard"
+      ? "chalk"
+      : pointer === "plotter"
+      ? "plotter"
+      : "marker";
+
+  const dbAspectRatio = toDbAspectRatio(aspect);
+  const dims = SKETCH_ASPECT_DIMENSIONS[aspect];
 
   const series = await ensureSketchSeries(ownerId);
   const promptPack = buildCinemaSketchPromptPack({ songOrMovie, characterFocus, panelLayout });
@@ -140,7 +205,7 @@ export const POST = apiHandler(async (req) => {
         tone: series.tone || "Nostalgic & Artistic",
         visualStyle: "WATERCOLOR",
         dialogueMode: "NO_DIALOGUE",
-        aspectRatio: "PORTRAIT_9_16",
+        aspectRatio: dbAspectRatio,
         targetRuntime: durationSeconds,
         storyLanguage: "Tamil",
         workflowModule: "general-cinema",
@@ -169,7 +234,7 @@ export const POST = apiHandler(async (req) => {
         shotSize: panelLayout === "portrait" ? "Portrait Sketch" : "Vertical 3-Panel Split",
         cameraMovement: "Top-Down Progressive Sketch",
         targetDurationSeconds: durationSeconds,
-        aspectRatio: "PORTRAIT_9_16",
+        aspectRatio: dbAspectRatio,
         imagePrompt: promptPack.imagePrompt,
         approvalStatus: "APPROVED",
       },
@@ -232,6 +297,10 @@ export const POST = apiHandler(async (req) => {
         providerId: "upload:sketch-studio",
       },
     });
+    await prisma.shot.update({
+      where: { id: shotId },
+      data: { selectedStillId: importedStill.id },
+    });
     sourceImagePath = imgPath;
   }
 
@@ -239,18 +308,57 @@ export const POST = apiHandler(async (req) => {
     throw badRequest("Please upload an image to render.");
   }
 
+  if (previewOnly) {
+    const previewDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "previews"));
+    await mkdir(previewDir, { recursive: true });
+    const previewPath = resolveSafe(previewDir, `trace-preview-${Date.now()}.png`);
+
+    const previewRes = await renderProgressiveSketchVideo({
+      inputImagePath: sourceImagePath,
+      outputVideoPath: previewPath,
+      pointer,
+      aspect,
+      fitMode,
+      surface,
+      drawMode,
+      colorOrder,
+      penHold,
+      linesRatio,
+      previewOnly: true,
+    });
+
+    if (!previewRes.success || !existsSync(previewPath)) {
+      throw badRequest(previewRes.error || "Trace preview failed.");
+    }
+
+    return {
+      projectId: project!.id,
+      shotId,
+      stillMedia: importedStill,
+      previewPath,
+      promptPack,
+    };
+  }
+
   const videoDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "videos"));
   await mkdir(videoDir, { recursive: true });
-  const videoFilename = `cinema-sketch-${style}-v${Date.now()}.mp4`;
+  const videoFilename = `cinema-sketch-${pointer}-${surface}-v${Date.now()}.mp4`;
   const videoPath = resolveSafe(videoDir, videoFilename);
 
   const rendered = await renderProgressiveSketchVideo({
     inputImagePath: sourceImagePath,
     outputVideoPath: videoPath,
-    style,
+    pointer,
+    aspect,
+    fitMode,
+    surface,
+    drawMode,
+    colorOrder,
+    penHold,
+    linesRatio,
     durationSeconds,
     fps: 30,
-    includeAudio,
+    audioStyle,
   });
 
   if (!rendered.success || !existsSync(videoPath)) {
@@ -268,13 +376,13 @@ export const POST = apiHandler(async (req) => {
       mimeType: "video/mp4",
       fileSize: await fileSize(videoPath),
       checksum: await sha256File(videoPath),
-      width: 1080,
-      height: 1920,
+      width: dims.width,
+      height: dims.height,
       durationSeconds: rendered.durationSeconds ?? durationSeconds,
       provenance: "GENERATED",
       approvalStatus: "APPROVED",
       providerId: "local:sketch-renderer",
-      modelId: `sketch-${style}`,
+      modelId: `${pointer}:${surface}:${drawMode}`,
     },
   });
 
@@ -282,13 +390,19 @@ export const POST = apiHandler(async (req) => {
     where: { id: shotId },
     data: {
       selectedVideoId: videoMedia.id,
+      aspectRatio: dbAspectRatio,
+      targetDurationSeconds: durationSeconds,
       ...(importedStill ? { selectedStillId: importedStill.id } : {}),
     },
   });
 
   await prisma.project.update({
     where: { id: project!.id },
-    data: { currentStage: "COMPLETE", targetRuntime: Math.round(rendered.durationSeconds ?? durationSeconds) },
+    data: {
+      currentStage: "COMPLETE",
+      aspectRatio: dbAspectRatio,
+      targetRuntime: Math.round(rendered.durationSeconds ?? durationSeconds),
+    },
   });
 
   return {

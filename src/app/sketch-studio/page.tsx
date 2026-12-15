@@ -14,6 +14,9 @@ import {
   Trash2,
   Music,
   Image as ImageIcon,
+  Eye,
+  Minus,
+  Plus,
 } from "lucide-react";
 
 interface SketchMedia {
@@ -21,6 +24,8 @@ interface SketchMedia {
   kind: string;
   filename: string;
   storagePath: string;
+  width?: number | null;
+  height?: number | null;
   durationSeconds?: number | null;
   modelId?: string | null;
 }
@@ -29,6 +34,7 @@ interface SketchProject {
   id: string;
   title: string;
   sourceIdea?: string | null;
+  aspectRatio?: string | null;
   targetRuntime: number;
   createdAt: string;
   scenes: Array<{
@@ -50,6 +56,90 @@ interface PromptPack {
   tags: string;
 }
 
+type PointerVariant = "plotter" | "hand_light" | "hand_tan" | "hand_dark" | "clean";
+type AspectRatioOption = "9:16" | "16:9" | "1:1";
+type SurfaceOption = "paper" | "whiteboard" | "chalkboard";
+type DrawModeOption = "lines_color" | "lines_only";
+type ColorOrderOption = "subject_first" | "background_first" | "sweep";
+type PenHoldOption = "light" | "medium" | "strong";
+type FitModeOption = "contain" | "cover";
+type AudioStyleOption = "plotter" | "marker" | "chalk" | "mute";
+
+const TEMPLATES: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  aspect: AspectRatioOption;
+  surface: SurfaceOption;
+  pointer: PointerVariant;
+  drawMode: DrawModeOption;
+  colorOrder: ColorOrderOption;
+  penHold: PenHoldOption;
+  durationSeconds: number;
+  audioStyle: AudioStyleOption;
+}> = [
+  {
+    id: "cinema_shorts",
+    title: "Cinema Shorts (Plotter)",
+    subtitle: "9:16 · 50s · Ivory · Plotter",
+    aspect: "9:16",
+    surface: "paper",
+    pointer: "plotter",
+    drawMode: "lines_color",
+    colorOrder: "subject_first",
+    penHold: "medium",
+    durationSeconds: 50,
+    audioStyle: "plotter",
+  },
+  {
+    id: "artist_hand",
+    title: "Artist Hand Drawing",
+    subtitle: "9:16 · 55s · Hand + Pen · Strong",
+    aspect: "9:16",
+    surface: "paper",
+    pointer: "hand_tan",
+    drawMode: "lines_color",
+    colorOrder: "subject_first",
+    penHold: "strong",
+    durationSeconds: 55,
+    audioStyle: "marker",
+  },
+  {
+    id: "chalkboard",
+    title: "Chalkboard Lesson",
+    subtitle: "16:9 · 30s · Dark Slate · Chalk",
+    aspect: "16:9",
+    surface: "chalkboard",
+    pointer: "hand_light",
+    drawMode: "lines_color",
+    colorOrder: "subject_first",
+    penHold: "strong",
+    durationSeconds: 30,
+    audioStyle: "chalk",
+  },
+  {
+    id: "logo_sting",
+    title: "Lines Only / Logo Sting",
+    subtitle: "1:1 · 15s · Ink Lines Only",
+    aspect: "1:1",
+    surface: "whiteboard",
+    pointer: "clean",
+    drawMode: "lines_only",
+    colorOrder: "sweep",
+    penHold: "light",
+    durationSeconds: 15,
+    audioStyle: "marker",
+  },
+];
+
+const POINTER_OPTIONS: Array<{ id: PointerVariant; label: string; badge: string }> = [
+  { id: "plotter", label: "Pen Plotter", badge: "🟠" },
+  { id: "hand_light", label: "Light Hand", badge: "🤚🏻" },
+  { id: "hand_tan", label: "Studio Hand", badge: "🤚🏽" },
+  { id: "hand_dark", label: "Dark Hand", badge: "🤚🏿" },
+  { id: "clean", label: "No Hand", badge: "🚫" },
+];
+
 function fileUrl(p: string, cacheBust?: string) {
   const base = `/api/media/file?path=${encodeURIComponent(p)}`;
   return cacheBust ? `${base}&v=${encodeURIComponent(cacheBust)}` : base;
@@ -67,12 +157,23 @@ export default function SketchStudioPage() {
   const [promptPack, setPromptPack] = useState<PromptPack | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Progressive Sketch / Plotter Video Render state
+  // SpeedPaint & WhiteboardAnimation Controls
+  const [activeTemplate, setActiveTemplate] = useState<string>("cinema_shorts");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
-  const [style, setStyle] = useState<"plotter" | "hand" | "clean">("plotter");
+  const [traceSheetPath, setTraceSheetPath] = useState<string | null>(null);
+  const [pointer, setPointer] = useState<PointerVariant>("plotter");
+  const [aspect, setAspect] = useState<AspectRatioOption>("9:16");
+  const [fitMode, setFitMode] = useState<FitModeOption>("contain");
+  const [surface, setSurface] = useState<SurfaceOption>("paper");
+  const [drawMode, setDrawMode] = useState<DrawModeOption>("lines_color");
+  const [colorOrder, setColorOrder] = useState<ColorOrderOption>("subject_first");
+  const [penHold, setPenHold] = useState<PenHoldOption>("medium");
+  const [linesRatio, setLinesRatio] = useState<number>(0.6);
   const [durationSeconds, setDurationSeconds] = useState<number>(50);
-  const [includeAudio, setIncludeAudio] = useState<boolean>(true);
+  const [audioStyle, setAudioStyle] = useState<AudioStyleOption>("plotter");
+
+  const [previewing, setPreviewing] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -108,8 +209,23 @@ export default function SketchStudioPage() {
     };
   }, []);
 
+  function applyTemplate(tplId: string) {
+    const tpl = TEMPLATES.find((t) => t.id === tplId);
+    if (!tpl) return;
+    setActiveTemplate(tpl.id);
+    setAspect(tpl.aspect);
+    setSurface(tpl.surface);
+    setPointer(tpl.pointer);
+    setDrawMode(tpl.drawMode);
+    setColorOrder(tpl.colorOrder);
+    setPenHold(tpl.penHold);
+    setDurationSeconds(tpl.durationSeconds);
+    setAudioStyle(tpl.audioStyle);
+  }
+
   function selectProject(p: SketchProject) {
     setActiveProjectId(p.id);
+    setTraceSheetPath(null);
     if (!songOrMovie) setSongOrMovie(p.title);
     const shot = p.scenes?.[0]?.shots?.[0];
     const media = shot?.mediaVersions ?? [];
@@ -145,14 +261,69 @@ export default function SketchStudioPage() {
 
   function handleFileChange(file: File | null) {
     setSelectedFile(file);
+    setTraceSheetPath(null);
     if (file) {
-      setActiveProjectId(null); // New upload starts a clean Sketch Studio entry
+      setActiveProjectId(null);
       setPreviewSrc(URL.createObjectURL(file));
     }
   }
 
-  async function renderSketchVideo(reuseProjectId?: string) {
-    if (!selectedFile && !reuseProjectId) {
+  function buildFormData(previewOnly: boolean, reuseProjectId?: string) {
+    const form = new FormData();
+    if (selectedFile) form.append("file", selectedFile);
+    if (reuseProjectId) form.append("projectId", reuseProjectId);
+    form.append("title", songOrMovie.trim() || selectedFile?.name.replace(/\.[^.]+$/, "") || "Cinema Scene Sketch");
+    form.append("songOrMovie", songOrMovie.trim() || "Tamil Cinema Sketch");
+    form.append("characterFocus", characterFocus.trim());
+    form.append("panelLayout", panelLayout);
+    form.append("pointer", pointer);
+    form.append("aspect", aspect);
+    form.append("fitMode", fitMode);
+    form.append("surface", surface);
+    form.append("drawMode", drawMode);
+    form.append("colorOrder", colorOrder);
+    form.append("penHold", penHold);
+    form.append("linesRatio", String(linesRatio));
+    form.append("durationSeconds", String(durationSeconds));
+    form.append("audioStyle", audioStyle);
+    if (previewOnly) form.append("previewOnly", "1");
+    return form;
+  }
+
+  async function runTracePreview() {
+    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !reuseId) {
+      setError("Upload an artwork or photo first.");
+      return;
+    }
+    setPreviewing(true);
+    setError(null);
+    try {
+      const r = await fetch("/api/sketch-studio", {
+        method: "POST",
+        body: buildFormData(true, reuseId),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Trace preview failed");
+      if (d.data?.previewPath) setTraceSheetPath(d.data.previewPath);
+      if (d.data?.projectId) setActiveProjectId(d.data.projectId);
+      if (d.data?.stillMedia) {
+        setActiveStill(d.data.stillMedia);
+        setPreviewSrc(fileUrl(d.data.stillMedia.storagePath, d.data.stillMedia.id));
+      }
+      if (d.data?.promptPack) setPromptPack(d.data.promptPack);
+      setSelectedFile(null);
+      await loadProjects();
+    } catch (err: any) {
+      setError(err?.message || "Trace preview failed");
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function renderSketchVideo() {
+    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !reuseId) {
       setError("Upload an artwork or photo first.");
       return;
     }
@@ -163,22 +334,13 @@ export default function SketchStudioPage() {
     timerRef.current = setInterval(() => setElapsedSec((s) => s + 1), 1000);
 
     try {
-      const form = new FormData();
-      if (selectedFile) form.append("file", selectedFile);
-      if (reuseProjectId) form.append("projectId", reuseProjectId);
-      form.append("title", songOrMovie.trim() || selectedFile?.name.replace(/\.[^.]+$/, "") || "Cinema Scene Sketch");
-      form.append("songOrMovie", songOrMovie.trim() || "Tamil Cinema Sketch");
-      form.append("characterFocus", characterFocus.trim());
-      form.append("panelLayout", panelLayout);
-      form.append("style", style);
-      form.append("durationSeconds", String(durationSeconds));
-      form.append("includeAudio", includeAudio ? "1" : "0");
-
-      const r = await fetch("/api/sketch-studio", { method: "POST", body: form });
+      const r = await fetch("/api/sketch-studio", {
+        method: "POST",
+        body: buildFormData(false, reuseId),
+      });
       const d = await r.json();
-      if (!r.ok) {
-        throw new Error(d.error?.message || "Failed to render progressive sketch video");
-      }
+      if (!r.ok) throw new Error(d.error?.message || "Failed to render progressive sketch video");
+
       if (d.data?.promptPack) setPromptPack(d.data.promptPack);
       if (d.data?.media) setActiveVideo(d.data.media);
       if (d.data?.stillMedia) {
@@ -207,6 +369,7 @@ export default function SketchStudioPage() {
       setActiveVideo(null);
       setActiveStill(null);
       setPreviewSrc(null);
+      setTraceSheetPath(null);
     }
     await loadProjects();
   }
@@ -217,26 +380,41 @@ export default function SketchStudioPage() {
     setTimeout(() => setCopiedKey(null), 1800);
   }
 
+  // Timeline split calculations for the interactive Lines | Colour bar
+  const activeDrawSec = Math.round(durationSeconds * 0.88);
+  const linesSec = drawMode === "lines_only" ? activeDrawSec : Math.round(activeDrawSec * linesRatio);
+  const colourSec = drawMode === "lines_only" ? 0 : Math.max(1, activeDrawSec - linesSec);
+
+  const previewAspectClass =
+    aspect === "16:9"
+      ? "aspect-video max-w-full"
+      : aspect === "1:1"
+      ? "aspect-square max-w-[300px]"
+      : "aspect-[9/16] max-w-[260px]";
+
+  const exportResLabel =
+    aspect === "16:9" ? "1920×1080" : aspect === "1:1" ? "1080×1080" : "1080×1920";
+
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-6 py-8 space-y-6">
+      <div className="mx-auto max-w-7xl px-6 py-7 space-y-6">
         {/* Clean Channel Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-rose-100 text-rose-700 border border-rose-200 shadow-xs">
               <PenTool className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
                   Cinema Scene Sketch Studio
                 </h1>
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
-                  cinemascenescetch · 9:16 Shorts
+                  cinemascenescetch · Zero Watermark · Full 1080p
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Dedicated 1-screen channel workflow — zero 7-scene screenplay bloat, zero Inedible Kitchen hooks. Upload ANY image → get crisp 1080×1920 progressive drawing MP4.
+                SpeedPaint + Whiteboard controls built locally — Subject-First Colour Order, Hand Skins, Pen Hold, Chalkboard &amp; Virtual Plotter.
               </p>
             </div>
           </div>
@@ -248,15 +426,39 @@ export default function SketchStudioPage() {
           </div>
         )}
 
+        {/* Quick-Start Templates (SpeedPaint style) */}
+        <div className="space-y-2">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+            Start From A Preset Template
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => applyTemplate(tpl.id)}
+                className={`text-left rounded-xl border p-3 transition ${
+                  activeTemplate === tpl.id
+                    ? "border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30 shadow-xs"
+                    : "border-slate-200 bg-white hover:bg-slate-50"
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">{tpl.title}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">{tpl.subtitle}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Prompt Helper + 1-Click Upload & Render */}
+          {/* Left Column: Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
           <div className="lg:col-span-7 space-y-5">
             {/* Step 1: Instant Art Prompt & Shorts Pack */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-rose-600" />
-                  1. Cinema Scene Sketch Prompt &amp; Shorts Title (Optional · Instant)
+                  1. Cinema Scene Sketch Prompt &amp; YouTube Pack
                 </h2>
                 <div className="flex items-center gap-1.5 text-[11px]">
                   <button
@@ -284,45 +486,35 @@ export default function SketchStudioPage() {
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tamil Song / Film Moment
-                  </label>
-                  <input
-                    value={songOrMovie}
-                    onChange={(e) => setSongOrMovie(e.target.value)}
-                    placeholder="e.g. Ennai Kanavillaye Netrodu — Kadhal Desam"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Visual Scene Focus (Optional)
-                  </label>
-                  <input
-                    value={characterFocus}
-                    onChange={(e) => setCharacterFocus(e.target.value)}
-                    placeholder="e.g. rain train window longing closeup"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
-                  />
-                </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <input
+                  value={songOrMovie}
+                  onChange={(e) => setSongOrMovie(e.target.value)}
+                  placeholder="Tamil Song / Movie (e.g. Ennai Kanavillaye)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
+                />
+                <input
+                  value={characterFocus}
+                  onChange={(e) => setCharacterFocus(e.target.value)}
+                  placeholder="Scene Focus (e.g. train rain eye closeup)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
+                />
               </div>
 
               <button
                 type="button"
                 onClick={() => void generatePromptPack()}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-bold text-white transition"
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white transition"
               >
                 <Sparkles className="h-3.5 w-3.5 text-rose-400" />
-                Generate Instant ChatGPT / Gemini Sketch Prompt + YouTube Pack
+                Generate ChatGPT / Gemini Prompt + Shorts Title
               </button>
 
               {promptPack && (
-                <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3.5 space-y-2.5">
+                <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-rose-900">
-                      ChatGPT / Gemini 9:16 Sketch Illustration Prompt
+                      9:16 Sketch Illustration Prompt
                     </span>
                     <button
                       type="button"
@@ -333,10 +525,10 @@ export default function SketchStudioPage() {
                       {copiedKey === "artPrompt" ? "Copied" : "Copy Prompt"}
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-700 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200">
+                  <p className="text-[11px] text-slate-700 leading-relaxed bg-white p-2 rounded-lg border border-slate-200">
                     {promptPack.imagePrompt}
                   </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-600 truncate max-w-md">
                       <strong>Title:</strong> {promptPack.youtubeTitle}
                     </span>
@@ -351,64 +543,21 @@ export default function SketchStudioPage() {
                       className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                     >
                       {copiedKey === "ytPack" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                      Copy YouTube Title + Tags
+                      Copy YouTube Pack
                     </button>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Step 2: Upload Any Image & Render 1080x1920 Sketch Video */}
+            {/* Step 2: Upload & Full Drawing Customizer */}
             <div className="rounded-2xl border border-rose-200 bg-white p-5 shadow-xs space-y-4">
-              <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Video className="h-4 w-4 text-rose-600" />
-                  2. Upload Any Image → Render 1080×1920 Progressive Drawing MP4
+                  2. Drawing Controls &amp; Render ({exportResLabel})
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Automatically traces contours stroke-by-stroke → pencil shading → full color reveal (zero face distortion, zero screen-recording).
-                </p>
-              </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Drawing Tool</label>
-                  <select
-                    value={style}
-                    onChange={(e) => setStyle(e.target.value as "plotter" | "hand" | "clean")}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800"
-                  >
-                    <option value="plotter">🟠 Virtual Orange Plotter</option>
-                    <option value="hand">✏️ Artist Pencil</option>
-                    <option value="clean">✨ Clean Strokes Only</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Shorts Duration</label>
-                  <select
-                    value={durationSeconds}
-                    onChange={(e) => setDurationSeconds(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800"
-                  >
-                    <option value={45}>45s (Snappy Shorts)</option>
-                    <option value={50}>50s (Standard Shorts)</option>
-                    <option value={55}>55s (Detailed Reveal)</option>
-                  </select>
-                </div>
-                <div className="flex items-end">
-                  <label className="w-full inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeAudio}
-                      onChange={(e) => setIncludeAudio(e.target.checked)}
-                    />
-                    <Music className="h-3.5 w-3.5 text-rose-600" />
-                    Sketch ASMR Audio
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <label className="cursor-pointer">
                   <input
                     type="file"
@@ -416,27 +565,275 @@ export default function SketchStudioPage() {
                     className="hidden"
                     onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
                   />
-                  <span className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800 transition">
-                    <ImageIcon className="h-4 w-4 text-rose-600" />
-                    {selectedFile ? selectedFile.name : "Choose Artwork Image (JPG/PNG/WEBP)"}
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition">
+                    <ImageIcon className="h-3.5 w-3.5 text-rose-600" />
+                    {selectedFile ? selectedFile.name : activeStill ? "Replace Image" : "Upload Image"}
                   </span>
                 </label>
+              </div>
+
+              {/* How should it be drawn? + Colour Order */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    How should it be drawn?
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDrawMode("lines_color")}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                        drawMode === "lines_color"
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      Lines + Colour
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDrawMode("lines_only")}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                        drawMode === "lines_only"
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      Lines Only
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    Colour Reveal Order
+                  </label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "subject_first", label: "Subject 1st" },
+                        { id: "background_first", label: "BG 1st" },
+                        { id: "sweep", label: "Sweep" },
+                      ] as const
+                    ).map((o) => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        disabled={drawMode === "lines_only"}
+                        onClick={() => setColorOrder(o.id)}
+                        className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition disabled:opacity-40 ${
+                          colorOrder === o.id
+                            ? "border-rose-600 bg-rose-50 text-rose-900"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Hand / Tool Picker */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold text-slate-700">Hand / Drawing Tool</label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {POINTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPointer(opt.id)}
+                      className={`rounded-xl border px-2.5 py-2 text-center transition ${
+                        pointer === opt.id
+                          ? "border-rose-600 bg-rose-50 ring-1 ring-rose-500/30 text-rose-950 font-bold"
+                          : "border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold"
+                      }`}
+                    >
+                      <span className="block text-base leading-none mb-1">{opt.badge}</span>
+                      <span className="block text-[11px] leading-tight">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Format, Surface, Pen Hold, Fit */}
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Format</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(["9:16", "16:9", "1:1"] as const).map((a) => (
+                      <button
+                        key={a}
+                        type="button"
+                        onClick={() => setAspect(a)}
+                        className={`rounded-lg border py-1.5 text-[11px] font-bold transition ${
+                          aspect === a
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        {a}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Surface</label>
+                  <select
+                    value={surface}
+                    onChange={(e) => setSurface(e.target.value as SurfaceOption)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                  >
+                    <option value="paper">Cream Sketchpad</option>
+                    <option value="whiteboard">Whiteboard</option>
+                    <option value="chalkboard">Chalkboard</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Pen Hold</label>
+                  <select
+                    value={penHold}
+                    onChange={(e) => setPenHold(e.target.value as PenHoldOption)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                  >
+                    <option value="light">Light Lines</option>
+                    <option value="medium">Balanced</option>
+                    <option value="strong">Strong Detail</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Fit</label>
+                  <select
+                    value={fitMode}
+                    onChange={(e) => setFitMode(e.target.value as FitModeOption)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                  >
+                    <option value="contain">Full Image</option>
+                    <option value="cover">Fill Frame</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Duration Stepper/Slider + Lines/Colour Phase Split + Sound */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2 items-center">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-bold text-slate-700">Length</span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDurationSeconds((d) => Math.max(8, d - 5))}
+                          className="p-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="text-xs font-extrabold text-slate-900 min-w-[44px] text-center">
+                          {durationSeconds}s
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDurationSeconds((d) => Math.min(120, d + 5))}
+                          className="p-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={8}
+                      max={120}
+                      value={durationSeconds}
+                      onChange={(e) => setDurationSeconds(Number(e.target.value))}
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1">
+                      <Music className="h-3 w-3 text-rose-600" />
+                      Sound Style
+                    </label>
+                    <select
+                      value={audioStyle}
+                      onChange={(e) => setAudioStyle(e.target.value as AudioStyleOption)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                    >
+                      <option value="plotter">Plotter Servo + Pencil ASMR</option>
+                      <option value="marker">Artist Pen / Marker Glide</option>
+                      <option value="chalk">Chalkboard Grit Sound</option>
+                      <option value="mute">Silent (Use Shorts Audio Library)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Live Lines vs Colour Split Bar */}
+                {drawMode === "lines_color" && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-200">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-700">
+                        Lines vs Colour Split ({Math.round(linesRatio * 100)}% Lines)
+                      </span>
+                      <span className="font-mono text-slate-600">
+                        Lines {linesSec}s · Colour {colourSec}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={40}
+                      max={80}
+                      value={Math.round(linesRatio * 100)}
+                      onChange={(e) => setLinesRatio(Number(e.target.value) / 100)}
+                      className="w-full accent-slate-800"
+                    />
+                    <div className="h-5 w-full rounded-lg overflow-hidden border border-slate-300 flex text-[10px] font-bold">
+                      <div
+                        style={{ width: `${Math.round(linesRatio * 100)}%` }}
+                        className="bg-slate-800 text-white flex items-center justify-between px-2"
+                      >
+                        <span>Lines</span>
+                        <span>{linesSec}s</span>
+                      </div>
+                      <div className="flex-1 bg-amber-100 text-amber-950 flex items-center justify-between px-2">
+                        <span>Colour</span>
+                        <span>{colourSec}s</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons: Fast 2s Trace Preview + Full Render */}
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={previewing || rendering || (!selectedFile && !activeStill)}
+                  onClick={() => void runTracePreview()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-800 transition disabled:opacity-50"
+                >
+                  <Eye className="h-4 w-4 text-slate-600" />
+                  {previewing ? "Tracing Preview…" : "Fast Trace Preview (2s)"}
+                </button>
 
                 <button
                   type="button"
-                  disabled={rendering || (!selectedFile && !activeStill)}
-                  onClick={() => void renderSketchVideo(selectedFile ? undefined : activeProjectId || undefined)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                  disabled={rendering || previewing || (!selectedFile && !activeStill)}
+                  onClick={() => void renderSketchVideo()}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
                 >
                   {rendering ? (
                     <>
                       <RefreshCw className="h-4 w-4 animate-spin" />
-                      Rendering 1080×1920 MP4… ({elapsedSec}s)
+                      Rendering {exportResLabel} MP4… ({elapsedSec}s)
                     </>
                   ) : (
                     <>
                       <Upload className="h-4 w-4" />
-                      {selectedFile ? "Render 1080×1920 Sketch Video" : "Re-Render Current Image"}
+                      {selectedFile ? `Render ${exportResLabel} Sketch Video` : `Re-Render ${exportResLabel} MP4`}
                     </>
                   )}
                 </button>
@@ -444,11 +841,13 @@ export default function SketchStudioPage() {
             </div>
           </div>
 
-          {/* Right Column: Live 9:16 Video Preview & Sketch Archive */}
+          {/* Right Column: Dynamic Preview, Trace Sheet & Library */}
           <div className="lg:col-span-5 space-y-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">9:16 Output Preview</h2>
+                <h2 className="text-sm font-bold text-slate-900">
+                  {aspect} Output Preview
+                </h2>
                 {activeVideo && (
                   <a
                     href={fileUrl(activeVideo.storagePath, activeVideo.id)}
@@ -456,12 +855,12 @@ export default function SketchStudioPage() {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download 1080×1920 MP4
+                    Download MP4
                   </a>
                 )}
               </div>
 
-              <div className="mx-auto w-full max-w-[280px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center">
+              <div className={`mx-auto w-full ${previewAspectClass} rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center`}>
                 {activeVideo ? (
                   <video
                     key={activeVideo.id}
@@ -479,13 +878,26 @@ export default function SketchStudioPage() {
                 ) : (
                   <div className="p-6 text-center text-xs text-slate-400 space-y-2">
                     <PenTool className="h-8 w-8 mx-auto text-slate-300" />
-                    <p>Upload any image and click Render to preview your 9:16 Cinema Sketch video here.</p>
+                    <p>Upload an image on the left, tune your Whiteboard / Plotter settings, and render.</p>
                   </div>
                 )}
               </div>
 
+              {traceSheetPath && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-700">
+                    4-Stage Trace Preview (32% Trace → Ink Lines → {colorOrder.replace("_", " ")} Fill → Final)
+                  </p>
+                  <img
+                    src={fileUrl(traceSheetPath, traceSheetPath)}
+                    alt="4-stage sketch trace preview"
+                    className="w-full rounded-lg border border-slate-200"
+                  />
+                </div>
+              )}
+
               <p className="text-[11px] text-slate-500 text-center">
-                Tip: Upload the exported MP4 to YouTube Shorts and attach the official licensed Tamil track from YouTube&apos;s Shorts Audio Library.
+                Tip: Upload cleanly exported MP4 to YouTube Shorts and attach the licensed Tamil track from YouTube&apos;s Audio Library.
               </p>
             </div>
 
@@ -499,7 +911,7 @@ export default function SketchStudioPage() {
               ) : projects.length === 0 ? (
                 <p className="text-xs text-slate-400">No sketch videos rendered yet.</p>
               ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                   {projects.map((p) => {
                     const shot = p.scenes?.[0]?.shots?.[0];
                     const hasVid = shot?.mediaVersions?.some((m) => m.kind === "VIDEO_CLIP");
@@ -519,7 +931,7 @@ export default function SketchStudioPage() {
                         >
                           <p className="font-bold text-slate-900 truncate">{p.title}</p>
                           <p className="text-[11px] text-slate-500">
-                            {hasVid ? "✅ 1080×1920 Sketch Ready" : "⏳ Awaiting image upload"} · {p.targetRuntime}s
+                            {hasVid ? "✅ Rendered MP4 Ready" : "⏳ Trace Ready"} · {p.targetRuntime}s
                           </p>
                         </button>
                         <button

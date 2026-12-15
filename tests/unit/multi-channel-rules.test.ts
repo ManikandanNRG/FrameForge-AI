@@ -5,6 +5,7 @@ import { DEFAULT_CHANNEL_PRESETS, formatChannelPromptRules } from "@/lib/series/
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
 import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
+import { SKETCH_ASPECT_DIMENSIONS } from "@/lib/media/sketch-renderer";
 import { systemPrompt } from "@/lib/story/prompts";
 
 const mockOwner = vi.hoisted(() => ({ id: "test-owner-channels" }));
@@ -191,5 +192,11 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     });
     expect(portrait.imagePrompt).toContain("charcoal & colored-pencil cinema portrait");
     expect(portrait.imagePrompt).not.toContain("THREE stacked");
+  });
+
+  it("SKETCH_ASPECT_DIMENSIONS maps 9:16, 16:9, and 1:1 to exact 1080p dimensions", () => {
+    expect(SKETCH_ASPECT_DIMENSIONS["9:16"]).toEqual({ width: 1080, height: 1920 });
+    expect(SKETCH_ASPECT_DIMENSIONS["16:9"]).toEqual({ width: 1920, height: 1080 });
+    expect(SKETCH_ASPECT_DIMENSIONS["1:1"]).toEqual({ width: 1080, height: 1080 });
   });
 });

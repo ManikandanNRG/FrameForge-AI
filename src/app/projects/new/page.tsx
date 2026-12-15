@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/nav/AppShell";
 import { Button } from "@/components/ui/button";
@@ -398,6 +399,19 @@ export default function NewProjectPage() {
                   <p className="text-emerald-900/90 leading-relaxed">
                     <strong>Prompt &amp; Camera Rule:</strong> {activeChannelRules.cinematography}
                   </p>
+                )}
+                {activeChannel.slug === "cinemascenescetch" && (
+                  <div className="mt-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-rose-950 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] leading-snug">
+                      <strong>Single-Image Sketch Workflow:</strong> Skip multi-scene screenplay delays — upload one image and render a 9:16 progressive sketch or plotter video in seconds.
+                    </span>
+                    <Link
+                      href="/sketch-studio"
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-700 transition-colors shrink-0"
+                    >
+                      Open Dedicated Cinema Sketch Studio →
+                    </Link>
+                  </div>
                 )}
               </div>
             )}

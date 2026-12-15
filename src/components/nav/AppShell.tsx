@@ -12,6 +12,7 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
 } from "lucide-react";
 import {
   AiDirectorChatDrawer,
@@ -20,6 +21,7 @@ import {
 
 const navItems = [
   { href: "/projects", label: "Projects", icon: FolderOpen },
+  { href: "/sketch-studio", label: "Cinema Sketch", icon: PenTool },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -175,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       {/* Global AI Director access on /projects, /projects/new, /settings */}
-      {!hasProjectNav && (
+      {!hasProjectNav && !path.startsWith("/sketch-studio") && (
         <>
           <AiDirectorChatFloatingButton onClick={() => setShowGlobalDirector(true)} />
           <AiDirectorChatDrawer

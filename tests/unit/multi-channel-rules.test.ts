@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/client";
 import { DEFAULT_CHANNEL_PRESETS, formatChannelPromptRules } from "@/lib/series/channel-presets";
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { compileCinematicPrompt } from "@/lib/story/prompt-compiler";
+import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
 import { systemPrompt } from "@/lib/story/prompts";
 
 const mockOwner = vi.hoisted(() => ({ id: "test-owner-channels" }));
@@ -169,5 +170,26 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     expect(promptBundle.googleFlowPrompt).toContain("Cinema Scene Sketch Continuity");
     expect(promptBundle.googleFlowPrompt.toLowerCase()).not.toContain("culinary");
     expect(promptBundle.googleFlowPrompt).not.toContain("The Shadow Alchemist");
+  });
+
+  it("buildCinemaSketchPromptPack returns instant 9:16 3-panel & portrait art prompts without culinary leakage", () => {
+    const threePanel = buildCinemaSketchPromptPack({
+      songOrMovie: "Ennai Kanavillaye Netrodu (Kadhal Desam)",
+      characterFocus: "Vineeth & Tabu nostalgic rain look",
+      panelLayout: "3-panel",
+    });
+    expect(threePanel.imagePrompt).toContain("THREE stacked horizontal cinema panels");
+    expect(threePanel.imagePrompt).toContain("9:16");
+    expect(threePanel.youtubeTitle).toContain("Ennai Kanavillaye Netrodu");
+    expect(threePanel.youtubeDescription).toContain("YouTube Shorts Audio Library");
+    expect(threePanel.imagePrompt.toLowerCase()).not.toContain("cleaver");
+    expect(threePanel.imagePrompt).not.toContain("The Shadow Alchemist");
+
+    const portrait = buildCinemaSketchPromptPack({
+      songOrMovie: "Vathikuchi Pathikadhuda (Dheena)",
+      panelLayout: "portrait",
+    });
+    expect(portrait.imagePrompt).toContain("charcoal & colored-pencil cinema portrait");
+    expect(portrait.imagePrompt).not.toContain("THREE stacked");
   });
 });

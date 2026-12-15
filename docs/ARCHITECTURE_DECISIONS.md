@@ -1151,3 +1151,12 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Live `1080×1920` (`30fps`, `15.0s`) smoke render verified via `ffprobe` + frame sheet on real 3-panel cinema artwork (`test_plotter.mp4`), `npx tsc --noEmit` (`0` errors), and full `pnpm test`.
 
+## ADR-067: Dedicated Cinema Sketch Studio Side-Menu Separation & Culinary Hook Isolation
+- **Date**: 2026-12-15 · **Status**: Implemented & Verified
+- **Context**: Routing `cinemascenescetch` through the shared `/projects/new` 1-Click Film Studio triggered unnecessary `162s` multi-scene screenplay LLM generation (`7` shots across a 5-stage Film Studio nav) and leaked culinary `Hook Option 1: Acoustic Cleaver Spark Slam` / `Hook Option 2: Sizzling Pan Drop Teaser` UI panels onto non-cooking storyboards (`ennai kanavillaye netrodu song`).
+- **Decision**:
+  1. **Side-Menu Separation (`src/components/nav/AppShell.tsx`, `src/app/sketch-studio/page.tsx`, `src/app/api/sketch-studio/route.ts`, `src/lib/story/sketch-prompt.ts`)**: Added **Cinema Sketch** (`/sketch-studio`) directly in the left navigation rail so `cinemascenescetch` runs in a fast single-image workflow: instant zero-LLM ChatGPT/Gemini `9:16` art prompt + YouTube Shorts metadata generation, 1-click image upload + local `1080×1920` progressive plotter/hand/clean MP4 rendering, live 9:16 video preview/download, and a dedicated project library archive.
+  2. **Culinary Hook & Route Isolation (`src/app/projects/[projectId]/storyboard/page.tsx`, `src/app/projects/new/page.tsx`)**: Gated both the left-rail Opening Hook entry and right-pane Hook Studio strictly with `isCulinaryProject`, auto-selecting `S1.1` for non-culinary projects, and added a direct link card in `/projects/new` to `/sketch-studio` whenever `cinemascenescetch` is chosen.
+- **Verification**:
+  - Verified `/sketch-studio` returns HTTP `200`, `npx tsc --noEmit` (`0` errors), and full `pnpm test` (`tests/unit/multi-channel-rules.test.ts` + all existing unit suites).
+

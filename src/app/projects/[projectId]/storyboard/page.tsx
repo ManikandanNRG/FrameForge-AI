@@ -211,11 +211,21 @@ export default function StoryboardPage() {
       const bd = await bibleRes.json();
       setBibleAssets(bd.data?.assets ?? []);
     }
-    // Refresh selected shot
+    // Refresh selected shot (or auto-open first shot cleanly on non-culinary projects)
+    const loadedShots = (d.data?.scenes ?? []).flatMap((s: Scene) => s.shots);
     if (selected) {
-      const allShots = (d.data?.scenes ?? []).flatMap((s: Scene) => s.shots);
-      const fresh = allShots.find((sh: Shot) => sh.id === selected.id);
+      const fresh = loadedShots.find((sh: Shot) => sh.id === selected.id);
       if (fresh) setSelected(fresh);
+    } else if (loadedShots[0]) {
+      const p = d.data?.project;
+      const isCul =
+        (p?.visualStyle || "").toUpperCase().includes("CULINARY") ||
+        (p?.genre || "").toLowerCase().includes("culinary") ||
+        (p?.genre || "").toLowerCase().includes("asmr");
+      if (!isCul) {
+        setSelectedHook(null);
+        setSelected(loadedShots[0]);
+      }
     }
   }
 
@@ -1443,8 +1453,8 @@ export default function StoryboardPage() {
             </div>
           ))}
 
-          {/* 3-Second Viral Opening Hooks (Planned LAST from your Scenes 1-8) */}
-          {hookPrompts && (
+          {/* 3-Second Viral Opening Hooks (Culinary ASMR ONLY — never leak onto TVKadviser or Cinema Sketch) */}
+          {isCulinaryProject && hookPrompts && (
             <div className="mt-4 p-2.5 rounded-xl border border-amber-300 bg-gradient-to-b from-amber-500/10 via-amber-50 to-orange-50/50 shadow-2xs">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-amber-200">
                 <div className="flex items-center gap-1.5">
@@ -1514,7 +1524,7 @@ export default function StoryboardPage() {
         {/* Right: shot studio canvas */}
         <div className="flex-1 overflow-y-auto px-6 py-6 lg:px-8 bg-slate-50/40">
           {!selected ? (
-            selectedHook && hookPrompts ? (
+            isCulinaryProject && selectedHook && hookPrompts ? (
               <div className="max-w-5xl mx-auto space-y-6">
                 {/* Hook Studio Header */}
                 <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-500/10 via-amber-50 to-orange-50 p-6 shadow-xs">

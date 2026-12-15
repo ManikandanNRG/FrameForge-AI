@@ -264,8 +264,23 @@ export default function SketchStudioPage() {
     setTraceSheetPath(null);
     if (file) {
       setActiveProjectId(null);
+      setActiveVideo(null);
+      setActiveStill(null);
       setPreviewSrc(URL.createObjectURL(file));
     }
+  }
+
+  function startNewClip() {
+    setActiveProjectId(null);
+    setActiveVideo(null);
+    setActiveStill(null);
+    setSelectedFile(null);
+    setPreviewSrc(null);
+    setTraceSheetPath(null);
+    setSongOrMovie("");
+    setCharacterFocus("");
+    setPromptPack(null);
+    setError(null);
   }
 
   function buildFormData(previewOnly: boolean, reuseProjectId?: string) {
@@ -418,6 +433,22 @@ export default function SketchStudioPage() {
               </p>
             </div>
           </div>
+
+          <div className="flex items-center gap-2">
+            {activeProjectId && (
+              <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-xl">
+                Viewing saved clip
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={startNewClip}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition"
+            >
+              <Plus className="h-4 w-4" />
+              New Video Clip
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -555,21 +586,89 @@ export default function SketchStudioPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Video className="h-4 w-4 text-rose-600" />
-                  2. Drawing Controls &amp; Render ({exportResLabel})
+                  2. Upload Image &amp; Render ({exportResLabel})
                 </h2>
+                <span className="text-[11px] font-bold text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-full border border-rose-200">
+                  {selectedFile
+                    ? "New Upload Ready"
+                    : activeProjectId
+                    ? "Re-render Saved or Upload New"
+                    : "Step 2A: Drop Image Below"}
+                </span>
+              </div>
 
-                <label className="cursor-pointer">
+              {/* Prominent Drag-and-Drop / Click-to-Upload Dropzone + Primary Render Actions Above the Fold */}
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files?.[0] || null;
+                  if (f && f.type.startsWith("image/")) handleFileChange(f);
+                }}
+                className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/40 p-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <label className="cursor-pointer flex items-center gap-3 flex-1 min-w-[220px]">
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
                     onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
                   />
-                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition">
-                    <ImageIcon className="h-3.5 w-3.5 text-rose-600" />
-                    {selectedFile ? selectedFile.name : activeStill ? "Replace Image" : "Upload Image"}
-                  </span>
+                  {previewSrc ? (
+                    <img
+                      src={previewSrc}
+                      alt="Selected artwork"
+                      className="h-14 w-14 rounded-lg object-cover border border-slate-300 bg-white shrink-0"
+                    />
+                  ) : (
+                    <div className="h-14 w-14 rounded-lg bg-white border border-rose-200 flex items-center justify-center shrink-0">
+                      <Upload className="h-5 w-5 text-rose-600" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-slate-900 truncate">
+                      {selectedFile
+                        ? `Selected: ${selectedFile.name}`
+                        : previewSrc
+                        ? "Click or Drop Image Here to Start a New Clip"
+                        : "Click or Drag & Drop Image Here (JPG, PNG, WEBP)"}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Uploading any new image automatically creates a fresh Cinema Sketch clip.
+                    </p>
+                  </div>
                 </label>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={previewing || rendering || (!selectedFile && !activeStill)}
+                    onClick={() => void runTracePreview()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 transition disabled:opacity-50"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-slate-600" />
+                    {previewing ? "Tracing…" : "2s Preview"}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={rendering || previewing || (!selectedFile && !activeStill)}
+                    onClick={() => void renderSketchVideo()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                  >
+                    {rendering ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        Rendering… ({elapsedSec}s)
+                      </>
+                    ) : (
+                      <>
+                        <Video className="h-3.5 w-3.5" />
+                        {selectedFile ? `Create New ${exportResLabel} Clip` : `Render ${exportResLabel} MP4`}
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* How should it be drawn? + Colour Order */}

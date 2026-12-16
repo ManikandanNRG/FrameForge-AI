@@ -98,21 +98,25 @@ export function buildCinemaSketchPromptPack(params: {
   const thumbnailPrompts: ThumbnailPromptItem[] = [
     {
       id: "eyes_wip",
-      label: "1. Eyes Finished → Raw Wireframe",
-      hookAngle: "Highest curiosity CTR: expressive eyes are 100% done while mouth & lower face wait to be drawn.",
-      prompt: `Create a high-CTR ${aspectLabel} YouTube thumbnail illustration of "${subject}" (${focus}) captured mid-drawing ${surfaceClause} as an intentional partial-finished artwork: the TOP 45% (hair and ultra-expressive photorealistic eyes/eyebrows) is 100% finished in ${mediumLabel}, while the BOTTOM 55% (nose tip, lips, jawline, neck, and lower clothes) remains ONLY clean, sparse unfinished raw pencil wireframe outlines on blank paper. Place ${toolDesc} smoothly bridging the transition seam across the mid-cheek. High contrast, razor-sharp eyes, strictly ZERO text overlays, ZERO logos, ZERO messy smudges.`,
+      label: "1. 75% Finished Hero → Faint Pencil Dissolve",
+      hookAngle: "Highest curiosity CTR: 75% of hero characters are vibrant finished art dissolving softly into loose faint pencil lines on clean blank paper.",
+      prompt: `Create a high-CTR ${aspectLabel} YouTube thumbnail illustration of "${subject}" (${focus}) ${surfaceClause} as an artist WIP reveal matching real drawing progression: the UPPER 70-75% (expressive faces, eyes, hair, and hero upper clothing) is 100% vivid finished ${mediumLabel}, while ONLY the LOWER 25-30% dissolves gently through a soft feathered gradient into very light, loose, faint graphite pencil construction lines fading away into clean blank paper — strictly NO heavy black ink clutter and NO background details drawn in the bottom unfinished area. Place ${toolDesc} actively sketching along the lower feathered seam. High contrast faces, strictly ZERO text overlays, ZERO borders.`,
     },
     {
       id: "diagonal_split",
-      label: "2. 45° Diagonal WIP Split",
-      hookAngle: "Bold geometric before/after readable even on tiny mobile Shorts shelves.",
-      prompt: `Create a striking ${aspectLabel} YouTube thumbnail transformation of "${subject}" (${focus}) ${surfaceClause} divided cleanly by a crisp 40-degree diagonal WIP seam through the center: the UPPER-LEFT half is a vibrant 100% finished ${mediumLabel} masterpiece, while the LOWER-RIGHT half is raw minimal unshaded pencil contour outlines awaiting completion. Place ${toolDesc} right on the glowing diagonal seam line. Bold mobile thumbnail readability, crisp eye detail, strictly ZERO text overlays or borders.`,
+      label: "2. 45° Diagonal WIP Dissolve",
+      hookAngle: "72% upper-left finished masterpiece fading smoothly at bottom-right into minimal ghost-pencil lines.",
+      prompt: `Create a striking ${aspectLabel} YouTube thumbnail transformation of "${subject}" (${focus}) ${surfaceClause}: the MAIN 72% (upper-left hero characters and focal expression) is 100% finished vibrant ${mediumLabel}, smoothly blending along a slanted WIP brush seam into ONLY light, minimal, faint graphite pencil construction contours in the bottom-right 28% fading cleanly onto spotless blank paper. Place ${toolDesc} actively sketching right on the slanted transition edge. Clean negative space, crisp eyes, strictly ZERO text overlays.`,
     },
     {
       id: "color_spotlight",
-      label: "3. B&W Sketch + Hero Color Pop",
-      hookAngle: "Dramatic single focal pop against crisp monochrome sketch art.",
-      prompt: `Create an eye-catching ${aspectLabel} YouTube thumbnail of "${subject}" (${focus}) ${surfaceClause}: 80% of the entire drawing is crisp, high-contrast black-and-white ink outline sketch lines, EXCEPT one vivid full-color painterly brush reveal spotlight illuminating only the hero eyes/face and focal garment directly under ${toolDesc}. Instant visual pop, clean paper margins, strictly ZERO text overlays or watermarks.`,
+      label: "3. Center-Only Color Pop → Faint Pencil Rest",
+      hookAngle: "Center panel / main hero pops in vibrant color while outer top & bottom panels stay clean faint pencil sketches.",
+      prompt: `Create an eye-catching ${aspectLabel} YouTube thumbnail of "${subject}" (${focus}) ${surfaceClause}: ${
+        layout === "3panel"
+          ? "ONLY the MIDDLE cinema panel (center hero moment) is fully painted in vivid " + mediumLabel + ", while the TOP and BOTTOM panels remain ONLY light, clean, unfinished faint graphite pencil outlines on spotless paper"
+          : "ONLY the main central hero subject focus is vividly finished in " + mediumLabel + ", while the surrounding bottom/side areas dissolve smoothly into very basic, light, faint pencil construction strokes on clean blank paper"
+      }. Place ${toolDesc} finishing the edge of the colored center focus. Instant contrast pop, zero dark B&W clutter, strictly ZERO text overlays or watermarks.`,
     },
   ];
 

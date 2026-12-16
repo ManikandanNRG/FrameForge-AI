@@ -769,84 +769,109 @@ def render_viral_thumbnail(
     surface: str,
     thumb_style: str,
 ) -> None:
-    """Renders an exact curiosity WIP thumbnail where the unfinished region shows Hero Subject lines ONLY on spotless blank paper."""
+    """Renders a high-CTR WIP thumbnail: ~70-75% vibrant finished hero art dissolving softly into faint loose pencil construction lines."""
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     x0, y0, tw, th = bbox
     yy, xx = np.mgrid[0:height, 0:width]
 
-    # Punchy +7% contrast boost on the finished section so mobile thumbnails pop cleanly
+    # Punchy +8% contrast pop on the main finished artwork
     c_f = color_arr.astype(np.float32)
-    c_pop = np.clip((c_f - 128.0) * 1.07 + 128.0, 0, 255)
+    c_pop = np.clip((c_f - 128.0) * 1.08 + 128.0, 0, 255)
     board_f = board_arr.astype(np.float32)
     ink_f = ink_arr.astype(np.float32)
 
-    # Isolate MAIN HERO SUBJECT outlines ONLY on clean blank paper (strip outer walls, pillars, straps, borders & speckles)
+    is_dark = surface == "chalkboard"
     is_three_panel = detect_num_bands(np.abs(ink_f - board_f).max(axis=2) > 40, bbox, "9:16" if height > width else "1:1") == 3
-    roi_sal = subject_map[y0 : y0 + th, x0 : x0 + tw]
-    sal_pct = 52 if is_three_panel else 36
-    sal_cut = float(np.percentile(roi_sal, sal_pct)) if roi_sal.size > 0 else 0.40
-    inner_mask = (
-        (xx >= x0 + tw * 0.13)
-        & (xx <= x0 + tw * 0.87)
-        & (yy >= y0 + th * 0.03)
-        & (yy <= y0 + th * 0.97)
-    ).astype(np.float32)
-    hero_zone = np.clip((subject_map - sal_cut) / 0.14, 0.0, 1.0) * inner_mask
-    # Keep continuous contour lines & clean medium facial strokes while removing weak stipple dots
-    ink_contrast = np.abs(ink_f - board_f).max(axis=2)
-    stroke_floor = 70.0 if is_three_panel else 42.0
-    clean_stroke_keep = np.clip((ink_contrast - stroke_floor) / 48.0, 0.0, 1.0) * hero_zone
-    hero_ink_f = board_f * (1.0 - clean_stroke_keep[:, :, None]) + ink_f * clean_stroke_keep[:, :, None]
 
-    def composite_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
-        pil = Image.fromarray(img_arr, mode="RGB")
+    # Build clean LARGE-SCALE soft graphite/chalk construction lines (never harsh black Xerox ink)
+    c_pil = Image.fromarray(color_arr, mode="RGB").convert("L")
+    c_fine = np.asarray(c_pil.filter(ImageFilter.GaussianBlur(radius=0.8)), dtype=np.float32)
+    c_broad = np.asarray(c_pil.filter(ImageFilter.GaussianBlur(radius=3.0)), dtype=np.float32)
+    macro_dog = np.clip((c_broad - c_fine - 2.4) / 6.0, 0.0, 1.0)
+
+    # Restrict strictly to main hero contours (zero background train walls/straps/borders)
+    roi_sal = subject_map[y0 : y0 + th, x0 : x0 + tw]
+    sal_cut = float(np.percentile(roi_sal, 46 if is_three_panel else 32)) if roi_sal.size > 0 else 0.40
+    inner_mask = (
+        (xx >= x0 + tw * 0.14)
+        & (xx <= x0 + tw * 0.86)
+        & (yy >= y0 + th * 0.03)
+        & (yy <= y0 + th * 0.96)
+    ).astype(np.float32)
+    hero_zone = np.clip((subject_map - sal_cut) / 0.16, 0.0, 1.0) * inner_mask
+
+    pencil_col = np.array([104, 96, 88], dtype=np.float32) if not is_dark else np.array([205, 212, 204], dtype=np.float32)
+    line_alpha = macro_dog * hero_zone * 0.62
+
+    def blend_with_fade(finished_weight: np.ndarray, dist_past_seam: np.ndarray, nib_x: float, nib_y: float) -> Image.Image:
+        # Pencil construction lines are sharpest near the transition seam and softly fade out to blank paper further away
+        fade_span = max(80.0, th * 0.24)
+        pencil_fade = np.exp(-np.clip(dist_past_seam, 0.0, fade_span * 3.0) / fade_span).astype(np.float32)
+        eff_line_a = (line_alpha * pencil_fade)[:, :, None]
+        unfinished_f = board_f * (1.0 - eff_line_a) + pencil_col[None, None, :] * eff_line_a
+
+        w = np.clip(finished_weight, 0.0, 1.0)[:, :, None]
+        mixed = np.clip(unfinished_f * (1.0 - w) + c_pop * w, 0, 255).astype(np.uint8)
+        pil = Image.fromarray(mixed, mode="RGB")
         if pointer == "plotter":
-            return draw_plotter_overlay(pil, nx, ny, width, height)
+            return draw_plotter_overlay(pil, nib_x, nib_y, width, height)
         if pointer in ("hand", "hand_light", "hand_tan", "hand_dark"):
             variant = "hand_light" if pointer == "hand" else pointer
-            return draw_artist_hand_overlay(pil, nx, ny, pointer_variant=variant, surface=surface)
+            return draw_artist_hand_overlay(pil, nib_x, nib_y, pointer_variant=variant, surface=surface)
         return pil
 
     if thumb_style == "diagonal_split":
-        cx, cy = x0 + tw * 0.5, y0 + th * 0.48
-        # ~40 deg diagonal transition: upper-left finished, lower-right clean Hero-only contours on blank paper
-        dist = (xx - cx) * 0.68 + (yy - cy) * 0.73
-        alpha = np.clip((10.0 - dist) / 14.0, 0.0, 1.0)[:, :, None]
-        mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255)
-        seam = (np.abs(dist) < 2.4)[:, :, None]
-        seam_col = np.array([255, 250, 238], dtype=np.float32) if surface != "chalkboard" else np.array([220, 235, 225], dtype=np.float32)
-        mixed = np.where(seam, seam_col[None, None, :], mixed).astype(np.uint8)
-        nib_x, nib_y = cx + tw * 0.04, cy - th * 0.03
-        composite_tool(mixed, nib_x, nib_y).save(output_path, format="PNG")
+        # Shift diagonal down-right so ~74% is finished main art and only bottom-right dissolves to faint pencil
+        cx, cy = x0 + tw * 0.62, y0 + th * 0.62
+        dist = (xx - cx) * 0.66 + (yy - cy) * 0.75
+        soft_span = max(36.0, min(tw, th) * 0.085)
+        finished_w = np.clip((soft_span * 0.5 - dist) / soft_span, 0.0, 1.0)
+        nib_x, nib_y = x0 + tw * 0.56, y0 + th * 0.66
+        blend_with_fade(finished_w, np.maximum(0.0, dist), nib_x, nib_y).save(output_path, format="PNG")
         return
 
     if thumb_style == "color_spotlight":
-        # Anchor spotlight onto the peak saliency hero focus inside upper 65% of subject_map
-        top_lim = y0 + max(10, int(th * 0.65))
-        roi_top = subject_map[y0:top_lim, x0 : x0 + tw]
-        if roi_top.size > 0:
-            py_rel, px_rel = np.unravel_index(int(np.argmax(roi_top)), roi_top.shape)
-            peak_x, peak_y = float(x0 + px_rel), float(y0 + py_rel)
-        else:
-            peak_x, peak_y = x0 + tw * 0.5, y0 + th * 0.35
+        if is_three_panel:
+            # 3-Panel layout: keep ONLY the center panel hero couple in vivid full color; top & bottom stay crisp faint pencil lines
+            mid_y0 = y0 + th * 0.335
+            mid_y1 = y0 + th * 0.665
+            feather = max(14.0, th * 0.018)
+            in_mid = np.clip((yy - (mid_y0 - feather)) / feather, 0.0, 1.0) * np.clip(((mid_y1 + feather) - yy) / feather, 0.0, 1.0)
+            finished_w = in_mid
+            dist_out = np.maximum(0.0, np.maximum(mid_y0 - yy, yy - mid_y1))
+            nib_x = x0 + tw * 0.68
+            nib_y = mid_y1 - th * 0.03
+            blend_with_fade(finished_w, dist_out, nib_x, nib_y).save(output_path, format="PNG")
+            return
 
-        rad = max(125.0, min(tw, th) * 0.28)
-        d = np.hypot((xx - peak_x) * 0.90, (yy - peak_y) * 1.12)
-        wobble = np.sin(np.arctan2(yy - peak_y, xx - peak_x) * 7.0) * (rad * 0.06)
-        alpha = np.clip((rad + wobble - d) / (rad * 0.22), 0.0, 1.0)[:, :, None]
-        mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255).astype(np.uint8)
-        nib_x = min(float(x0 + tw - 20), peak_x + rad * 0.62)
-        nib_y = min(float(y0 + th - 20), peak_y + rad * 0.45)
-        composite_tool(mixed, nib_x, nib_y).save(output_path, format="PNG")
+        # Single portrait/scene: illuminate ONLY the central hero subject focus in color, leaving edges clean faint pencil
+        roi_c = subject_map[y0 + int(th * 0.15) : y0 + int(th * 0.75), x0 : x0 + tw]
+        if roi_c.size > 0:
+            py_rel, px_rel = np.unravel_index(int(np.argmax(roi_c)), roi_c.shape)
+            peak_x, peak_y = float(x0 + px_rel), float(y0 + int(th * 0.15) + py_rel)
+        else:
+            peak_x, peak_y = x0 + tw * 0.5, y0 + th * 0.42
+
+        rad = max(170.0, min(tw, th) * 0.34)
+        d = np.hypot((xx - peak_x) * 0.90, (yy - peak_y) * 1.02)
+        wobble = np.sin(np.arctan2(yy - peak_y, xx - peak_x) * 6.0) * (rad * 0.05)
+        finished_w = np.clip((rad + wobble - d) / (rad * 0.28), 0.0, 1.0) * np.clip(hero_zone * 1.3, 0.0, 1.0)
+        nib_x = min(float(x0 + tw - 25), peak_x + rad * 0.60)
+        nib_y = min(float(y0 + th - 25), peak_y + rad * 0.44)
+        blend_with_fade(finished_w, np.maximum(0.0, d - rad), nib_x, nib_y).save(output_path, format="PNG")
         return
 
-    # Default: eyes_wip ("Top finished hero eyes/portrait -> Clean hero wireframe below")
-    y_seam = y0 + th * 0.46
-    wobble_y = y_seam + np.sin((xx - x0) / max(30.0, tw * 0.09)) * 8.0 + np.cos((xx - x0) / max(15.0, tw * 0.04)) * 4.0
-    alpha = np.clip((wobble_y - yy) / 14.0, 0.0, 1.0)[:, :, None]
-    mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255).astype(np.uint8)
-    nib_x = x0 + tw * 0.60
-    composite_tool(mixed, nib_x, y_seam).save(output_path, format="PNG")
+    # Default: eyes_wip ("~70% top hero masterpiece softly dissolving into faint pencil construction lines")
+    seam_frac = 0.68 if is_three_panel else 0.55
+    # Slight upward diagonal right-side tilt matches real artist sketching posture (like Trisha/Vijay reference!)
+    tilt_y = (y0 + th * seam_frac) - (xx - (x0 + tw * 0.5)) * 0.14
+    wave = np.sin((xx - x0) / max(36.0, tw * 0.11)) * 12.0 + np.cos((xx - x0) / max(18.0, tw * 0.05)) * 6.0
+    seam_y = tilt_y + wave
+    soft_span = max(48.0, th * 0.11)
+    finished_w = np.clip((seam_y - yy) / soft_span, 0.0, 1.0)
+    nib_x = x0 + tw * 0.64
+    nib_y = float(y0 + th * seam_frac - (tw * 0.14) * 0.14)
+    blend_with_fade(finished_w, np.maximum(0.0, yy - seam_y), nib_x, nib_y).save(output_path, format="PNG")
 
 
 def render_sketch_video(

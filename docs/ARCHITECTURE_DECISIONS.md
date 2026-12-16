@@ -1197,3 +1197,29 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Live verified cleaned Hero-only & Center-Panel-Only `color_spotlight` WIP trio (`thumb_master_trio.png`), `python -m py_compile`, `npx tsc --noEmit` (`0` errors), `/sketch-studio` HTTP `200`, and `pnpm test` (`43/43` files, `221/221` tests passing).
 
+## ADR-072: Painterly Brush Stylization, Camera Background Removal & Partial One-Eye Color Swath
+- **Date**: 2026-12-16 · **Status**: Implemented & Verified
+- **Context**: When users upload raw camera photographs (`sketch-source-v1797417185324.png`), rendering unstylized photo pixels or keeping blurry corner pillars made the thumbnail look like a cropped photograph rather than a genuine hand-drawn colored-pencil WIP artwork.
+- **Decision**:
+  1. **Zero-Photo Stylizer (`scripts/sketch_renderer.py`)**: Synthesized a classic Color-Dodge monochrome graphite sketch (`graphite_sketch_f`) and a painterly colored-pencil brush layer (`painted_hero_f` via Median pigment simplification + diagonal pencil-hatch texture + charcoal line multiply) so even raw photos look 100% hand-drawn.
+  2. **Portrait Foreground Isolation**: Added skin-core detection, anatomical head/torso silhouette envelope, and bottom gradient fade to keep camera bokeh walls/pillars and watermarks off the canvas onto spotless paper.
+  3. **Partial Bristle-Streaked Mask (~30–42% Color)**: Added a motion-streaked `bristle_field` so ONLY a partial diagonal brush swath (one eye + nose bridge + cheek, or partial center panel on 3-panel collages) renders in color while the other eye, hair, mouth, and torso remain detailed graphite pencil sketch. Updated all 3 ChatGPT thumbnail prompts in `src/lib/story/sketch-prompt.ts` to match.
+- **Verification**:
+  - Live verified directly on the user's Ajith camera photograph across all 3 modes + 3-panel centerpiece (`ajith_painterly_verify.png`), `python -m py_compile`, `npx tsc --noEmit` (`0` errors), `/sketch-studio` HTTP `200`, and `pnpm test` (`43/43` files, `221/221` tests passing).
+
+
+## ADR-073: Undrawn Lower Dissolve for Cinema Sketch WIP Thumbnails
+
+**Context:** After isolating the hero subject from camera bokeh and stylizing the partial color swatch with painterly colored-pencil texture (`ADR-072`), generated WIP thumbnails still rendered dark shaded graphite details across the lower chest, plaid shirt cuffs, wristwatch, and folded arms down to 78% frame height, making portraits look nearly completed rather than mid-drawing.
+
+**Decision:** Keep all graphite shading (`graphite_sketch_f`) and partial bristle color (`painted_hero_f` masked by `shaded_mask`) strictly above a slanted neck/upper-collar boundary (`y_cut` on single portraits, Panel 2 bottom on 3-panel collages), then replace dark tonal fills below `y_cut` with `sparse_outline_f` (pale broken high-pass contour lines decaying exponentially onto pure empty paper) and trim 14px source letterbox edges (`frame_trim`) so JPEG borders do not render bars above the subject's crown.
+
+**Consequences:** Clickbait curiosity thumbnails retain the user-approved partial eye/cheek painterly color while clearly leaving lower garments, wrists, arms, and bottom panels genuinely undrawn on clean paper. Zero effect on main sketch video rendering or `theinediblekitchen`/`TVKadviser` workflows.
+
+## ADR-074: 20–25% B&W Lower Blueprint Outlines & Auto Single-Hero Thumbnail Crop
+
+**Context:** Completely blanking the lower 55% of portrait thumbnails left too much empty canvas below the face, while 3-panel collage uploads shrank subjects into stacked mini-frames with surrounding background objects.
+
+**Decision:** Keep upper head/face shading and partial painterly eye/cheek color unchanged (`ADR-072`), and render lower torso/arm contours down to ~78% frame height strictly as thin ~25% B&W pencil outlines (`bw_contour * anat_env * lower_reach`) without dark shaded fills or bottom watermarks. When `thumbnail_only=True` receives a 3-panel collage (detected via raw horizontal seam gradients `_detect_panel_seams_raw`) or wide horizontal shot, `_extract_single_hero_crop` isolates the primary middle-panel hero (`compute_subject_map` peak column window) so every thumbnail displays one bold center subject with background props stripped.
+
+**Consequences:** Full-figure poses stay recognizable as unfinished artist linework beneath a vivid focal WIP face, and multi-panel uploads produce clean single-subject thumbnails without touching `render_sketch_video` video animation paths or unrelated channel workflows.

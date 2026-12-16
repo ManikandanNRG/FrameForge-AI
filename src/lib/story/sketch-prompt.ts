@@ -98,25 +98,25 @@ export function buildCinemaSketchPromptPack(params: {
   const thumbnailPrompts: ThumbnailPromptItem[] = [
     {
       id: "eyes_wip",
-      label: "1. 75% Finished Hero → Faint Pencil Dissolve",
-      hookAngle: "Highest curiosity CTR: 75% of hero characters are vibrant finished art dissolving softly into loose faint pencil lines on clean blank paper.",
-      prompt: `Create a high-CTR ${aspectLabel} YouTube thumbnail illustration of "${subject}" (${focus}) ${surfaceClause} as an artist WIP reveal matching real drawing progression: the UPPER 70-75% (expressive faces, eyes, hair, and hero upper clothing) is 100% vivid finished ${mediumLabel}, while ONLY the LOWER 25-30% dissolves gently through a soft feathered gradient into very light, loose, faint graphite pencil construction lines fading away into clean blank paper — strictly NO heavy black ink clutter and NO background details drawn in the bottom unfinished area. Place ${toolDesc} actively sketching along the lower feathered seam. High contrast faces, strictly ZERO text overlays, ZERO borders.`,
+      label: "1. One-Eye Brush Reveal over Graphite Sketch",
+      hookAngle: "Zero camera photo look — monochrome graphite pencil sketch across left eye/mouth/hair with ONLY ~35% streaky hand-painted color over the right eye & cheek.",
+      prompt: `Create a hyper-authentic ${aspectLabel} hand-drawn artist WIP thumbnail illustration of "${subject}" (${focus}) strictly ${surfaceClause} with ZERO photographic background or bokeh scenery (pure blank sketchbook paper around the head and shoulders): draw 65% of the portrait — including the left eye, mustache, mouth, jawline, and hair curls — as a crisp monochrome fine graphite pencil sketch fading softly into loose outlines below the chin, while ONLY a partial ~35% streaky diagonal brushstroke across the RIGHT eye, nose bridge, and cheek is actively colored in warm hand-painted colored-pencil & brush pigment showing visible paper grain and charcoal pencil contours right through the color. Place ${toolDesc} actively painting along the ragged bristle edge on the cheek. Strictly ZERO photo look, ZERO full-face coloring, ZERO background walls, ZERO text overlays.`,
     },
     {
       id: "diagonal_split",
-      label: "2. 45° Diagonal WIP Dissolve",
-      hookAngle: "72% upper-left finished masterpiece fading smoothly at bottom-right into minimal ghost-pencil lines.",
-      prompt: `Create a striking ${aspectLabel} YouTube thumbnail transformation of "${subject}" (${focus}) ${surfaceClause}: the MAIN 72% (upper-left hero characters and focal expression) is 100% finished vibrant ${mediumLabel}, smoothly blending along a slanted WIP brush seam into ONLY light, minimal, faint graphite pencil construction contours in the bottom-right 28% fading cleanly onto spotless blank paper. Place ${toolDesc} actively sketching right on the slanted transition edge. Clean negative space, crisp eyes, strictly ZERO text overlays.`,
+      label: "2. Partial Angled Color Swath",
+      hookAngle: "40% ragged colored-pencil brush sweep over 60% detailed monochrome pencil sketch on spotless paper.",
+      prompt: `Create a striking ${aspectLabel} hand-drawn WIP thumbnail illustration of "${subject}" (${focus}) strictly ${surfaceClause} with ZERO background clutter or photo bokeh: render 60% of the main subject in crisp monochrome graphite pencil sketch dissolving gently into faint outline strokes at the bottom, with ONLY an angled 40% streaky brush-painted colored-pencil swath sweeping across the upper-right temple and eye — never coloring the full face or full object. Visible paper tooth and diagonal brush bristle edges under ${toolDesc}. Strictly ZERO camera photo texture, ZERO text overlays.`,
     },
     {
       id: "color_spotlight",
-      label: "3. Center-Only Color Pop → Faint Pencil Rest",
-      hookAngle: "Center panel / main hero pops in vibrant color while outer top & bottom panels stay clean faint pencil sketches.",
-      prompt: `Create an eye-catching ${aspectLabel} YouTube thumbnail of "${subject}" (${focus}) ${surfaceClause}: ${
+      label: "3. Focal Color Splash on Sketch",
+      hookAngle: "Center-only partial brush pop (~30-40% color) surrounded by crisp monochrome sketch on blank paper.",
+      prompt: `Create an eye-catching ${aspectLabel} hand-drawn sketch thumbnail of "${subject}" (${focus}) strictly ${surfaceClause} with spotless blank paper background: ${
         layout === "3panel"
-          ? "ONLY the MIDDLE cinema panel (center hero moment) is fully painted in vivid " + mediumLabel + ", while the TOP and BOTTOM panels remain ONLY light, clean, unfinished faint graphite pencil outlines on spotless paper"
-          : "ONLY the main central hero subject focus is vividly finished in " + mediumLabel + ", while the surrounding bottom/side areas dissolve smoothly into very basic, light, faint pencil construction strokes on clean blank paper"
-      }. Place ${toolDesc} finishing the edge of the colored center focus. Instant contrast pop, zero dark B&W clutter, strictly ZERO text overlays or watermarks.`,
+          ? "keep TOP and BOTTOM panels as light unfinished monochrome pencil outlines, and paint ONLY a partial ~45% hand-brushed watercolor & colored-pencil swath over the hero couple inside the CENTER panel"
+          : "draw the entire portrait as a crisp monochrome graphite pencil sketch and paint ONLY one focused ~30% streaky brush color splash over one eye and upper cheek"
+      } with visible pencil crosshatching underneath. Place ${toolDesc} at the edge of the paint stroke. Strictly ZERO camera look, ZERO background walls, ZERO text overlays.`,
     },
   ];
 

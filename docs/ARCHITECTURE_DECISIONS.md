@@ -1179,3 +1179,21 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Verified on real 3-panel cinema artwork (`v2_early_frames.png`, `v2_full_timeline.png`, `v2_rotated_preview.png`, `v2_vector_hand_20s.mp4`), `python -m py_compile`, `npx tsc --noEmit` (`0` errors), and full `pnpm test`.
 
+## ADR-070: Universal ChatGPT Art-Style Prompt Studio & Auto Single/Multi-Panel Detection
+- **Date**: 2026-12-16 · **Status**: Implemented & Verified
+- **Context**: Creators don't only render 3-panel collages — they also generate single graphite portraits, anime characters, full-frame cinema scenes, or attach existing photos to convert into sketches. Hardcoding `3` vertical bands in `scripts/sketch_renderer.py` and locking Section 1 prompts to colored-pencil multi-panels limited versatility.
+- **Decision**:
+  1. **Universal Art-Style & Layout Prompt Pack (`src/lib/story/sketch-prompt.ts`, `src/app/api/sketch-studio/route.ts`, `src/app/sketch-studio/page.tsx`)**: Added 4 Art Styles (`Color Pencil`, `B&W Graphite`, `Anime / Ink`, `Photo → Sketch` converter) × 3 Layouts (`Single Scene`, `Hero Portrait`, `3-Panel`), automatically synced with the active `aspect` (`9:16`, `16:9`, `1:1`) and `surface` (`Cream Sketchpad`, `Whiteboard`, `Chalkboard`).
+  2. **Auto Layout Detection (`detect_num_bands` in `scripts/sketch_renderer.py`)**: Inspects horizontal dividers/gutters to treat single portraits/scenes as `1` continuous canvas (avoiding mid-face horizontal band slicing) while keeping Top → Mid → Bottom ordering on true 3-panel collages.
+- **Verification**:
+  - Verified live single-portrait preview (`girl_portrait_preview.png` on `whiteboard` + `hand_light` + `cover`), `npx tsc --noEmit` (`0` errors), `/sketch-studio` HTTP `200`, and `pnpm test` (`43/43` files, `221/221` tests passing).
+
+## ADR-071: Curiosity WIP Thumbnail Prompts & 1-Click Exact Partial-Finished Thumbnail Generator
+- **Date**: 2026-12-16 · **Status**: Implemented & Verified
+- **Context**: Creators want high-CTR "unfinished-to-masterpiece" curiosity thumbnails (e.g., finished expressive eyes vs. raw wireframe chin/mouth) without ChatGPT altering the subject's likeness relative to the uploaded sketch video.
+- **Decision**:
+  1. **3-Option Thumbnail Prompt Tabs (`src/lib/story/sketch-prompt.ts`, `src/app/sketch-studio/page.tsx`)**: Added `eyes_wip` ("Eyes Finished → Raw Wireframe"), `diagonal_split` ("45° Diagonal WIP Split"), and `color_spotlight` ("B&W Sketch + Hero Color Pop") prompts synced with selected Format, Surface, Art Style, and Drawing Tool (`plotter` vs `hand`).
+  2. **1-Click WIP PNG Exporter (`scripts/sketch_renderer.py`, `src/lib/media/sketch-renderer.ts`, `src/app/api/sketch-studio/route.ts`)**: Added `render_viral_thumbnail()` (`--thumbnail-only`, `--thumb-style`) producing crisp +7%-contrast partial-finished PNGs directly from the real uploaded artwork with the selected **Studio Hand** or **Pen Plotter** anchored along the seam (`<1s` render). Isolated the unfinished region via `hero_ink_f` so background walls, hanging straps, pillars, and outer borders stay clean blank paper while only main subject contours remain.
+- **Verification**:
+  - Live verified cleaned Hero-only WIP trio (`thumb_clean_trio.png`), `python -m py_compile`, `npx tsc --noEmit` (`0` errors), `/sketch-studio` HTTP `200`, and `pnpm test` (`43/43` files, `221/221` tests passing).
+

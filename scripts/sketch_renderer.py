@@ -201,6 +201,37 @@ _OFFSETS_8: Tuple[Tuple[int, int], ...] = (
 )
 
 
+def detect_num_bands(
+    ink_mask: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    aspect: str,
+) -> int:
+    """Auto-detects whether a 9:16 image actually contains 3 stacked panels vs a single portrait/scene."""
+    if aspect != "9:16":
+        return 1
+    x0, y0, tw, th = bbox
+    roi = ink_mask[y0 : y0 + th, x0 + int(tw * 0.12) : x0 + int(tw * 0.88)]
+    if roi.size == 0 or th < 120:
+        return 1
+    row_density = roi.mean(axis=1)
+
+    def has_panel_seam(frac_lo: float, frac_hi: float) -> bool:
+        band = row_density[int(th * frac_lo) : int(th * frac_hi)]
+        if len(band) < 3:
+            return False
+        # Either a strong continuous horizontal border rule (> 0.62) OR a wide clean white gutter (< 0.025 across 4+ rows)
+        if float(band.max()) >= 0.62:
+            return True
+        low = band < 0.025
+        # check 4 consecutive clean rows
+        for k in range(len(low) - 3):
+            if low[k : k + 4].all():
+                return True
+        return False
+
+    return 3 if (has_panel_seam(0.24, 0.42) and has_panel_seam(0.58, 0.76)) else 1
+
+
 def extract_vector_polylines(
     ink_mask: np.ndarray,
     subject_map: np.ndarray,
@@ -210,6 +241,7 @@ def extract_vector_polylines(
     aspect: str = "9:16",
     color_order: str = "subject_first",
     min_path_len: int = 4,
+    num_bands: int = 1,
 ) -> List[List[Tuple[float, float]]]:
     """Skeletonizes ink_mask and orders curves in Two Passes: Hero Subjects first, then Background details."""
     # Downsample 2x via 2x2 max-pooling -> clean 1px curves in < 80ms
@@ -307,15 +339,14 @@ def extract_vector_polylines(
     if not full_chains:
         return [[(width * 0.5, height * 0.5)]]
 
-    # Classify each curve by panel AND Subject Tier (0 = Hero Subject foreground, 1 = Background walls/borders/details)
+    # Classify each curve by auto-detected panel AND Subject Tier (0 = Hero Subject, 1 = Background details)
     x0, y0, tw, th = bbox
-    num_bands = 3 if aspect == "9:16" else 2
     sal_scores: List[float] = []
     meta_chains: List[Tuple[int, float, bool, List[Tuple[float, float]]]] = []
 
     for pts in full_chains:
         mid_x, mid_y = pts[len(pts) // 2]
-        band = int(max(0, min(num_bands - 1, ((mid_y - y0) // max(1, th / 3.0)) if aspect == "9:16" else ((mid_x - x0) // max(1, tw / 2.0)))))
+        band = int(max(0, min(num_bands - 1, (mid_y - y0) // max(1, th / float(num_bands))))) if num_bands > 1 else 0
         xs_c = [max(0, min(width - 1, int(p[0]))) for p in pts]
         ys_c = [max(0, min(height - 1, int(p[1]))) for p in pts]
         sal_val = float(np.mean(subject_map[ys_c, xs_c]))
@@ -396,6 +427,7 @@ def build_color_brush_ops(
     aspect: str = "9:16",
     color_order: str = "subject_first",
     is_dark_board: bool = False,
+    num_bands: int = 1,
 ) -> List[Tuple[Tuple[float, float], Tuple[float, float], bool, int]]:
     """Builds segmented zig-zag brush strokes so colors paint progressively under the moving hand."""
     x0, y0, tw, th = bbox
@@ -424,7 +456,7 @@ def build_color_brush_ops(
                 continue
             sal_mean = float(subject_map[py0:py1, px0:px1].mean())
             cx, cy = (px0 + px1) // 2, (py0 + py1) // 2
-            panel = int(max(0, min(2, (cy - y0) // max(1, th / 3.0)))) if aspect == "9:16" else 0
+            panel = int(max(0, min(num_bands - 1, (cy - y0) // max(1, th / float(num_bands))))) if num_bands > 1 else 0
             # Border zones fill very last in subject_first (like Frame 10 outer frame in WhiteboardAnimation.ai!)
             near_border = (
                 px0 < x0 + int(tw * 0.07)
@@ -724,6 +756,99 @@ def synth_pencil_audio_wav(wav_path: str, duration: float, speeds: List[float], 
         wf.writeframes(np.stack([pcm, pcm], axis=-1).tobytes())
 
 
+def render_viral_thumbnail(
+    output_path: str,
+    board_arr: np.ndarray,
+    ink_arr: np.ndarray,
+    color_arr: np.ndarray,
+    subject_map: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    width: int,
+    height: int,
+    pointer: str,
+    surface: str,
+    thumb_style: str,
+) -> None:
+    """Renders an exact curiosity WIP thumbnail where the unfinished region shows Hero Subject lines ONLY on spotless blank paper."""
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    x0, y0, tw, th = bbox
+    yy, xx = np.mgrid[0:height, 0:width]
+
+    # Punchy +7% contrast boost on the finished section so mobile thumbnails pop cleanly
+    c_f = color_arr.astype(np.float32)
+    c_pop = np.clip((c_f - 128.0) * 1.07 + 128.0, 0, 255)
+    board_f = board_arr.astype(np.float32)
+    ink_f = ink_arr.astype(np.float32)
+
+    # Isolate MAIN HERO SUBJECT outlines ONLY on clean blank paper (strip outer walls, pillars, straps, borders & speckles)
+    is_three_panel = detect_num_bands(np.abs(ink_f - board_f).max(axis=2) > 40, bbox, "9:16" if height > width else "1:1") == 3
+    roi_sal = subject_map[y0 : y0 + th, x0 : x0 + tw]
+    sal_pct = 52 if is_three_panel else 36
+    sal_cut = float(np.percentile(roi_sal, sal_pct)) if roi_sal.size > 0 else 0.40
+    inner_mask = (
+        (xx >= x0 + tw * 0.13)
+        & (xx <= x0 + tw * 0.87)
+        & (yy >= y0 + th * 0.03)
+        & (yy <= y0 + th * 0.97)
+    ).astype(np.float32)
+    hero_zone = np.clip((subject_map - sal_cut) / 0.14, 0.0, 1.0) * inner_mask
+    # Keep continuous contour lines & clean medium facial strokes while removing weak stipple dots
+    ink_contrast = np.abs(ink_f - board_f).max(axis=2)
+    stroke_floor = 70.0 if is_three_panel else 42.0
+    clean_stroke_keep = np.clip((ink_contrast - stroke_floor) / 48.0, 0.0, 1.0) * hero_zone
+    hero_ink_f = board_f * (1.0 - clean_stroke_keep[:, :, None]) + ink_f * clean_stroke_keep[:, :, None]
+
+    def composite_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
+        pil = Image.fromarray(img_arr, mode="RGB")
+        if pointer == "plotter":
+            return draw_plotter_overlay(pil, nx, ny, width, height)
+        if pointer in ("hand", "hand_light", "hand_tan", "hand_dark"):
+            variant = "hand_light" if pointer == "hand" else pointer
+            return draw_artist_hand_overlay(pil, nx, ny, pointer_variant=variant, surface=surface)
+        return pil
+
+    if thumb_style == "diagonal_split":
+        cx, cy = x0 + tw * 0.5, y0 + th * 0.48
+        # ~40 deg diagonal transition: upper-left finished, lower-right clean Hero-only contours on blank paper
+        dist = (xx - cx) * 0.68 + (yy - cy) * 0.73
+        alpha = np.clip((10.0 - dist) / 14.0, 0.0, 1.0)[:, :, None]
+        mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255)
+        seam = (np.abs(dist) < 2.4)[:, :, None]
+        seam_col = np.array([255, 250, 238], dtype=np.float32) if surface != "chalkboard" else np.array([220, 235, 225], dtype=np.float32)
+        mixed = np.where(seam, seam_col[None, None, :], mixed).astype(np.uint8)
+        nib_x, nib_y = cx + tw * 0.04, cy - th * 0.03
+        composite_tool(mixed, nib_x, nib_y).save(output_path, format="PNG")
+        return
+
+    if thumb_style == "color_spotlight":
+        # Anchor spotlight onto the peak saliency hero focus inside upper 65% of subject_map
+        top_lim = y0 + max(10, int(th * 0.65))
+        roi_top = subject_map[y0:top_lim, x0 : x0 + tw]
+        if roi_top.size > 0:
+            py_rel, px_rel = np.unravel_index(int(np.argmax(roi_top)), roi_top.shape)
+            peak_x, peak_y = float(x0 + px_rel), float(y0 + py_rel)
+        else:
+            peak_x, peak_y = x0 + tw * 0.5, y0 + th * 0.35
+
+        rad = max(125.0, min(tw, th) * 0.28)
+        d = np.hypot((xx - peak_x) * 0.90, (yy - peak_y) * 1.12)
+        wobble = np.sin(np.arctan2(yy - peak_y, xx - peak_x) * 7.0) * (rad * 0.06)
+        alpha = np.clip((rad + wobble - d) / (rad * 0.22), 0.0, 1.0)[:, :, None]
+        mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255).astype(np.uint8)
+        nib_x = min(float(x0 + tw - 20), peak_x + rad * 0.62)
+        nib_y = min(float(y0 + th - 20), peak_y + rad * 0.45)
+        composite_tool(mixed, nib_x, nib_y).save(output_path, format="PNG")
+        return
+
+    # Default: eyes_wip ("Top finished hero eyes/portrait -> Clean hero wireframe below")
+    y_seam = y0 + th * 0.46
+    wobble_y = y_seam + np.sin((xx - x0) / max(30.0, tw * 0.09)) * 8.0 + np.cos((xx - x0) / max(15.0, tw * 0.04)) * 4.0
+    alpha = np.clip((wobble_y - yy) / 14.0, 0.0, 1.0)[:, :, None]
+    mixed = np.clip(hero_ink_f * (1.0 - alpha) + c_pop * alpha, 0, 255).astype(np.uint8)
+    nib_x = x0 + tw * 0.60
+    composite_tool(mixed, nib_x, y_seam).save(output_path, format="PNG")
+
+
 def render_sketch_video(
     input_path: str,
     output_path: str,
@@ -739,6 +864,8 @@ def render_sketch_video(
     fps: int = 30,
     audio_style: str = "plotter",
     preview_only: bool = False,
+    thumbnail_only: bool = False,
+    thumb_style: str = "eyes_wip",
     ffmpeg_bin: str = "ffmpeg",
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
@@ -746,11 +873,36 @@ def render_sketch_video(
     board_arr, full_ink_mask, ink_arr, color_arr, subject_map, bbox, is_dark_board = load_fitted_layers(
         input_path=input_path, width=width, height=height, fit_mode=fit_mode, surface=surface, pen_hold=pen_hold,
     )
+    if thumbnail_only:
+        render_viral_thumbnail(
+            output_path=output_path,
+            board_arr=board_arr,
+            ink_arr=ink_arr,
+            color_arr=color_arr,
+            subject_map=subject_map,
+            bbox=bbox,
+            width=width,
+            height=height,
+            pointer=pointer,
+            surface=surface,
+            thumb_style=thumb_style,
+        )
+        return
+
     hp = PEN_HOLD_PARAMS.get(pen_hold, PEN_HOLD_PARAMS["medium"])
 
-    # 1. Extract continuous skeleton curve paths (Subject-First / Background-First / Sweep)
+    # 1. Auto-detect single portrait/scene vs stacked 3-panel layout & trace continuous curves
+    num_bands = detect_num_bands(full_ink_mask, bbox, aspect)
     polylines = extract_vector_polylines(
-        full_ink_mask, subject_map, bbox, width, height, aspect=aspect, color_order=color_order, min_path_len=int(hp["min_path_len"]),
+        full_ink_mask,
+        subject_map,
+        bbox,
+        width,
+        height,
+        aspect=aspect,
+        color_order=color_order,
+        min_path_len=int(hp["min_path_len"]),
+        num_bands=num_bands,
     )
 
     # Flatten polylines into per-segment curve ops with smooth pen-hover hops between distant arcs
@@ -785,6 +937,7 @@ def render_sketch_video(
     brush_ops = build_color_brush_ops(
         color_arr=color_arr, board_arr=board_arr, subject_map=subject_map, bbox=bbox,
         width=width, height=height, aspect=aspect, color_order=color_order, is_dark_board=is_dark_board,
+        num_bands=num_bands,
     )
 
     def draw_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
@@ -988,6 +1141,8 @@ def main() -> None:
     parser.add_argument("--audio", choices=["0", "1"], default="1")
     parser.add_argument("--audio-style", choices=["plotter", "marker", "chalk", "mute"], default=None)
     parser.add_argument("--preview-only", action="store_true")
+    parser.add_argument("--thumbnail-only", action="store_true")
+    parser.add_argument("--thumb-style", choices=["eyes_wip", "diagonal_split", "color_spotlight"], default="eyes_wip")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
 
@@ -1004,7 +1159,8 @@ def main() -> None:
         aspect=args.aspect, fit_mode=args.fit, surface=args.surface, draw_mode=args.draw_mode,
         color_order=args.color_order, pen_hold=args.pen_hold, lines_ratio=args.lines_ratio,
         duration=max(8.0, min(120.0, args.duration)), fps=max(15, min(60, args.fps)),
-        audio_style=resolved_audio, preview_only=args.preview_only, ffmpeg_bin=args.ffmpeg,
+        audio_style=resolved_audio, preview_only=args.preview_only,
+        thumbnail_only=args.thumbnail_only, thumb_style=args.thumb_style, ffmpeg_bin=args.ffmpeg,
     )
 
 

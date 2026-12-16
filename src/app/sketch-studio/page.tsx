@@ -49,8 +49,16 @@ interface SketchProject {
   }>;
 }
 
+interface ThumbnailPromptItem {
+  id: "eyes_wip" | "diagonal_split" | "color_spotlight";
+  label: string;
+  hookAngle: string;
+  prompt: string;
+}
+
 interface PromptPack {
   imagePrompt: string;
+  thumbnailPrompts?: ThumbnailPromptItem[];
   youtubeTitle: string;
   youtubeDescription: string;
   tags: string;
@@ -153,8 +161,10 @@ export default function SketchStudioPage() {
   // Instant Art Prompt + YouTube Metadata generator state
   const [songOrMovie, setSongOrMovie] = useState("");
   const [characterFocus, setCharacterFocus] = useState("");
-  const [panelLayout, setPanelLayout] = useState<"3panel" | "portrait">("3panel");
+  const [panelLayout, setPanelLayout] = useState<"single_scene" | "portrait" | "3panel">("single_scene");
+  const [artStyle, setArtStyle] = useState<"color_pencil" | "graphite" | "anime_ink" | "photo_to_sketch">("color_pencil");
   const [promptPack, setPromptPack] = useState<PromptPack | null>(null);
+  const [activeThumbPromptTab, setActiveThumbPromptTab] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight">("eyes_wip");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // SpeedPaint & WhiteboardAnimation Controls
@@ -162,6 +172,9 @@ export default function SketchStudioPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [traceSheetPath, setTraceSheetPath] = useState<string | null>(null);
+  const [thumbStyle, setThumbStyle] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight">("eyes_wip");
+  const [generatedThumb, setGeneratedThumb] = useState<{ path: string; filename: string } | null>(null);
+  const [thumbLoading, setThumbLoading] = useState(false);
   const [pointer, setPointer] = useState<PointerVariant>("plotter");
   const [aspect, setAspect] = useState<AspectRatioOption>("9:16");
   const [fitMode, setFitMode] = useState<FitModeOption>("contain");
@@ -249,7 +262,7 @@ export default function SketchStudioPage() {
     const r = await fetch("/api/sketch-studio", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ songOrMovie, characterFocus, panelLayout }),
+      body: JSON.stringify({ songOrMovie, characterFocus, panelLayout, artStyle, aspect, surface, pointer }),
     });
     const d = await r.json();
     if (r.ok && d.data?.promptPack) {
@@ -262,6 +275,7 @@ export default function SketchStudioPage() {
   function handleFileChange(file: File | null) {
     setSelectedFile(file);
     setTraceSheetPath(null);
+    setGeneratedThumb(null);
     if (file) {
       setActiveProjectId(null);
       setActiveVideo(null);
@@ -277,13 +291,14 @@ export default function SketchStudioPage() {
     setSelectedFile(null);
     setPreviewSrc(null);
     setTraceSheetPath(null);
+    setGeneratedThumb(null);
     setSongOrMovie("");
     setCharacterFocus("");
     setPromptPack(null);
     setError(null);
   }
 
-  function buildFormData(previewOnly: boolean, reuseProjectId?: string) {
+  function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string) {
     const form = new FormData();
     if (selectedFile) form.append("file", selectedFile);
     if (reuseProjectId) form.append("projectId", reuseProjectId);
@@ -291,6 +306,7 @@ export default function SketchStudioPage() {
     form.append("songOrMovie", songOrMovie.trim() || "Tamil Cinema Sketch");
     form.append("characterFocus", characterFocus.trim());
     form.append("panelLayout", panelLayout);
+    form.append("artStyle", artStyle);
     form.append("pointer", pointer);
     form.append("aspect", aspect);
     form.append("fitMode", fitMode);
@@ -301,7 +317,11 @@ export default function SketchStudioPage() {
     form.append("linesRatio", String(linesRatio));
     form.append("durationSeconds", String(durationSeconds));
     form.append("audioStyle", audioStyle);
-    if (previewOnly) form.append("previewOnly", "1");
+    if (mode === "preview") form.append("previewOnly", "1");
+    if (mode === "thumbnail") {
+      form.append("thumbnailOnly", "1");
+      form.append("thumbStyle", thumbStyle);
+    }
     return form;
   }
 
@@ -316,7 +336,7 @@ export default function SketchStudioPage() {
     try {
       const r = await fetch("/api/sketch-studio", {
         method: "POST",
-        body: buildFormData(true, reuseId),
+        body: buildFormData("preview", reuseId),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error?.message || "Trace preview failed");
@@ -351,7 +371,7 @@ export default function SketchStudioPage() {
     try {
       const r = await fetch("/api/sketch-studio", {
         method: "POST",
-        body: buildFormData(false, reuseId),
+        body: buildFormData("video", reuseId),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error?.message || "Failed to render progressive sketch video");
@@ -373,6 +393,41 @@ export default function SketchStudioPage() {
         timerRef.current = null;
       }
       setRendering(false);
+    }
+  }
+
+  async function generateWipThumbnail() {
+    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !reuseId) {
+      setError("Upload an artwork or photo first.");
+      return;
+    }
+    setThumbLoading(true);
+    setError(null);
+    try {
+      const r = await fetch("/api/sketch-studio", {
+        method: "POST",
+        body: buildFormData("thumbnail", reuseId),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Thumbnail generation failed");
+      if (d.data?.thumbnailPath) {
+        setGeneratedThumb({
+          path: d.data.thumbnailPath,
+          filename: d.data.thumbnailFilename || "sketch-thumbnail.png",
+        });
+      }
+      if (d.data?.projectId) setActiveProjectId(d.data.projectId);
+      if (d.data?.stillMedia) {
+        setActiveStill(d.data.stillMedia);
+        setPreviewSrc(fileUrl(d.data.stillMedia.storagePath, d.data.stillMedia.id));
+      }
+      setSelectedFile(null);
+      await loadProjects();
+    } catch (err: any) {
+      setError(err?.message || "Thumbnail generation failed");
+    } finally {
+      setThumbLoading(false);
     }
   }
 
@@ -484,50 +539,73 @@ export default function SketchStudioPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left Column: Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
           <div className="lg:col-span-7 space-y-5">
-            {/* Step 1: Instant Art Prompt & Shorts Pack */}
+            {/* Step 1: Universal Art Prompt & Shorts Pack */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-rose-600" />
-                  1. Cinema Scene Sketch Prompt &amp; YouTube Pack
+                  1. ChatGPT / Gemini Image Prompt &amp; YouTube Pack
                 </h2>
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setPanelLayout("3panel")}
-                    className={`px-2.5 py-1 rounded-lg font-bold border transition ${
-                      panelLayout === "3panel"
-                        ? "bg-rose-600 text-white border-rose-600"
-                        : "bg-slate-50 text-slate-600 border-slate-200"
-                    }`}
-                  >
-                    3-Panel Cinema
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPanelLayout("portrait")}
-                    className={`px-2.5 py-1 rounded-lg font-bold border transition ${
-                      panelLayout === "portrait"
-                        ? "bg-rose-600 text-white border-rose-600"
-                        : "bg-slate-50 text-slate-600 border-slate-200"
-                    }`}
-                  >
-                    Hero Portrait
-                  </button>
+                <div className="flex items-center gap-1 text-[11px]">
+                  {(
+                    [
+                      { id: "single_scene", label: "Single Scene" },
+                      { id: "portrait", label: "Hero Portrait" },
+                      { id: "3panel", label: "3-Panel" },
+                    ] as const
+                  ).map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => setPanelLayout(l.id)}
+                      className={`px-2.5 py-1 rounded-lg font-bold border transition ${
+                        panelLayout === l.id
+                          ? "bg-rose-600 text-white border-rose-600"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
                 </div>
+              </div>
+
+              {/* Art Style Selector for Any Sketch Type */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: "color_pencil", label: "🎨 Color Pencil" },
+                    { id: "graphite", label: "✏️ B&W Graphite" },
+                    { id: "anime_ink", label: "🖌️ Anime / Ink" },
+                    { id: "photo_to_sketch", label: "📸 Photo → Sketch" },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setArtStyle(s.id)}
+                    className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      artStyle === s.id
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <input
                   value={songOrMovie}
                   onChange={(e) => setSongOrMovie(e.target.value)}
-                  placeholder="Tamil Song / Movie (e.g. Ennai Kanavillaye)"
+                  placeholder="Subject / Movie / Song (e.g. Classic Girl Portrait or Movie Moment)"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
                 />
                 <input
                   value={characterFocus}
                   onChange={(e) => setCharacterFocus(e.target.value)}
-                  placeholder="Scene Focus (e.g. train rain eye closeup)"
+                  placeholder="Style Focus (e.g. bun hairstyle, soft side profile)"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
                 />
               </div>
@@ -538,14 +616,14 @@ export default function SketchStudioPage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white transition"
               >
                 <Sparkles className="h-3.5 w-3.5 text-rose-400" />
-                Generate ChatGPT / Gemini Prompt + Shorts Title
+                Generate {aspect} Prompt ({artStyle === "photo_to_sketch" ? "Photo Transform" : "AI Art"})
               </button>
 
               {promptPack && (
                 <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-rose-900">
-                      9:16 Sketch Illustration Prompt
+                      {aspect} ChatGPT / Gemini Illustration Prompt
                     </span>
                     <button
                       type="button"
@@ -577,6 +655,55 @@ export default function SketchStudioPage() {
                       Copy YouTube Pack
                     </button>
                   </div>
+
+                  {/* 3 High-CTR Curiosity WIP Thumbnail Prompts */}
+                  {promptPack.thumbnailPrompts && promptPack.thumbnailPrompts.length > 0 && (
+                    <div className="mt-2 pt-2.5 border-t border-rose-200 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-rose-900">
+                          🔥 Curiosity WIP Thumbnail Prompts
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {promptPack.thumbnailPrompts.map((tp) => (
+                            <button
+                              key={tp.id}
+                              type="button"
+                              onClick={() => setActiveThumbPromptTab(tp.id)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                activeThumbPromptTab === tp.id
+                                  ? "bg-rose-600 text-white border-rose-600"
+                                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                              }`}
+                            >
+                              {tp.id === "eyes_wip" ? "Eyes WIP" : tp.id === "diagonal_split" ? "45° Split" : "Color Pop"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {(() => {
+                        const chosen =
+                          promptPack.thumbnailPrompts?.find((t) => t.id === activeThumbPromptTab) ||
+                          promptPack.thumbnailPrompts?.[0];
+                        if (!chosen) return null;
+                        return (
+                          <div className="space-y-1.5">
+                            <p className="text-[10px] font-semibold text-amber-800">{chosen.hookAngle}</p>
+                            <p className="text-[11px] text-slate-700 leading-relaxed bg-white p-2 rounded-lg border border-slate-200">
+                              {chosen.prompt}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => copyText(chosen.prompt, `thumb_${chosen.id}`)}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900"
+                            >
+                              {copiedKey === `thumb_${chosen.id}` ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                              {copiedKey === `thumb_${chosen.id}` ? "Copied Thumbnail Prompt" : `Copy "${chosen.label}" Prompt`}
+                            </button>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -906,6 +1033,45 @@ export default function SketchStudioPage() {
                 )}
               </div>
 
+              {/* 1-Click Curiosity WIP Thumbnail Generator */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-extrabold text-amber-950 mr-1">
+                    Curiosity Thumbnail Style:
+                  </span>
+                  {(
+                    [
+                      { id: "eyes_wip", label: "👁️ Eyes WIP" },
+                      { id: "diagonal_split", label: "⚡ 45° Diagonal" },
+                      { id: "color_spotlight", label: "🎯 Color Pop" },
+                    ] as const
+                  ).map((ts) => (
+                    <button
+                      key={ts.id}
+                      type="button"
+                      onClick={() => setThumbStyle(ts.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        thumbStyle === ts.id
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-white text-slate-700 border-amber-200 hover:bg-amber-50"
+                      }`}
+                    >
+                      {ts.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={thumbLoading || rendering || previewing || (!selectedFile && !activeStill)}
+                  onClick={() => void generateWipThumbnail()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  {thumbLoading ? "Creating Thumbnail…" : "Generate WIP Thumbnail PNG"}
+                </button>
+              </div>
+
               {/* Action Buttons: Fast 2s Trace Preview + Full Render */}
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
@@ -991,6 +1157,29 @@ export default function SketchStudioPage() {
                     src={fileUrl(traceSheetPath, traceSheetPath)}
                     alt="4-stage sketch trace preview"
                     className="w-full rounded-lg border border-slate-200"
+                  />
+                </div>
+              )}
+
+              {generatedThumb && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-amber-950">
+                      🔥 Ready WIP Thumbnail ({exportResLabel})
+                    </span>
+                    <a
+                      href={fileUrl(generatedThumb.path, generatedThumb.path)}
+                      download={generatedThumb.filename}
+                      className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                    >
+                      <Download className="h-3 w-3" />
+                      Download PNG
+                    </a>
+                  </div>
+                  <img
+                    src={fileUrl(generatedThumb.path, generatedThumb.path)}
+                    alt="Generated partial finished thumbnail"
+                    className="mx-auto max-h-80 rounded-lg border border-amber-200 object-contain"
                   />
                 </div>
               )}

@@ -173,25 +173,51 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     expect(promptBundle.googleFlowPrompt).not.toContain("The Shadow Alchemist");
   });
 
-  it("buildCinemaSketchPromptPack returns instant 9:16 3-panel & portrait art prompts without culinary leakage", () => {
+  it("buildCinemaSketchPromptPack returns instant art prompts across any layout, art style, format, and surface without culinary leakage", () => {
     const threePanel = buildCinemaSketchPromptPack({
       songOrMovie: "Ennai Kanavillaye Netrodu (Kadhal Desam)",
       characterFocus: "Vineeth & Tabu nostalgic rain look",
       panelLayout: "3-panel",
+      artStyle: "color_pencil",
+      aspect: "9:16",
+      surface: "paper",
     });
     expect(threePanel.imagePrompt).toContain("THREE stacked horizontal cinema panels");
-    expect(threePanel.imagePrompt).toContain("9:16");
+    expect(threePanel.imagePrompt).toContain("vertical 9:16");
     expect(threePanel.youtubeTitle).toContain("Ennai Kanavillaye Netrodu");
     expect(threePanel.youtubeDescription).toContain("YouTube Shorts Audio Library");
     expect(threePanel.imagePrompt.toLowerCase()).not.toContain("cleaver");
     expect(threePanel.imagePrompt).not.toContain("The Shadow Alchemist");
 
-    const portrait = buildCinemaSketchPromptPack({
-      songOrMovie: "Vathikuchi Pathikadhuda (Dheena)",
+    const portraitGraphite = buildCinemaSketchPromptPack({
+      songOrMovie: "Classic Girl Bun Portrait",
       panelLayout: "portrait",
+      artStyle: "graphite",
+      aspect: "9:16",
+      surface: "whiteboard",
     });
-    expect(portrait.imagePrompt).toContain("charcoal & colored-pencil cinema portrait");
-    expect(portrait.imagePrompt).not.toContain("THREE stacked");
+    expect(portraitGraphite.imagePrompt).toContain("graphite pencil & soft charcoal portrait");
+    expect(portraitGraphite.imagePrompt).toContain("#FFFFFF");
+    expect(portraitGraphite.imagePrompt).not.toContain("THREE stacked");
+
+    const photoTransform = buildCinemaSketchPromptPack({
+      songOrMovie: "Bikes Sunset Silhouette",
+      panelLayout: "single_scene",
+      artStyle: "photo_to_sketch",
+      aspect: "16:9",
+      surface: "chalkboard",
+      pointer: "plotter",
+    });
+    expect(photoTransform.imagePrompt).toContain("Convert the image I attach");
+    expect(photoTransform.imagePrompt).toContain("widescreen 16:9");
+    expect(photoTransform.imagePrompt).toContain("dark-slate chalkboard");
+    expect(photoTransform.thumbnailPrompts).toHaveLength(3);
+    expect(photoTransform.thumbnailPrompts.map((t) => t.id)).toEqual([
+      "eyes_wip",
+      "diagonal_split",
+      "color_spotlight",
+    ]);
+    expect(photoTransform.thumbnailPrompts[0].prompt).toContain("pen plotter carriage");
   });
 
   it("SKETCH_ASPECT_DIMENSIONS maps 9:16, 16:9, and 1:1 to exact 1080p dimensions", () => {

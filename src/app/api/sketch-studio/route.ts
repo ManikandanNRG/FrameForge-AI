@@ -19,6 +19,7 @@ import {
   type SketchPenHold,
   type SketchPointerVariant,
   type SketchSurface,
+  type SketchThumbnailStyle,
 } from "@/lib/media/sketch-renderer";
 import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
 
@@ -38,6 +39,7 @@ const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
 const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
 const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
+const VALID_THUMB_STYLES = new Set<SketchThumbnailStyle>(["eyes_wip", "diagonal_split", "color_spotlight"]);
 
 function toDbAspectRatio(aspect: SketchAspectRatio) {
   if (aspect === "16:9") return "LANDSCAPE_16_9" as const;
@@ -119,12 +121,20 @@ export const POST = apiHandler(async (req) => {
       songOrMovie?: string;
       characterFocus?: string;
       panelLayout?: string;
+      artStyle?: string;
+      aspect?: string;
+      surface?: string;
+      pointer?: string;
     };
     return {
       promptPack: buildCinemaSketchPromptPack({
         songOrMovie: body.songOrMovie || "",
         characterFocus: body.characterFocus,
         panelLayout: body.panelLayout,
+        artStyle: body.artStyle,
+        aspect: body.aspect,
+        surface: body.surface,
+        pointer: body.pointer,
       }),
     };
   }
@@ -134,7 +144,8 @@ export const POST = apiHandler(async (req) => {
   const titleInput = String(formData.get("title") || "").trim();
   const songOrMovie = String(formData.get("songOrMovie") || titleInput || "Tamil Cinema Sketch").trim();
   const characterFocus = String(formData.get("characterFocus") || "").trim();
-  const panelLayout = String(formData.get("panelLayout") || "3panel").trim();
+  const panelLayout = String(formData.get("panelLayout") || "single_scene").trim();
+  const artStyle = String(formData.get("artStyle") || "color_pencil").trim();
 
   const rawPointer = String(formData.get("pointer") || formData.get("style") || "plotter").trim() as SketchPointerVariant;
   const rawAspect = String(formData.get("aspect") || "9:16").trim() as SketchAspectRatio;
@@ -150,6 +161,9 @@ export const POST = apiHandler(async (req) => {
     : undefined;
   const rawIncludeAudio = formData.get("includeAudio");
   const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
+  const thumbnailOnly = formData.get("thumbnailOnly") === "1" || formData.get("thumbnailOnly") === "true";
+  const rawThumbStyle = String(formData.get("thumbStyle") || "eyes_wip").trim() as SketchThumbnailStyle;
+  const thumbStyle: SketchThumbnailStyle = VALID_THUMB_STYLES.has(rawThumbStyle) ? rawThumbStyle : "eyes_wip";
   const existingProjectId = String(formData.get("projectId") || "").trim();
 
   const pointer: SketchPointerVariant = VALID_POINTERS.has(rawPointer) ? rawPointer : "plotter";
@@ -176,7 +190,15 @@ export const POST = apiHandler(async (req) => {
   const dims = SKETCH_ASPECT_DIMENSIONS[aspect];
 
   const series = await ensureSketchSeries(ownerId);
-  const promptPack = buildCinemaSketchPromptPack({ songOrMovie, characterFocus, panelLayout });
+  const promptPack = buildCinemaSketchPromptPack({
+    songOrMovie,
+    characterFocus,
+    panelLayout,
+    artStyle,
+    aspect,
+    surface,
+    pointer,
+  });
 
   let project = existingProjectId
     ? await prisma.project.findUnique({
@@ -336,6 +358,39 @@ export const POST = apiHandler(async (req) => {
       shotId,
       stillMedia: importedStill,
       previewPath,
+      promptPack,
+    };
+  }
+
+  if (thumbnailOnly) {
+    const thumbDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "thumbnails"));
+    await mkdir(thumbDir, { recursive: true });
+    const thumbFilename = `wip-thumb-${thumbStyle}-v${Date.now()}.png`;
+    const thumbPath = resolveSafe(thumbDir, thumbFilename);
+
+    const thumbRes = await renderProgressiveSketchVideo({
+      inputImagePath: sourceImagePath,
+      outputVideoPath: thumbPath,
+      pointer,
+      aspect,
+      fitMode,
+      surface,
+      penHold,
+      thumbnailOnly: true,
+      thumbStyle,
+    });
+
+    if (!thumbRes.success || !existsSync(thumbPath)) {
+      throw badRequest(thumbRes.error || "Thumbnail generation failed.");
+    }
+
+    return {
+      projectId: project!.id,
+      shotId,
+      stillMedia: importedStill,
+      thumbnailPath: thumbPath,
+      thumbnailFilename: thumbFilename,
+      thumbStyle,
       promptPack,
     };
   }

@@ -341,6 +341,15 @@ def extract_vector_polylines(
 
     # Classify each curve by auto-detected panel AND Subject Tier (0 = Hero Subject, 1 = Background details)
     x0, y0, tw, th = bbox
+    dense_sketch = len(full_chains) > 1200
+    filtered_chains: List[List[Tuple[float, float]]] = []
+    for pts in full_chains:
+        if dense_sketch and len(pts) < max(7, min_path_len + 2):
+            continue
+        filtered_chains.append(pts)
+    if len(filtered_chains) >= 60:
+        full_chains = filtered_chains
+
     sal_scores: List[float] = []
     meta_chains: List[Tuple[int, float, bool, List[Tuple[float, float]]]] = []
 
@@ -350,11 +359,13 @@ def extract_vector_polylines(
         xs_c = [max(0, min(width - 1, int(p[0]))) for p in pts]
         ys_c = [max(0, min(height - 1, int(p[1]))) for p in pts]
         sal_val = float(np.mean(subject_map[ys_c, xs_c]))
+        # Slightly boost long continuous anatomical outlines when dense sketch texture is present
+        anchor_boost = sal_val + (min(0.18, len(pts) * 0.004) if dense_sketch else 0.0)
         # Detect straight outer box borders/pillars hugging left/right frame margins
         avg_x = sum(xs_c) / len(xs_c)
         border_hug = avg_x < (x0 + tw * 0.11) or avg_x > (x0 + tw * 0.89)
-        sal_scores.append(sal_val)
-        meta_chains.append((band, sal_val, border_hug, pts))
+        sal_scores.append(anchor_boost)
+        meta_chains.append((band, anchor_boost, border_hug, pts))
 
     sal_cutoff = float(np.percentile(sal_scores, 48)) if sal_scores else 0.45
 
@@ -575,7 +586,7 @@ def load_fitted_layers(
         color_img.paste(resized, (x0, y0))
         color_arr = np.asarray(color_img, dtype=np.uint8)
 
-    # Difference of Gaussians + Adaptive Dark Valley -> crisp ink line art (zero noisy halftone wash)
+    # Difference of Gaussians + Adaptive Dark Valley -> crisp ink line art (auto-cleans colored-pencil grain!)
     hp = PEN_HOLD_PARAMS.get(pen_hold, PEN_HOLD_PARAMS["medium"])
     gray_pil = ImageOps.grayscale(resized)
     g_fine = np.asarray(gray_pil.filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32)
@@ -586,6 +597,22 @@ def load_fitted_layers(
     dog = g_broad - g_fine
     dark_valley = local_mean - gray
     ink_small = (dog > hp["dog_thresh"]) | (dark_valley > hp["local_diff"]) | (gray < hp["dark_cut"])
+
+    # If raw density > 8.5%, the input is a pre-textured colored-pencil/hatching illustration rather than a smooth photo:
+    # apply edge-preserving Median + soft blur BEFORE line extraction so paper tooth on skin vanishes while keeping true outlines crisp!
+    if float(ink_small.mean()) > 0.085:
+        clean_gray_pil = gray_pil.filter(ImageFilter.MedianFilter(size=5)).filter(ImageFilter.GaussianBlur(radius=1.1))
+        g_fine = np.asarray(clean_gray_pil.filter(ImageFilter.GaussianBlur(radius=0.85)), dtype=np.float32)
+        g_broad = np.asarray(clean_gray_pil.filter(ImageFilter.GaussianBlur(radius=max(2.7, hp["dog_r"] + 0.7))), dtype=np.float32)
+        local_mean = np.asarray(clean_gray_pil.filter(ImageFilter.BoxBlur(radius=8)), dtype=np.float32)
+        gray = np.asarray(clean_gray_pil, dtype=np.float32)
+        dog = g_broad - g_fine
+        dark_valley = local_mean - gray
+        ink_small = (
+            (dog > hp["dog_thresh"] * 1.12)
+            | (dark_valley > hp["local_diff"] * 1.45)
+            | (gray < hp["dark_cut"] * 0.85)
+        )
 
     # Drop isolated 1-pixel film speckles so traced curves stay clean and continuous
     nbr_count = np.zeros_like(ink_small, dtype=np.uint8)
@@ -797,34 +824,152 @@ def draw_pointer_tool(
     return pil
 
 
-def synth_pencil_audio_wav(wav_path: str, duration: float, speeds: List[float], audio_style: str) -> None:
-    """Generates plotter servo, felt marker, chalk dust, or silence track synced to active drawing."""
+def _load_optional_audio_clip(
+    audio_style: str,
+    pointer: str,
+    total_samples: int,
+    sample_rate: int,
+    ffmpeg_bin: str,
+) -> Optional[np.ndarray]:
+    """Loads optional user-supplied .wav/.mp3 foley clip from scripts/assets/audio/ seamlessly tiled to total_samples."""
+    audio_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "audio")
+    if not os.path.isdir(audio_dir):
+        return None
+    candidates = [pointer, audio_style]
+    if pointer in ("feather_pen", "peacock_feather"):
+        candidates.insert(1, "quill")
+    if audio_style == "marker":
+        candidates.append("pencil")
+
+    chosen: Optional[str] = None
+    for base in candidates:
+        for ext in (".wav", ".mp3", ".ogg", ".m4a"):
+            p = os.path.join(audio_dir, f"{base}{ext}")
+            if os.path.isfile(p):
+                chosen = p
+                break
+        if chosen:
+            break
+    if not chosen:
+        return None
+
+    dur_sec = total_samples / float(sample_rate)
+    cmd = [
+        ffmpeg_bin, "-y", "-stream_loop", "-1", "-i", chosen,
+        "-t", f"{dur_sec + 0.1:.3f}", "-ar", str(sample_rate), "-ac", "1", "-f", "s16le", "pipe:1",
+    ]
+    res = subprocess.run(cmd, capture_output=True)
+    if res.returncode != 0 or not res.stdout:
+        return None
+    raw = np.frombuffer(res.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    if len(raw) < total_samples:
+        reps = int(math.ceil(total_samples / max(1, len(raw))))
+        raw = np.tile(raw, reps)
+    return raw[:total_samples]
+
+
+def _bandpass_noise(noise: np.ndarray, sample_rate: int, f_lo: float, f_hi: float) -> np.ndarray:
+    """FFT zero-phase bandpass filter shaping raw noise cleanly into warm tactile paper-grain texture (zero low hum / harsh hiss)."""
+    n = len(noise)
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sample_rate))
+    spec = np.fft.rfft(noise)
+    lo_gain = np.clip((freqs - f_lo * 0.65) / max(1.0, f_lo * 0.55), 0.0, 1.0)
+    hi_gain = np.clip((f_hi * 1.35 - freqs) / max(1.0, f_hi * 0.55), 0.0, 1.0)
+    # Soft warm peak around mid paper fiber frequencies
+    warm_tilt = 1.0 / np.sqrt(1.0 + (freqs / max(200.0, f_lo * 2.2)) ** 2)
+    shaped = spec * (lo_gain * hi_gain * (0.45 + 0.55 * warm_tilt))
+    out = np.fft.irfft(shaped, n=n).astype(np.float32)
+    peak = float(np.max(np.abs(out))) if len(out) else 1.0
+    return out / max(1e-5, peak)
+
+
+def synth_pencil_audio_wav(
+    wav_path: str,
+    duration: float,
+    speeds: List[float],
+    audio_style: str,
+    pen_downs: Optional[List[float]] = None,
+    xs_norm: Optional[List[float]] = None,
+    pointer: str = "plotter",
+    ffmpeg_bin: str = "ffmpeg",
+) -> None:
+    """Generates clean, non-buzzing ASMR drawing audio (velocity-modulated paper/nib grain or stepper ticks, or optional foley clip)."""
     sample_rate = 44100
     total_samples = max(1, int(round(duration * sample_rate)))
     rng = np.random.default_rng(7)
-    noise = rng.standard_normal(total_samples + 1).astype(np.float32)
+    t = np.arange(total_samples, dtype=np.float32) / float(sample_rate)
 
     speeds_arr = np.array(speeds, dtype=np.float32) if speeds else np.zeros(1, dtype=np.float32)
-    env = np.interp(np.linspace(0.0, len(speeds_arr) - 1.0, total_samples), np.arange(len(speeds_arr)), speeds_arr)
+    down_arr = np.array(pen_downs, dtype=np.float32) if pen_downs else np.ones_like(speeds_arr)
+    x_arr = np.array(xs_norm, dtype=np.float32) if xs_norm else np.full_like(speeds_arr, 0.5)
 
-    if audio_style == "plotter":
-        scratch = noise[1:] - 0.55 * noise[:-1]
-        t = np.arange(total_samples, dtype=np.float32) / sample_rate
-        servo = (np.sin(2.0 * math.pi * 195.0 * t) * 0.14 + np.sin(2.0 * math.pi * 390.0 * t) * 0.08) * np.clip(env * 1.4, 0.0, 1.0)
-        mixed = (scratch * 0.045 * env) + (servo * 0.05)
-    elif audio_style == "chalk":
-        mixed = (noise[1:] - 0.72 * noise[:-1]) * 0.068 * env
-    elif audio_style == "marker":
-        mixed = ((noise[1:] + noise[:-1]) * 0.5) * 0.036 * env
+    idx_grid = np.linspace(0.0, max(0, len(speeds_arr) - 1), total_samples, dtype=np.float32)
+    f_idx = np.arange(len(speeds_arr), dtype=np.float32)
+    env_speed = np.clip(np.interp(idx_grid, f_idx, speeds_arr), 0.0, 1.0)
+    env_down = np.clip(np.interp(idx_grid, f_idx, down_arr), 0.0, 1.0)
+    pan_pos = np.clip(np.interp(idx_grid, f_idx, x_arr), 0.08, 0.92)
+
+    # Organic wrist-stroke amplitude cadence (~5.8 Hz subtle modulation so active strokes sound alive rather than continuous)
+    stroke_gate = 0.62 + 0.38 * np.sin(2.0 * math.pi * 5.8 * t + np.sin(2.0 * math.pi * 1.3 * t) * 1.5)
+    active_env = (env_speed ** 0.72) * env_down * stroke_gate
+
+    if audio_style == "mute":
+        mono = np.zeros(total_samples, dtype=np.float32)
+        left, right = mono, mono
     else:
-        mixed = np.zeros(total_samples, dtype=np.float32)
+        custom_clip = _load_optional_audio_clip(audio_style, pointer, total_samples, sample_rate, ffmpeg_bin)
+        if custom_clip is not None:
+            mono = custom_clip * np.clip(0.18 + 0.82 * env_speed, 0.0, 1.0) * env_down * 0.78
+        elif audio_style == "plotter":
+            # Crisp paper-pen friction (900-3200 Hz, ZERO nonstop 195Hz/390Hz mosquito buzz!)
+            paper_tex = _bandpass_noise(rng.standard_normal(total_samples).astype(np.float32), sample_rate, 900.0, 3200.0)
+            pen_friction = paper_tex * 0.14 * active_env
 
-    pcm = np.clip(mixed * 32767.0, -32767, 32767).astype(np.int16)
+            # Realistic sparse stepper micro-pulses only while gantry is actually moving
+            move_active = (env_speed > 0.08).astype(np.float32)
+            step_phase = np.cumsum(14.0 + 34.0 * env_speed) / float(sample_rate) * 2.0 * math.pi
+            # Short 2.5ms pulse impulses at each stepper cycle boundary
+            raw_ticks = np.clip((np.sin(step_phase) - 0.94) / 0.06, 0.0, 1.0) * move_active
+            tick_body = _bandpass_noise(rng.standard_normal(total_samples).astype(np.float32), sample_rate, 1100.0, 2600.0)
+            stepper_ticks = raw_ticks * tick_body * 0.095 * (0.35 + 0.65 * env_speed)
+
+            # Subtle micro-servo "clk" ONLY on pen-up / pen-down transitions
+            down_diff = np.abs(np.diff(down_arr, prepend=down_arr[0]))
+            lift_pts = np.flatnonzero(down_diff > 0.45)
+            lift_clicks = np.zeros(total_samples, dtype=np.float32)
+            click_len = int(sample_rate * 0.014)
+            click_t = np.arange(click_len, dtype=np.float32) / float(sample_rate)
+            click_wave = np.sin(2.0 * math.pi * 1150.0 * click_t) * np.exp(-click_t * 260.0) * 0.09
+            for fp in lift_pts:
+                s0 = int((fp / max(1.0, float(len(down_arr)))) * total_samples)
+                s1 = min(total_samples, s0 + click_len)
+                if s1 > s0:
+                    lift_clicks[s0:s1] += click_wave[: s1 - s0]
+
+            mono = pen_friction + stepper_ticks + lift_clicks
+        elif audio_style == "chalk":
+            chalk_tex = _bandpass_noise(rng.standard_normal(total_samples).astype(np.float32), sample_rate, 750.0, 3400.0)
+            mono = chalk_tex * 0.19 * active_env
+        else:
+            # Pencil / Marker / Feather Quill: warm tactile cellulose-paper ASMR scratch (650-3000 Hz, zero static buzz)
+            warm_grain = _bandpass_noise(rng.standard_normal(total_samples).astype(np.float32), sample_rate, 680.0, 2900.0)
+            fine_nib = _bandpass_noise(rng.standard_normal(total_samples).astype(np.float32), sample_rate, 1800.0, 4000.0)
+            mono = (warm_grain * 0.14 + fine_nib * 0.05) * active_env
+
+        # Subtle natural stereo width following pen X position across canvas (0.36..0.64)
+        p_l = 0.65 + (1.0 - pan_pos) * 0.35
+        p_r = 0.65 + pan_pos * 0.35
+        # Soft limiter keeps audio warm & clean without clipping
+        left = np.tanh(mono * p_l * 1.25) * 0.72
+        right = np.tanh(mono * p_r * 1.25) * 0.72
+
+    pcm_l = np.clip(left * 32767.0, -32767, 32767).astype(np.int16)
+    pcm_r = np.clip(right * 32767.0, -32767, 32767).astype(np.int16)
     with wave.open(wav_path, "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(np.stack([pcm, pcm], axis=-1).tobytes())
+        wf.writeframes(np.stack([pcm_l, pcm_r], axis=-1).tobytes())
 
 
 def _detect_dual_face_peaks(rgb_arr: np.ndarray) -> Optional[Tuple[float, float, float]]:
@@ -1405,12 +1550,16 @@ def render_sketch_video(
     prev_brush_op = 0
     cur_x, cur_y = curve_ops[0][0]
     speeds: List[float] = []
+    pen_downs: List[float] = []
+    xs_norm: List[float] = []
     final_frame_arr = ink_arr if draw_mode == "lines_only" else color_arr
 
     try:
         for f_idx in range(total_frames):
             draw_cursor = True
             frame_speed = 0.0
+            frame_down = 0.0
+            prev_x, prev_y = cur_x, cur_y
 
             if f_idx <= outline_end_f:
                 t = f_idx / max(1, outline_end_f)
@@ -1428,7 +1577,9 @@ def render_sketch_video(
                 cur_y = cur_y * 0.45 + ty * 0.55
                 a = ink_reveal[:, :, None]
                 frame_arr = np.clip(board_f * (1.0 - a) + ink_f * a, 0, 255).astype(np.uint8)
-                frame_speed = 0.88 if any_down else 0.22
+                move_dist = math.hypot(cur_x - prev_x, cur_y - prev_y)
+                frame_down = 1.0 if any_down else 0.0
+                frame_speed = min(1.0, 0.20 + move_dist / 36.0) if any_down else min(0.45, move_dist / 60.0)
 
             elif f_idx <= color_end_f:
                 # Ensure all remaining tiny contour details are clean before color brushes pass
@@ -1441,10 +1592,12 @@ def render_sketch_video(
 
                 t = (f_idx - outline_end_f) / max(1, color_end_f - outline_end_f)
                 target_op = min(len(brush_ops), int(round(t * len(brush_ops))))
+                any_down_c = False
                 for op_i in range(prev_brush_op, target_op):
                     p0, p1, down, br = brush_ops[op_i]
                     if down:
                         stamp_line_mask(color_reveal, p0, p1, br)
+                        any_down_c = True
                 prev_brush_op = target_op
                 last_idx = max(0, target_op - 1)
                 tx, ty = brush_ops[last_idx][1]
@@ -1454,14 +1607,17 @@ def render_sketch_video(
                 ca = color_reveal[:, :, None]
                 # Untouched zones stay crisp B&W line art; brushed zones blend directly to rich color!
                 frame_arr = np.clip(ink_f * (1.0 - ca) + color_f * ca, 0, 255).astype(np.uint8)
-                frame_speed = 0.82
+                move_dist = math.hypot(cur_x - prev_x, cur_y - prev_y)
+                frame_down = 0.85 if any_down_c else 0.0
+                frame_speed = min(0.95, 0.25 + move_dist / 42.0) if any_down_c else min(0.35, move_dist / 65.0)
 
             elif f_idx <= lift_end_f:
                 t = (f_idx - color_end_f) / max(1, lift_end_f - color_end_f)
                 frame_arr = final_frame_arr
                 cur_x = cur_x + (width + 240 - cur_x) * 0.25
                 cur_y = cur_y + (height + 240 - cur_y) * 0.25
-                frame_speed = max(0.0, 0.28 * (1.0 - t))
+                frame_down = 0.0
+                frame_speed = max(0.0, 0.18 * (1.0 - t))
 
             else:
                 draw_cursor = False
@@ -1477,9 +1633,12 @@ def render_sketch_video(
                     .resize((width, height), Image.Resampling.BILINEAR)
                 )
                 frame_arr = np.asarray(zoomed, dtype=np.uint8)
+                frame_down = 0.0
                 frame_speed = 0.0
 
             speeds.append(frame_speed)
+            pen_downs.append(frame_down)
+            xs_norm.append(float(cur_x) / max(1.0, float(width)))
             out_bytes = draw_tool(frame_arr, cur_x, cur_y).tobytes() if (draw_cursor and pointer != "clean") else frame_arr.tobytes()
             proc.stdin.write(out_bytes)
 
@@ -1490,7 +1649,16 @@ def render_sketch_video(
             raise RuntimeError(f"FFmpeg video encode failed ({ret}): {stderr_out[-600:]}")
 
         if include_audio and tmp_wav and tmp_vid:
-            synth_pencil_audio_wav(tmp_wav, total_frames / fps, speeds, audio_style)
+            synth_pencil_audio_wav(
+                tmp_wav,
+                total_frames / fps,
+                speeds,
+                audio_style,
+                pen_downs=pen_downs,
+                xs_norm=xs_norm,
+                pointer=pointer,
+                ffmpeg_bin=ffmpeg_bin,
+            )
             mux_cmd = [
                 ffmpeg_bin, "-y", "-i", tmp_vid, "-i", tmp_wav,
                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",

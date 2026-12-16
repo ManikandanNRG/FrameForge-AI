@@ -1231,3 +1231,11 @@ Ensures characters have authentic voices and narrative sound without paid API de
 **Decision:** Detect dual face peaks via skin + hair/eye spatial profiles (`_detect_dual_face_peaks`). When two main subjects exist, frame both subjects inside a trimmed outer bounding box (`~78–80%` width) and render the user's unified 3-part split: **Part 1 (Left Hero)** in painterly color (`part1_left` bounded along a slanted torso line), **Part 3 (Center Bridge + outer/lower fade)** as mild `~26%` B&W pencil contours, and **Part 2 (Right Hero)** as solid shaded graphite pencil (`part2_right`), disabling single-face `add_ear_flare` streaks in dual mode so no stray pastel ticks fall onto the right subject.
 
 **Consequences:** Both single portraits and two-person scenes render consistently in 3 visual progress tiers (`Color Painting -> Solid Pencil -> Mild Pencil`) on clean cream paper with zero background clutter.
+
+## ADR-076: Adaptive Paper-Grain De-Noising for Pre-Textured Sketch Inputs
+
+**Context:** Uploading colored-pencil or cross-hatched illustrations whose paper tooth spans cheeks, shoulders, and garments caused raw DoG + `local_mean - gray` filters to generate `4,200+` tiny squiggly texture chains across painted skin instead of clean anatomical outlines.
+
+**Decision:** Measure raw extracted `ink_small` density in `load_fitted_layers`. Whenever density exceeds `8.5%`, automatically pre-clean the contour grayscale copy via `MedianFilter(size=5)` + soft `GaussianBlur(1.1)` and tighter thresholds (leaving `color_arr` untouched), and filter short texture loops while prioritizing long anatomical curves in `extract_vector_polylines`.
+
+**Consequences:** Pre-textured colored-pencil art renders clean hand-drawn outlines first (`eyes, lips, hairlines, shoulder arcs`) before revealing full textured color, while clean photographs keep crisp single-pixel line fidelity.

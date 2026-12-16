@@ -29,9 +29,9 @@ ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
 }
 
 PEN_HOLD_PARAMS: Dict[str, Dict[str, float]] = {
-    "light": {"dog_r": 2.6, "dog_thresh": 5.8, "local_diff": 19.0, "dark_cut": 32.0, "ink_boost": 0.88, "min_path_len": 7},
-    "medium": {"dog_r": 2.2, "dog_thresh": 3.8, "local_diff": 13.0, "dark_cut": 48.0, "ink_boost": 0.96, "min_path_len": 4},
-    "strong": {"dog_r": 1.8, "dog_thresh": 2.4, "local_diff": 8.5, "dark_cut": 66.0, "ink_boost": 1.00, "min_path_len": 3},
+    "light": {"dog_r": 2.6, "dog_thresh": 6.4, "local_diff": 21.0, "dark_cut": 30.0, "ink_boost": 0.90, "min_path_len": 8},
+    "medium": {"dog_r": 2.3, "dog_thresh": 4.9, "local_diff": 16.0, "dark_cut": 42.0, "ink_boost": 0.96, "min_path_len": 5},
+    "strong": {"dog_r": 1.8, "dog_thresh": 2.6, "local_diff": 9.0, "dark_cut": 64.0, "ink_boost": 1.00, "min_path_len": 3},
 }
 
 # Precomputed soft circular brush kernels keyed by radius
@@ -110,28 +110,34 @@ def build_surface_canvas(surface: str, width: int, height: int) -> Tuple[np.ndar
 
 
 def compute_subject_map(resized_rgb: Image.Image) -> np.ndarray:
-    """Computes a smooth 0..1 subject-importance map using chroma + detail + center bias."""
+    """Computes a 0..1 human/hero subject saliency map (skin + hair/eyes + garment chroma + outer border taper)."""
     arr = np.asarray(resized_rgb, dtype=np.float32) / 255.0
     h, w, _ = arr.shape
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
     chroma = arr.max(axis=2) - arr.min(axis=2)
-    gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    gray = 0.299 * r + 0.587 * g + 0.114 * b
+
+    # Human portrait cues: warm skin tone + deep dark hair/eyes
+    skin_cue = np.clip((r - b) * 3.2, 0.0, 1.0) * ((gray > 0.22) & (gray < 0.88)).astype(np.float32)
+    hair_eye_cue = np.clip((0.46 - gray) * 2.4, 0.0, 1.0)
+
     gx = np.zeros_like(gray)
     gy = np.zeros_like(gray)
     gx[:, 1:-1] = np.abs(gray[:, 2:] - gray[:, :-2])
     gy[1:-1, :] = np.abs(gray[2:, :] - gray[:-2, :])
-    edge_energy = np.clip((gx + gy) * 2.5, 0.0, 1.0)
+    edge_energy = np.clip((gx + gy) * 2.2, 0.0, 1.0)
 
     yy, xx = np.mgrid[0:h, 0:w]
     nx = (xx - w * 0.5) / max(1.0, w * 0.5)
-    ny = (yy - h * 0.5) / max(1.0, h * 0.5)
-    center_prior = np.exp(-0.85 * (nx**2 + 0.45 * (ny**2)))
-    ink_presence = np.clip((0.92 - gray) * 1.4, 0.0, 1.0)
+    # Keep wide central 76% hero zone high while strongly down-weighting outer wall/border strips
+    border_taper = np.clip(1.0 - 0.72 * (nx**4), 0.18, 1.0)
 
-    raw_sal = 0.36 * chroma + 0.30 * edge_energy + 0.22 * ink_presence + 0.16 * center_prior
+    raw_sal = (0.34 * skin_cue + 0.30 * hair_eye_cue + 0.24 * chroma + 0.14 * edge_energy) * border_taper
     sal_pil = Image.fromarray(np.clip(raw_sal * 255.0, 0, 255).astype(np.uint8), mode="L")
-    blur_radius = max(12, int(min(w, h) * 0.055))
+    blur_radius = max(14, int(min(w, h) * 0.06))
     smooth_sal = np.asarray(sal_pil.filter(ImageFilter.GaussianBlur(radius=blur_radius)), dtype=np.float32) / 255.0
+    smooth_sal = smooth_sal * np.clip(1.0 - 0.55 * (nx**6), 0.2, 1.0)
 
     lo = float(np.percentile(smooth_sal, 8))
     hi = float(np.percentile(smooth_sal, 95))
@@ -197,13 +203,15 @@ _OFFSETS_8: Tuple[Tuple[int, int], ...] = (
 
 def extract_vector_polylines(
     ink_mask: np.ndarray,
+    subject_map: np.ndarray,
     bbox: Tuple[int, int, int, int],
     width: int,
     height: int,
     aspect: str = "9:16",
+    color_order: str = "subject_first",
     min_path_len: int = 4,
 ) -> List[List[Tuple[float, float]]]:
-    """Skeletonizes ink_mask and walks continuous tangent-smooth curves ordered naturally."""
+    """Skeletonizes ink_mask and orders curves in Two Passes: Hero Subjects first, then Background details."""
     # Downsample 2x via 2x2 max-pooling -> clean 1px curves in < 80ms
     scale = 2
     sw, sh = width // scale, height // scale
@@ -299,30 +307,34 @@ def extract_vector_polylines(
     if not full_chains:
         return [[(width * 0.5, height * 0.5)]]
 
-    # Group polylines naturally by panels (3 vertical bands for 9:16; 2 horizontal halves for 16:9 / 1:1)
+    # Classify each curve by panel AND Subject Tier (0 = Hero Subject foreground, 1 = Background walls/borders/details)
     x0, y0, tw, th = bbox
-    bands: List[List[List[Tuple[float, float]]]] = [[], [], []] if aspect == "9:16" else [[], []]
+    num_bands = 3 if aspect == "9:16" else 2
+    sal_scores: List[float] = []
+    meta_chains: List[Tuple[int, float, bool, List[Tuple[float, float]]]] = []
+
     for pts in full_chains:
         mid_x, mid_y = pts[len(pts) // 2]
-        if aspect == "9:16":
-            b = int(max(0, min(2, (mid_y - y0) // max(1, th / 3.0))))
-        else:
-            b = int(max(0, min(1, (mid_x - x0) // max(1, tw / 2.0))))
-        bands[b].append(pts)
+        band = int(max(0, min(num_bands - 1, ((mid_y - y0) // max(1, th / 3.0)) if aspect == "9:16" else ((mid_x - x0) // max(1, tw / 2.0)))))
+        xs_c = [max(0, min(width - 1, int(p[0]))) for p in pts]
+        ys_c = [max(0, min(height - 1, int(p[1]))) for p in pts]
+        sal_val = float(np.mean(subject_map[ys_c, xs_c]))
+        # Detect straight outer box borders/pillars hugging left/right frame margins
+        avg_x = sum(xs_c) / len(xs_c)
+        border_hug = avg_x < (x0 + tw * 0.11) or avg_x > (x0 + tw * 0.89)
+        sal_scores.append(sal_val)
+        meta_chains.append((band, sal_val, border_hug, pts))
 
-    # Order strokes inside each panel: longest prominent curves & closest endpoint chaining
-    ordered: List[List[Tuple[float, float]]] = []
-    cur_end: Tuple[float, float] = (x0 + tw * 0.15, y0 + th * 0.05)
+    sal_cutoff = float(np.percentile(sal_scores, 48)) if sal_scores else 0.45
 
-    for b_list in bands:
+    def order_group(b_list: List[List[Tuple[float, float]]]) -> List[List[Tuple[float, float]]]:
         if not b_list:
-            continue
-        remaining = list(range(len(b_list)))
-        # Start near top prominent curve of the band
-        remaining.sort(key=lambda idx: b_list[idx][0][1] - len(b_list[idx]) * 1.4)
-
-        first_idx = remaining.pop(0)
-        ordered.append(b_list[first_idx])
+            return []
+        out_group: List[List[Tuple[float, float]]] = []
+        idxs = list(range(len(b_list)))
+        idxs.sort(key=lambda idx: b_list[idx][0][1] - len(b_list[idx]) * 1.4)
+        first_idx = idxs[0]
+        out_group.append(b_list[first_idx])
         cur_end = b_list[first_idx][-1]
 
         starts = np.array([b_list[i][0] for i in range(len(b_list))], dtype=np.float32)
@@ -339,17 +351,37 @@ def extract_vector_polylines(
             d_start = np.hypot(starts[avail, 0] - cx_f, starts[avail, 1] - cy_f)
             d_end = np.hypot(ends[avail, 0] - cx_f, ends[avail, 1] - cy_f)
             min_d = np.minimum(d_start, d_end)
-            # Mild preference for prominent structural curves before tiny flecks
             score = min_d - np.minimum(lens[avail] * 2.2, 65.0)
             best_rel = int(np.argmin(score))
             pick = int(avail[best_rel])
             used[pick] = True
-
             chosen = b_list[pick]
             if d_end[best_rel] < d_start[best_rel]:
                 chosen = list(reversed(chosen))
-            ordered.append(chosen)
+            out_group.append(chosen)
             cur_end = chosen[-1]
+        return out_group
+
+    if color_order == "sweep":
+        ordered: List[List[Tuple[float, float]]] = []
+        for b_idx in range(num_bands):
+            grp = [pts for b, _, _, pts in meta_chains if b == b_idx]
+            ordered.extend(order_group(grp))
+        return ordered
+
+    tier_order = (0, 1) if color_order == "subject_first" else (1, 0)
+    ordered = []
+    for tier in tier_order:
+        for b_idx in range(num_bands):
+            grp: List[List[Tuple[float, float]]] = []
+            for b, s_val, b_hug, pts in meta_chains:
+                if b != b_idx:
+                    continue
+                is_hero = (s_val >= sal_cutoff) and (not b_hug)
+                pts_tier = 0 if is_hero else 1
+                if pts_tier == tier:
+                    grp.append(pts)
+            ordered.extend(order_group(grp))
 
     return ordered
 
@@ -716,12 +748,12 @@ def render_sketch_video(
     )
     hp = PEN_HOLD_PARAMS.get(pen_hold, PEN_HOLD_PARAMS["medium"])
 
-    # 1. Extract continuous skeleton curve paths
+    # 1. Extract continuous skeleton curve paths (Subject-First / Background-First / Sweep)
     polylines = extract_vector_polylines(
-        full_ink_mask, bbox, width, height, aspect=aspect, min_path_len=int(hp["min_path_len"]),
+        full_ink_mask, subject_map, bbox, width, height, aspect=aspect, color_order=color_order, min_path_len=int(hp["min_path_len"]),
     )
 
-    # Flatten polylines into per-segment curve ops with quick pen-hover hops between distant arcs
+    # Flatten polylines into per-segment curve ops with smooth pen-hover hops between distant arcs
     curve_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = []
     prev_tail: Optional[Tuple[float, float]] = None
     for poly in polylines:
@@ -729,7 +761,7 @@ def render_sketch_video(
         if prev_tail is not None:
             gap = math.hypot(head[0] - prev_tail[0], head[1] - prev_tail[1])
             if gap > 36.0:
-                hops = min(5, max(2, int(gap / 140.0)))
+                hops = min(8, max(2, int(gap / 120.0)))
                 for h in range(hops):
                     u0, u1 = h / hops, (h + 1) / hops
                     curve_ops.append((
@@ -772,7 +804,7 @@ def render_sketch_video(
     if preview_only:
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         m1 = np.zeros((height, width), dtype=np.float32)
-        lim1 = max(1, int(len(curve_ops) * 0.30))
+        lim1 = max(1, int(len(curve_ops) * 0.40))
         for p0, p1, down in curve_ops[:lim1]:
             if down:
                 stamp_line_mask(m1, p0, p1, nib_radius)

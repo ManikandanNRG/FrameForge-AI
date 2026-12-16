@@ -1239,3 +1239,11 @@ Ensures characters have authentic voices and narrative sound without paid API de
 **Decision:** Measure raw extracted `ink_small` density in `load_fitted_layers`. Whenever density exceeds `8.5%`, automatically pre-clean the contour grayscale copy via `MedianFilter(size=5)` + soft `GaussianBlur(1.1)` and tighter thresholds (leaving `color_arr` untouched), and filter short texture loops while prioritizing long anatomical curves in `extract_vector_polylines`.
 
 **Consequences:** Pre-textured colored-pencil art renders clean hand-drawn outlines first (`eyes, lips, hairlines, shoulder arcs`) before revealing full textured color, while clean photographs keep crisp single-pixel line fidelity.
+
+## ADR-077: Color-Wise & Region-Wise Artist Painting (Replacing Grid Sweep)
+
+**Context:** Slicing the color pass into uniform `44×44 px` grid squares sorted row-by-row caused coloring to advance like a straight horizontal/vertical wiper bar cutting straight across shoulders, sarees, and hair (`media_1797445099580_e1c9d3e8.jpg`).
+
+**Decision:** In `build_color_brush_ops`, smooth and quantize non-background pigment pixels into 10 `MEDIANCUT` color clusters, extract connected regions per panel, store tight soft-feathered region alpha bounding crops, and sweep `38°` diagonal brush strokes bounded strictly inside each region crop (`stamp_line_mask(..., region_crop=...)`). Order regions naturally by pigment color & artist tier (`Subject 1st`: hero skin/accents -> hair -> garments -> outer background; `BG 1st`: reversed; `Sweep`: spatial top-to-bottom within natural region masks) while finishing edge sub-pixels in the last 6% of color duration.
+
+**Consequences:** Colors bloom naturally inside real skin, hair, jewelry, and fabric boundaries with zero rectangular seams, while leaving `lines_only`, `thumbnail_only`, `preview_only`, and ASMR displacement audio fully intact.

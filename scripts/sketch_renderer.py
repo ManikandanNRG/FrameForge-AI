@@ -760,6 +760,40 @@ def synth_pencil_audio_wav(wav_path: str, duration: float, speeds: List[float], 
         wf.writeframes(np.stack([pcm, pcm], axis=-1).tobytes())
 
 
+def _detect_dual_face_peaks(rgb_arr: np.ndarray) -> Optional[Tuple[float, float, float]]:
+    """Detects whether an RGB hero region holds TWO side-by-side main faces (returns normalized lx, vx, rx in 0..1) vs 1 main subject."""
+    h, w = rgb_arr.shape[:2]
+    if h < 48 or w < 80:
+        return None
+    arr = rgb_arr.astype(np.float32) / 255.0
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    gray = 0.299 * r + 0.587 * g + 0.114 * b
+    skin = np.clip((r - b) * 3.5, 0.0, 1.0) * ((gray > 0.22) & (gray < 0.88)).astype(np.float32)
+    hair = np.clip((0.40 - gray) * 2.8, 0.0, 1.0)
+
+    y_a, y_b = int(h * 0.08), max(int(h * 0.08) + 8, int(h * 0.65))
+    face_map = (0.55 * skin + 0.45 * hair)[y_a:y_b, :]
+    col = face_map.mean(axis=0)
+    win = max(5, int(w * 0.05))
+    sc = np.convolve(col, np.ones(win, dtype=np.float32) / float(win), mode="same")
+
+    l0, l1 = int(w * 0.08), int(w * 0.44)
+    r0, r1 = int(w * 0.56), int(w * 0.92)
+    if l1 <= l0 or r1 <= r0:
+        return None
+    lx = int(np.argmax(sc[l0:l1])) + l0
+    rx = int(np.argmax(sc[r0:r1])) + r0
+    if rx <= lx + int(w * 0.26):
+        return None
+    vx = int(np.argmin(sc[lx : rx + 1])) + lx
+    p_min = float(min(sc[lx], sc[rx]))
+    p_max = float(max(sc[lx], sc[rx]))
+    valley = float(sc[vx])
+    if p_min >= 0.14 and p_min >= 0.38 * p_max and valley <= 0.80 * p_min:
+        return (lx / float(w), vx / float(w), rx / float(w))
+    return None
+
+
 def render_viral_thumbnail(
     output_path: str,
     board_arr: np.ndarray,
@@ -773,7 +807,7 @@ def render_viral_thumbnail(
     surface: str,
     thumb_style: str,
 ) -> None:
-    """Renders an authentic artist WIP thumbnail: clean paper background (zero photo bokeh), monochrome graphite sketch, and ONLY a partial (~32-42%) hand-painted colored-pencil brush swath."""
+    """Renders 3-part artist WIP thumbnail: Part 1 Color Painting, Part 2 Solid Pencil Sketch, Part 3 Mild Pencil Sketch (single or 2-person)."""
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     x0, y0, tw, th = bbox
     yy, xx = np.mgrid[0:height, 0:width]
@@ -782,8 +816,9 @@ def render_viral_thumbnail(
     ink_f = ink_arr.astype(np.float32)
     is_dark = surface == "chalkboard"
     is_three_panel = detect_num_bands(np.abs(ink_f - board_f).max(axis=2) > 40, bbox, "9:16" if height > width else "1:1") == 3
+    dual_peaks = None if is_three_panel else _detect_dual_face_peaks(color_arr[y0 : y0 + th, x0 : x0 + tw])
 
-    # 1. Foreground Hero Isolation Mask (strips bokeh temple pillars, walls & outer clutter cleanly onto blank paper)
+    # 1. Foreground Hero Isolation Mask (strips camera pillars, outer train windows & walls cleanly onto blank paper)
     c_pil_rgb = Image.fromarray(color_arr, mode="RGB")
     gray_pil = c_pil_rgb.convert("L")
     gray_arr = np.asarray(gray_pil, dtype=np.float32)
@@ -795,7 +830,7 @@ def render_viral_thumbnail(
     head_y0 = y0 + int(th * 0.08)
     head_y1 = y0 + int(th * 0.52)
     head_sal = (subject_map[head_y0:head_y1, x0 : x0 + tw] * 0.6 + skin_score[head_y0:head_y1, x0 : x0 + tw] * 0.4)
-    if head_sal.size > 0 and not is_three_panel:
+    if head_sal.size > 0 and not is_three_panel and dual_peaks is None:
         # Smooth slightly to lock onto center of head/face rather than a tiny bright pixel
         hs_pil = Image.fromarray(np.clip(head_sal * 255.0, 0, 255).astype(np.uint8), mode="L").filter(ImageFilter.GaussianBlur(radius=18))
         py_r, px_r = np.unravel_index(int(np.argmax(np.asarray(hs_pil))), head_sal.shape)
@@ -808,6 +843,25 @@ def render_viral_thumbnail(
         sal_cut = float(np.percentile(roi_sal, 46)) if roi_sal.size > 0 else 0.42
         inner_b = ((xx >= x0 + tw * 0.13) & (xx <= x0 + tw * 0.87) & (yy >= y0 + th * 0.03) & (yy <= y0 + th * 0.96)).astype(np.float32)
         hero_fg = np.clip((subject_map - sal_cut) / 0.16, 0.0, 1.0) * inner_b
+        anat_env = hero_fg
+        frame_trim = inner_b
+    elif dual_peaks is not None:
+        lx_n, vx_n, rx_n = dual_peaks
+        lx_a, vx_a, rx_a = x0 + tw * lx_n, x0 + tw * vx_n, x0 + tw * rx_n
+        l_env = np.clip(1.0 - np.abs(xx - lx_a) / max(80.0, (vx_a - x0) * 0.95), 0.0, 1.0)
+        r_env = np.clip(1.0 - np.abs(xx - rx_a) / max(80.0, (x0 + tw - vx_a) * 0.95), 0.0, 1.0)
+        l_box = np.clip((1.05 - np.abs(xx - lx_a) / max(75.0, (vx_a - lx_a) * 1.15)) / 0.18, 0.0, 1.0)
+        r_box = np.clip((1.05 - np.abs(xx - rx_a) / max(75.0, (rx_a - vx_a) * 1.15)) / 0.18, 0.0, 1.0)
+        bridge_box = (np.clip((xx - lx_a + 20.0) / 30.0, 0.0, 1.0) * np.clip((rx_a + 20.0 - xx) / 30.0, 0.0, 1.0)) * 0.92
+        anat_env = np.maximum.reduce([l_box, r_box, bridge_box, l_env * 0.5, r_env * 0.5])
+        frame_trim = (
+            np.clip((yy - (y0 + 18.0)) / 28.0, 0.0, 1.0)
+            * np.clip((y0 + th - 18.0 - yy) / 28.0, 0.0, 1.0)
+            * np.clip((xx - (x0 + 14.0)) / 20.0, 0.0, 1.0)
+            * np.clip((x0 + tw - 14.0 - xx) / 20.0, 0.0, 1.0)
+        )
+        # Keep faces & outfits crisp while attenuating flat outer train-window boxes
+        hero_fg = anat_env * frame_trim * np.clip(0.42 + 0.58 * subject_map, 0.0, 1.0)
     else:
         # Tighter Head Crown + Neck + Shoulders foreground envelope (rejects camera pillars & arches cleanly!)
         head_d = np.hypot((xx - fcx) / max(64.0, tw * 0.205), (yy - (fcy - th * 0.04)) / max(86.0, th * 0.265))
@@ -880,34 +934,45 @@ def render_viral_thumbnail(
     bristle_pil = Image.fromarray(np.clip(fiber_sm * 255.0, 0, 255).astype(np.uint8), mode="L").resize((width, height), Image.Resampling.BILINEAR)
     bristle_field = (np.asarray(bristle_pil, dtype=np.float32) / 255.0 - 0.5) * 2.0  # -1..+1 streaks
 
-    # 4b. Undrawn Lower Pose Blueprint: keep crisp top face shading + partial color, and render the lower torso/arms
-    #     ONLY as clean B&W pencil outlines at ~22% visibility (zero dark shading/watch/plaid fill, zero watermarks!)
+    # 4b. 3-Part Sketch Zone Masks:
+    #     - Dual-person: Left Subject = Part 1 (Color), Center Bridge/Lower = Part 3 (Mild Pencil ~25%), Right Subject = Part 2 (Solid Pencil)
+    #     - Single-person: Top-right eye/cheek = Part 1 (Color), Top-left/face/collar = Part 2 (Solid Pencil), Below collar = Part 3 (Mild Pencil ~25%)
+    bw_contour = np.clip((fine_lines - 0.16) / 0.44, 0.0, 1.0)
     if is_three_panel:
         y_cut = (y0 + th * 0.64) - (xx - fcx) * 0.14 + bristle_field * max(20.0, th * 0.022)
         fade_span = max(35.0, th * 0.045)
-    else:
-        # Cut shading right across neck / upper collar so face & eyes stay rich while lower body reads as B&W blueprint
-        y_cut_anchor = min(float(y0 + th * 0.54), float(fcy + th * 0.145))
-        y_cut = y_cut_anchor - (xx - fcx) * 0.18 + bristle_field * max(18.0, th * 0.022)
-        fade_span = max(28.0, th * 0.042)
-
-    # 1.0 above y_cut (shaded graphite + color area), 0.0 below y_cut (outline-only B&W blueprint region)
-    shaded_mask = np.clip((y_cut + fade_span - yy) / (fade_span * 1.65), 0.0, 1.0)
-    # Crisp clean B&W contour edges ONLY (suppresses solid shadow fills & halftone dots)
-    bw_contour = np.clip((fine_lines - 0.16) / 0.44, 0.0, 1.0)
-    # Keep outline blueprint visible down through ~77% torso height, tapering smoothly before watermarks (~86%)
-    lower_reach = np.clip((y0 + th * 0.85 - yy) / max(45.0, th * 0.12), 0.0, 1.0)
-    if not is_three_panel:
-        # Mask strictly inside hero silhouette so no background bars/walls appear alongside torso outlines
-        contour_only = bw_contour * np.clip(anat_env * frame_trim * lower_reach, 0.0, 1.0)
-    else:
+        shaded_mask = np.clip((y_cut + fade_span - yy) / (fade_span * 1.65), 0.0, 1.0)
+        lower_reach = np.clip((y0 + th * 0.85 - yy) / max(45.0, th * 0.12), 0.0, 1.0)
         contour_only = bw_contour * hero_fg * lower_reach
+    elif dual_peaks is not None:
+        lx_n, vx_n, rx_n = dual_peaks
+        lx_a, vx_a, rx_a = x0 + tw * lx_n, x0 + tw * vx_n, x0 + tw * rx_n
+        # Diagonal border between Part 1 (Trisha Color) and Part 3 (Center Mild Pencil)
+        x13_top = lx_a + (vx_a - lx_a) * 0.72
+        x13_bot = lx_a + (vx_a - lx_a) * 0.22
+        x_line_13 = x13_top + (x13_bot - x13_top) * ((yy - y0) / max(1.0, float(th))) + bristle_field * max(16.0, tw * 0.025)
+        # Border between Part 3 (Center Mild Pencil) and Part 2 (Ajith Solid Pencil)
+        x_line_32 = vx_a + (rx_a - vx_a) * 0.36 + bristle_field * max(14.0, tw * 0.02)
+        two_edge_span = max(24.0, tw * 0.03)
+        part1_left = np.clip((x_line_13 - xx) / two_edge_span, 0.0, 1.0)
+        part2_right = np.clip((xx - x_line_32) / two_edge_span, 0.0, 1.0)
+        bot_mild = np.clip((y0 + th * 0.90 - yy) / max(24.0, th * 0.10), 0.0, 1.0)
+        shaded_mask = np.clip(np.maximum(part1_left, part2_right) * bot_mild, 0.0, 1.0)
+        contour_only = bw_contour * np.clip(anat_env * frame_trim, 0.0, 1.0)
+    else:
+        # Cut shading right across neck / upper collar so face & eyes stay rich (Part 2) while lower body reads as Mild Pencil (Part 3)
+        y_cut_anchor = min(float(y0 + th * 0.54), float(fcy + th * 0.145))
+        y_cut = y_cut_anchor - (xx - fcx) * 0.14 + bristle_field * max(18.0, th * 0.022)
+        fade_span = max(28.0, th * 0.042)
+        shaded_mask = np.clip((y_cut + fade_span - yy) / (fade_span * 1.65), 0.0, 1.0)
+        lower_reach = np.clip((y0 + th * 0.85 - yy) / max(45.0, th * 0.12), 0.0, 1.0)
+        contour_only = bw_contour * np.clip(anat_env * frame_trim * lower_reach, 0.0, 1.0)
 
     if is_dark:
         sparse_outline_f = np.clip(board_f + contour_only[:, :, None] * 68.0, 0, 255)
     else:
-        # Crisp ~24% B&W graphite line art over blank cream paper (shows full pose lightly without shading)
-        sparse_outline_f = board_f * (1.0 - contour_only[:, :, None] * 0.25)
+        # Crisp ~25% B&W graphite line art over blank cream paper (Part 3 Mild Pencil Sketch)
+        sparse_outline_f = board_f * (1.0 - contour_only[:, :, None] * 0.26)
 
     wip_sketch_f = sparse_outline_f * (1.0 - shaded_mask[:, :, None]) + graphite_sketch_f * shaded_mask[:, :, None]
 
@@ -936,6 +1001,13 @@ def render_viral_thumbnail(
             variant = "hand_light" if pointer == "hand" else pointer
             return draw_artist_hand_overlay(pil, nib_x, nib_y, pointer_variant=variant, surface=surface)
         return pil
+
+    if dual_peaks is not None:
+        # Two-person 3-Part Layout: Part 1 Left Color Painting | Part 3 Center Mild Pencil | Part 2 Right Solid Pencil
+        nib_x = min(float(x0 + tw - 25), float(x13_top * 0.65 + x13_bot * 0.35))
+        nib_y = min(float(y0 + th - 25), float(y0 + th * 0.48))
+        finalize_thumbnail(part1_left, nib_x, nib_y, add_ear_flare=False).save(output_path, format="PNG")
+        return
 
     if thumb_style == "diagonal_split":
         if is_three_panel:
@@ -1042,7 +1114,7 @@ def _detect_panel_seams_raw(raw_gray: np.ndarray) -> Optional[Tuple[int, int]]:
 
 
 def _extract_single_hero_crop(input_path: str, num_bands: int, aspect: str) -> Optional[Image.Image]:
-    """For 3-panel collages or wide horizontal frames, zooms cleanly onto ONE center hero subject for thumbnails."""
+    """For 3-panel collages or wide horizontal frames, zooms cleanly onto 1 centered hero (or tight outer box for 2-person scenes)."""
     raw = ImageOps.exif_transpose(Image.open(input_path)).convert("RGB")
     rw, rh = raw.size
     if rw < 64 or rh < 64:
@@ -1064,17 +1136,25 @@ def _extract_single_hero_crop(input_path: str, num_bands: int, aspect: str) -> O
         return None
 
     bw, bh = band_img.size
-    # Crop a balanced portrait/hero window centered horizontally on the strongest single hero face/subject
+    dual = _detect_dual_face_peaks(np.asarray(band_img))
+    if dual is not None:
+        # Preserve BOTH side-by-side heroes cleanly inside an outer crop box (strips extreme left/right background windows)
+        lx_n, _, rx_n = dual
+        x_left = max(0, int((lx_n - 0.19) * bw))
+        x_right = min(bw, int((rx_n + 0.21) * bw))
+        if x_right - x_left > max(64, int(bw * 0.50)):
+            return band_img.crop((x_left, 0, x_right, bh))
+        return band_img
+
+    # Single-hero panel: zoom horizontally around the strongest single hero face/subject
     crop_w = int(min(bw, max(bh * 0.92, bw * 0.46)))
     if crop_w < bw - 16:
         sal = compute_subject_map(band_img)
         face_band = sal[: max(12, int(sal.shape[0] * 0.68)), :]
         col_score = face_band.mean(axis=0)
-        # Box-smooth horizontally to lock cleanly onto the main face/hero mass (not a thin border pole)
         win = max(12, int(crop_w * 0.55))
         kernel = np.ones(win, dtype=np.float32) / float(win)
         smooth_col = np.convolve(col_score, kernel, mode="same")
-        # Slight preference for clear subject clusters without picking empty margins
         cx_bias = 1.0 - 0.12 * np.abs(np.linspace(-1.0, 1.0, bw, dtype=np.float32))
         peak_x = int(np.argmax(smooth_col * cx_bias))
         x0 = max(0, min(bw - crop_w, peak_x - crop_w // 2))

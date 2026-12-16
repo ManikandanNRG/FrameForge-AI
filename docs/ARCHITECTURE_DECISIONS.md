@@ -1223,3 +1223,11 @@ Ensures characters have authentic voices and narrative sound without paid API de
 **Decision:** Keep upper head/face shading and partial painterly eye/cheek color unchanged (`ADR-072`), and render lower torso/arm contours down to ~78% frame height strictly as thin ~25% B&W pencil outlines (`bw_contour * anat_env * lower_reach`) without dark shaded fills or bottom watermarks. When `thumbnail_only=True` receives a 3-panel collage (detected via raw horizontal seam gradients `_detect_panel_seams_raw`) or wide horizontal shot, `_extract_single_hero_crop` isolates the primary middle-panel hero (`compute_subject_map` peak column window) so every thumbnail displays one bold center subject with background props stripped.
 
 **Consequences:** Full-figure poses stay recognizable as unfinished artist linework beneath a vivid focal WIP face, and multi-panel uploads produce clean single-subject thumbnails without touching `render_sketch_video` video animation paths or unrelated channel workflows.
+
+## ADR-075: Unified 3-Part Thumbnail Rule for Single & Two-Person Compositions
+
+**Context:** Two-person panels (`e.g., Trisha and Ajith facing each other across train poles`) previously dropped the second hero because `_extract_single_hero_crop` cropped to `46%` width around one saliency peak and `render_viral_thumbnail` used a single central face ellipse.
+
+**Decision:** Detect dual face peaks via skin + hair/eye spatial profiles (`_detect_dual_face_peaks`). When two main subjects exist, frame both subjects inside a trimmed outer bounding box (`~78–80%` width) and render the user's unified 3-part split: **Part 1 (Left Hero)** in painterly color (`part1_left` bounded along a slanted torso line), **Part 3 (Center Bridge + outer/lower fade)** as mild `~26%` B&W pencil contours, and **Part 2 (Right Hero)** as solid shaded graphite pencil (`part2_right`), disabling single-face `add_ear_flare` streaks in dual mode so no stray pastel ticks fall onto the right subject.
+
+**Consequences:** Both single portraits and two-person scenes render consistently in 3 visual progress tiers (`Color Painting -> Solid Pencil -> Mild Pencil`) on clean cream paper with zero background clutter.

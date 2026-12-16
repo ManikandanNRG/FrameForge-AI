@@ -619,48 +619,84 @@ def load_fitted_layers(
     return board_arr, full_ink_mask, ink_arr, color_arr, subject_map, (x0, y0, target_w, target_h), is_dark_board
 
 
+def _draw_chrome_rod(draw: ImageDraw.ImageDraw, x_start: int, x_end: int, cy: int, half_h: int = 7) -> None:
+    """Draws a brushed steel linear guide rod extending cleanly from the carriage socket to the right frame edge."""
+    if x_end <= x_start:
+        return
+    draw.rectangle([x_start, cy - half_h + 2, x_end, cy + half_h + 4], fill=(0, 0, 0, 28))
+    draw.rectangle([x_start, cy - half_h, x_end, cy + half_h], fill=(132, 138, 148, 245), outline=(72, 78, 86, 255), width=1)
+    draw.line([(x_start, cy - half_h + 2), (x_end, cy - half_h + 2)], fill=(238, 242, 248, 235), width=3)
+    draw.line([(x_start, cy + half_h - 2), (x_end, cy + half_h - 2)], fill=(90, 96, 106, 210), width=2)
+
+
 def draw_plotter_overlay(frame_img: Image.Image, nib_x: float, nib_y: float, width: int, height: int) -> Image.Image:
-    """Draws the signature orange-and-aluminum XY pen-plotter gantry anchored cleanly at (nib_x, nib_y)."""
+    """Composites photorealistic 3D-printed orange AxiDraw plotter head (with tall visible pen & nib) over right-side chrome steel guide rods."""
     overlay = frame_img.copy()
     draw = ImageDraw.Draw(overlay, "RGBA")
     nx, ny = float(nib_x), float(nib_y)
 
-    rail_y0, rail_y1 = int(ny - 58), int(ny - 22)
-    if rail_y1 > 0 and rail_y0 < height:
-        draw.rectangle([0, rail_y0, width, rail_y1], fill=(205, 210, 218, 235), outline=(95, 102, 112, 240), width=2)
-        draw.line([(0, rail_y0 + 10), (width, rail_y0 + 10)], fill=(125, 132, 145, 220), width=3)
-        draw.line([(0, rail_y1 - 8), (width, rail_y1 - 8)], fill=(145, 152, 165, 200), width=2)
+    loaded = load_hand_sprite("plotter_head", frame_img.width, width_fraction=0.25)
+    if loaded is not None:
+        sprite, ax, ay = loaded
+        sw, sh = sprite.size
+        px = int(round(nx - ax))
+        py = int(round(ny - ay))
 
-    draw.rounded_rectangle([int(nx - 52), int(ny - 125), int(nx + 78), int(ny + 10)], radius=14, fill=(0, 0, 0, 42))
-    draw.rounded_rectangle(
-        [int(nx - 56), int(ny - 130), int(nx + 68), int(ny - 2)],
-        radius=12, fill=(242, 118, 28, 248), outline=(150, 62, 10, 255), width=3,
-    )
-    draw.rectangle([int(nx - 68), int(ny - 92), int(nx + 18), int(ny - 76)], fill=(185, 192, 202, 250), outline=(90, 96, 104, 255), width=2)
-    draw.ellipse([int(nx + 36), int(ny - 115), int(nx + 58), int(ny - 93)], fill=(65, 70, 78, 255), outline=(220, 224, 230, 255), width=2)
+        # Twin brushed-steel guide rods + toothed timing belt + servo cable extending ONLY RIGHTWARD from rear carriage
+        rx0 = max(0, int(px + sw * 0.56))
+        ry1 = int(py + sh * 0.44)
+        ry2 = int(py + sh * 0.72)
+        if rx0 < width:
+            _draw_chrome_rod(draw, rx0, width + 4, ry1, half_h=7)
+            _draw_chrome_rod(draw, rx0, width + 4, ry2, half_h=7)
+            # Dark toothed GT2 timing belt running between the twin steel rods
+            by = (ry1 + ry2) // 2
+            draw.rectangle([rx0, by - 5, width + 4, by + 5], fill=(34, 36, 42, 242), outline=(16, 18, 22, 255), width=1)
+            for tx in range(rx0 + 4, width, 12):
+                draw.line([(tx, by - 4), (tx, by + 4)], fill=(58, 62, 70, 210), width=3)
 
-    p0, p1, p2, p3 = (nx + 60, ny - 65), (nx + 130, ny - 165), (nx + 230, ny - 30), (width + 24, ny + 45)
-    cable_pts = []
-    for k in range(17):
-        u = k / 16.0
-        v = 1.0 - u
-        cable_pts.append((
-            (v**3)*p0[0] + 3*(v**2)*u*p1[0] + 3*v*(u**2)*p2[0] + (u**3)*p3[0],
-            (v**3)*p0[1] + 3*(v**2)*u*p1[1] + 3*v*(u**2)*p2[1] + (u**3)*p3[1],
-        ))
-    draw.line(cable_pts, fill=(24, 24, 28, 235), width=8)
-    draw.polygon([(nx - 14, ny - 148), (nx + 14, ny - 148), (nx + 11, ny - 22), (nx, ny), (nx - 11, ny - 22)], fill=(32, 34, 38, 255), outline=(12, 12, 15, 255))
-    draw.rectangle([int(nx - 14), int(ny - 110), int(nx + 14), int(ny - 94)], fill=(232, 178, 42, 255))
-    draw.ellipse([int(nx - 4), int(ny - 4), int(nx + 4), int(ny + 4)], fill=(18, 18, 20, 255))
+            # Curved 3-wire servo ribbon lead from MG90S motor plug to right edge
+            sx0, sy0 = px + int(sw * 0.90), py + int(sh * 0.56)
+            p0 = (sx0, sy0)
+            p1 = (sx0 + 75, sy0 - 95)
+            p2 = (sx0 + 185, sy0 - 20)
+            p3 = (width + 24, sy0 + 45)
+            cable_pts = []
+            for k in range(19):
+                u = k / 18.0
+                v = 1.0 - u
+                cable_pts.append((
+                    (v**3) * p0[0] + 3 * (v**2) * u * p1[0] + 3 * v * (u**2) * p2[0] + (u**3) * p3[0],
+                    (v**3) * p0[1] + 3 * (v**2) * u * p1[1] + 3 * v * (u**2) * p2[1] + (u**3) * p3[1],
+                ))
+            draw.line(cable_pts, fill=(140, 58, 24, 230), width=6)
+            draw.line([(cx, cy - 2) for cx, cy in cable_pts], fill=(224, 118, 42, 220), width=2)
+
+        overlay.paste(sprite, (px, py), sprite)
+        return overlay
+
+    # High-detail vector fallback if plotter_head sprite is missing
+    rx0 = int(nx + 42)
+    ry1, ry2 = int(ny - 150), int(ny - 75)
+    _draw_chrome_rod(draw, rx0, width + 4, ry1, half_h=7)
+    _draw_chrome_rod(draw, rx0, width + 4, ry2, half_h=7)
+    draw.rectangle([rx0, (ry1 + ry2) // 2 - 4, width + 4, (ry1 + ry2) // 2 + 4], fill=(32, 34, 40, 240))
+    # Orange carriage + clearly visible tilted clear/blue pen touching (nx, ny)
+    draw.rounded_rectangle([int(nx + 10), int(ny - 185), int(nx + 115), int(ny - 38)], radius=12, fill=(244, 116, 26, 250), outline=(156, 62, 12, 255), width=3)
+    draw.polygon([(nx, ny), (nx + 18, ny - 45), (nx + 32, ny - 40)], fill=(195, 202, 212, 255), outline=(60, 65, 72, 255))
+    draw.line([(nx + 24, ny - 42), (nx + 82, ny - 310)], fill=(225, 232, 242, 210), width=20)
+    draw.line([(nx + 24, ny - 42), (nx + 78, ny - 290)], fill=(32, 62, 145, 235), width=7)
+    draw.line([(nx + 75, ny - 285), (nx + 85, ny - 325)], fill=(22, 68, 178, 255), width=22)
+    draw.ellipse([int(nx - 3), int(ny - 3), int(nx + 3), int(ny + 3)], fill=(18, 18, 20, 255))
     return overlay
 
 
 _HAND_SPRITE_CACHE: Dict[str, Tuple[Image.Image, int, int]] = {}
 
 
-def load_hand_sprite(pointer_variant: str, target_width: int) -> Optional[Tuple[Image.Image, int, int]]:
-    """Loads calibrated transparent photorealistic RGBA hand sprite from scripts/assets/hands/."""
-    key = f"{pointer_variant}:{target_width}"
+def load_hand_sprite(pointer_variant: str, target_width: int, width_fraction: float = 0.70) -> Optional[Tuple[Image.Image, int, int]]:
+    """Loads calibrated transparent photorealistic RGBA tool/hand sprite from scripts/assets/hands/."""
+    key = f"{pointer_variant}:{target_width}:{width_fraction:.2f}"
     if key in _HAND_SPRITE_CACHE:
         return _HAND_SPRITE_CACHE[key]
 
@@ -679,7 +715,7 @@ def load_hand_sprite(pointer_variant: str, target_width: int) -> Optional[Tuple[
         except Exception:
             pass
 
-    scale = max(360, int(target_width * 0.70)) / max(1, sprite.width)
+    scale = max(180, int(target_width * width_fraction)) / max(1, sprite.width)
     nw = max(64, int(round(sprite.width * scale)))
     nh = max(64, int(round(sprite.height * scale)))
     resized = sprite.resize((nw, nh), Image.Resampling.LANCZOS)
@@ -703,8 +739,10 @@ def draw_artist_hand_overlay(
     pointer_variant: str = "hand_light",
     surface: str = "paper",
 ) -> Image.Image:
-    """Composites photorealistic hand sprite (if available) or sculpted fallback arm cleanly at (nib_x, nib_y)."""
-    loaded = load_hand_sprite(pointer_variant, frame_img.width)
+    """Composites photorealistic hand/quill/peacock sprite (if available) or sculpted fallback arm cleanly at (nib_x, nib_y)."""
+    is_quill = pointer_variant in ("feather_pen", "peacock_feather")
+    wf = 0.38 if is_quill else 0.70
+    loaded = load_hand_sprite(pointer_variant, frame_img.width, width_fraction=wf)
     if loaded is not None:
         sprite, ax, ay = loaded
         canvas = frame_img.copy()
@@ -713,10 +751,21 @@ def draw_artist_hand_overlay(
         canvas.paste(sprite, (px, py), sprite)
         return canvas
 
-    # Fallback stylized angled hand if PNG sprite hasn't been added yet
+    # Fallback stylized angled quill or hand if PNG sprite hasn't been added yet
     overlay = frame_img.copy()
     draw = ImageDraw.Draw(overlay, "RGBA")
     nx, ny = float(nib_x), float(nib_y)
+    if pointer_variant == "peacock_feather":
+        draw.line([(nx, ny), (nx + 280, ny - 280)], fill=(185, 165, 95, 255), width=6)
+        draw.ellipse([int(nx + 170), int(ny - 340), int(nx + 330), int(ny - 180)], fill=(24, 115, 98, 235), outline=(195, 155, 55, 255), width=6)
+        draw.ellipse([int(nx + 215), int(ny - 295), int(nx + 285), int(ny - 225)], fill=(18, 48, 145, 255))
+        draw.polygon([(nx, ny), (nx + 28, ny - 12), (nx + 12, ny - 28)], fill=(45, 48, 55, 255))
+        return overlay
+    if pointer_variant == "feather_pen":
+        draw.line([(nx, ny), (nx + 280, ny - 280)], fill=(228, 224, 215, 255), width=7)
+        draw.polygon([(nx + 75, ny - 95), (nx + 310, ny - 320), (nx + 265, ny - 210), (nx + 110, ny - 70)], fill=(248, 248, 245, 245), outline=(205, 200, 190, 255))
+        draw.polygon([(nx, ny), (nx + 28, ny - 12), (nx + 12, ny - 28)], fill=(182, 144, 62, 255))
+        return overlay
     pal = HAND_SKINS.get(pointer_variant, HAND_SKINS["hand_light"])
     draw.line([(nx + 4, ny + 4), (nx + 185, ny + 265)], fill=(0, 0, 0, 38), width=32)
     if surface == "chalkboard":
@@ -728,6 +777,24 @@ def draw_artist_hand_overlay(
     draw.polygon([(nx + 125, ny + 275), (nx + 235, ny + 225), (nx + 335, ny + 385), (nx + 205, ny + 435)], fill=pal["skin"], outline=pal["skin_shadow"])
     draw.polygon([(nx + 195, ny + 395), (nx + 335, ny + 345), (nx + 560, ny + 760), (nx + 360, ny + 820)], fill=pal["sleeve"], outline=pal["sleeve_trim"])
     return overlay
+
+
+def draw_pointer_tool(
+    pil: Image.Image,
+    nib_x: float,
+    nib_y: float,
+    pointer: str,
+    width: int,
+    height: int,
+    surface: str,
+) -> Image.Image:
+    """Dispatches active drawing tool sprite/overlay (plotter, hand, feather quill, peacock feather, or clean)."""
+    if pointer == "plotter":
+        return draw_plotter_overlay(pil, nib_x, nib_y, width, height)
+    if pointer in ("hand", "hand_light", "hand_tan", "hand_dark", "feather_pen", "peacock_feather"):
+        variant = "hand_light" if pointer == "hand" else pointer
+        return draw_artist_hand_overlay(pil, nib_x, nib_y, pointer_variant=variant, surface=surface)
+    return pil
 
 
 def synth_pencil_audio_wav(wav_path: str, duration: float, speeds: List[float], audio_style: str) -> None:
@@ -995,12 +1062,7 @@ def render_viral_thumbnail(
                 oy = fy0 + idx_s * 24
                 dr.line([(ox, oy + 45), (ox + 55, oy - 35)], fill=col, width=10)
 
-        if pointer == "plotter":
-            return draw_plotter_overlay(pil, nib_x, nib_y, width, height)
-        if pointer in ("hand", "hand_light", "hand_tan", "hand_dark"):
-            variant = "hand_light" if pointer == "hand" else pointer
-            return draw_artist_hand_overlay(pil, nib_x, nib_y, pointer_variant=variant, surface=surface)
-        return pil
+        return draw_pointer_tool(pil, nib_x, nib_y, pointer, width, height, surface)
 
     if dual_peaks is not None:
         # Two-person 3-Part Layout: Part 1 Left Color Painting | Part 3 Center Mild Pencil | Part 2 Right Solid Pencil
@@ -1268,12 +1330,7 @@ def render_sketch_video(
 
     def draw_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
         pil = Image.fromarray(img_arr, mode="RGB")
-        if pointer == "plotter":
-            return draw_plotter_overlay(pil, nx, ny, width, height)
-        if pointer in ("hand", "hand_light", "hand_tan", "hand_dark"):
-            variant = "hand_light" if pointer == "hand" else pointer
-            return draw_artist_hand_overlay(pil, nx, ny, pointer_variant=variant, surface=surface)
-        return pil
+        return draw_pointer_tool(pil, nx, ny, pointer, width, height, surface)
 
     board_f = board_arr.astype(np.float32)
     ink_f = ink_arr.astype(np.float32)
@@ -1454,7 +1511,7 @@ def main() -> None:
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--style", choices=["plotter", "hand", "clean"], default="plotter")
-    parser.add_argument("--pointer", choices=["plotter", "hand", "hand_light", "hand_tan", "hand_dark", "clean"], default=None)
+    parser.add_argument("--pointer", choices=["plotter", "hand", "hand_light", "hand_tan", "hand_dark", "feather_pen", "peacock_feather", "clean"], default=None)
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--fit", choices=["contain", "cover"], default="contain")
     parser.add_argument("--surface", choices=["paper", "whiteboard", "chalkboard"], default="paper")

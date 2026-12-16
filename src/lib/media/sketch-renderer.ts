@@ -11,6 +11,8 @@ export type SketchPointerVariant =
   | "hand_light"
   | "hand_tan"
   | "hand_dark"
+  | "feather_pen"
+  | "peacock_feather"
   | "clean";
 export type SketchAspectRatio = "9:16" | "16:9" | "1:1";
 export type SketchFitMode = "contain" | "cover";

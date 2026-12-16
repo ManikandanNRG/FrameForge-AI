@@ -64,7 +64,14 @@ interface PromptPack {
   tags: string;
 }
 
-type PointerVariant = "plotter" | "hand_light" | "hand_tan" | "hand_dark" | "clean";
+type PointerVariant =
+  | "plotter"
+  | "feather_pen"
+  | "peacock_feather"
+  | "hand_light"
+  | "hand_tan"
+  | "hand_dark"
+  | "clean";
 type AspectRatioOption = "9:16" | "16:9" | "1:1";
 type SurfaceOption = "paper" | "whiteboard" | "chalkboard";
 type DrawModeOption = "lines_color" | "lines_only";
@@ -142,6 +149,8 @@ const TEMPLATES: Array<{
 
 const POINTER_OPTIONS: Array<{ id: PointerVariant; label: string; badge: string }> = [
   { id: "plotter", label: "Pen Plotter", badge: "🟠" },
+  { id: "feather_pen", label: "Feather Pen", badge: "🪶" },
+  { id: "peacock_feather", label: "Peacock Feather", badge: "🦚" },
   { id: "hand_light", label: "Light Hand", badge: "🤚🏻" },
   { id: "hand_tan", label: "Studio Hand", badge: "🤚🏽" },
   { id: "hand_dark", label: "Dark Hand", badge: "🤚🏿" },
@@ -863,7 +872,7 @@ export default function SketchStudioPage() {
               {/* Hand / Tool Picker */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-bold text-slate-700">Hand / Drawing Tool</label>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {POINTER_OPTIONS.map((opt) => (
                     <button
                       key={opt.id}

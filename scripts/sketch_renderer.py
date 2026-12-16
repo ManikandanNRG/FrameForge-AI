@@ -1,14 +1,14 @@
 """Progressive Sketch, Whiteboard, Chalkboard & Virtual Pen-Plotter Renderer.
 
-Converts ANY uploaded still image (3-panel Tamil cinema art, portrait, drawing,
-or photograph) into a 1080p progressive drawing reveal MP4 (or fast 4-step preview PNG):
-  Stage 1: Nearest-neighbor contour-ordered ink/chalk/marker outline trace
-  Stage 2: Optional monochrome shading -> Subject-First / Background-First / Sweep color reveal
-  Stage 3: Clean unobstructed final artwork reveal with subtle gallery push-in
-
-Supports 9:16 (1080x1920), 16:9 (1920x1080), and 1:1 (1080x1080), custom Lines/Colour split,
-multiple surfaces (ivory sketchpad, whiteboard, dark chalkboard), Pen Hold detail levels,
-and multiple pointer tools (Pen Plotter, Light/Tan/Dark Realistic Hand + Pen, Clean/No Hand).
+Upgraded Vector-Arc & Brush-Swath Engine:
+  1. Line Extraction (DoG + local dark valley + speckle removal) for clean pure ink contours.
+  2. Vectorized Zhang-Suen 1px Skeletonization + Tangent-Continuous Polyline Chaining
+     so outlines draw along real continuous curves, eyes, hairlines & arcs — zero block wiping.
+  3. Incremental stroke rasterization + smooth pen-lift glides between disconnected arcs.
+  4. Segmented Diagonal Zig-Zag Brush Colouring (Subject-First / Background-First / Sweep)
+     keeping untouched panels crisp B&W line art (zero premature muddy grey wash).
+  5. Photorealistic RGBA Studio Hand-with-Pen sprites (with automatic calibrated nib anchor),
+     Signature Pen Plotter gantry, and Clean/No-Hand modes across 9:16, 16:9, and 1:1.
 """
 
 import argparse
@@ -17,63 +17,104 @@ import os
 import subprocess
 import tempfile
 import wave
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-ASPECT_DIMS = {
+ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
     "9:16": (1080, 1920),
     "16:9": (1920, 1080),
     "1:1": (1080, 1080),
 }
 
-PEN_HOLD_PARAMS = {
-    "light": {"pct": 90.0, "local_diff": 18.0, "dark_cut": 34.0, "blur_r": 1.5, "ink_boost": 0.78},
-    "medium": {"pct": 83.0, "local_diff": 13.0, "dark_cut": 52.0, "blur_r": 1.2, "ink_boost": 0.92},
-    "strong": {"pct": 74.0, "local_diff": 8.5, "dark_cut": 70.0, "blur_r": 0.9, "ink_boost": 1.00},
+PEN_HOLD_PARAMS: Dict[str, Dict[str, float]] = {
+    "light": {"dog_r": 2.6, "dog_thresh": 5.8, "local_diff": 19.0, "dark_cut": 32.0, "ink_boost": 0.88, "min_path_len": 7},
+    "medium": {"dog_r": 2.2, "dog_thresh": 3.8, "local_diff": 13.0, "dark_cut": 48.0, "ink_boost": 0.96, "min_path_len": 4},
+    "strong": {"dog_r": 1.8, "dog_thresh": 2.4, "local_diff": 8.5, "dark_cut": 66.0, "ink_boost": 1.00, "min_path_len": 3},
 }
+
+# Precomputed soft circular brush kernels keyed by radius
+_BRUSH_CACHE: Dict[int, np.ndarray] = {}
+
+
+def get_soft_brush(radius: int) -> np.ndarray:
+    """Returns a cached float32 soft circular nib kernel (0..1) of size (2r+1)x(2r+1)."""
+    if radius in _BRUSH_CACHE:
+        return _BRUSH_CACHE[radius]
+    yy, xx = np.mgrid[-radius : radius + 1, -radius : radius + 1]
+    dist = np.hypot(xx, yy) / max(1.0, float(radius))
+    kernel = np.clip((1.0 - dist) * 1.45, 0.0, 1.0).astype(np.float32)
+    _BRUSH_CACHE[radius] = kernel
+    return kernel
+
+
+def stamp_line_mask(mask: np.ndarray, p0: Tuple[float, float], p1: Tuple[float, float], radius: int) -> None:
+    """In-place anti-aliased float32 capsule stamp from p0 to p1 onto (H, W) mask."""
+    h, w = mask.shape
+    x0, y0 = p0
+    x1, y1 = p1
+    dx, dy = x1 - x0, y1 - y0
+    dist = math.hypot(dx, dy)
+    steps = max(1, int(math.ceil(dist / max(2.0, radius * 0.45))))
+    kernel = get_soft_brush(radius)
+    kh, kw = kernel.shape
+
+    for s in range(steps + 1):
+        u = s / steps
+        cx = int(round(x0 + dx * u))
+        cy = int(round(y0 + dy * u))
+        x_a, x_b = cx - radius, cx + radius + 1
+        y_a, y_b = cy - radius, cy + radius + 1
+        kx_a, ky_a = 0, 0
+        if x_a < 0:
+            kx_a = -x_a
+            x_a = 0
+        if y_a < 0:
+            ky_a = -y_a
+            y_a = 0
+        if x_b > w:
+            x_b = w
+        if y_b > h:
+            y_b = h
+        if x_a >= x_b or y_a >= y_b:
+            continue
+        sub_k = kernel[ky_a : ky_a + (y_b - y_a), kx_a : kx_a + (x_b - x_a)]
+        np.maximum(mask[y_a:y_b, x_a:x_b], sub_k, out=mask[y_a:y_b, x_a:x_b])
 
 
 def build_surface_canvas(surface: str, width: int, height: int) -> Tuple[np.ndarray, np.ndarray, bool]:
-    """Generates paper/whiteboard/chalkboard textured backdrop + default stroke color."""
+    """Generates crisp paper/whiteboard/chalkboard textured backdrop + stroke ink color."""
     rng = np.random.default_rng(42)
     is_dark_board = surface == "chalkboard"
 
     if surface == "whiteboard":
-        base = np.array([251, 252, 254], dtype=np.int16)
-        grain = rng.integers(-2, 2, size=(height, width, 1), dtype=np.int16)
-        board = np.clip(base[None, None, :] + grain, 245, 255).astype(np.uint8)
-        stroke_color = np.array([20, 22, 26], dtype=np.float32)
+        base = np.array([252, 252, 254], dtype=np.int16)
+        grain = rng.integers(-1, 2, size=(height, width, 1), dtype=np.int16)
+        board = np.clip(base[None, None, :] + grain, 248, 255).astype(np.uint8)
+        stroke_color = np.array([18, 20, 24], dtype=np.float32)
     elif surface == "chalkboard":
         base = np.array([26, 33, 30], dtype=np.int16)
         fine = rng.integers(-5, 6, size=(height, width, 1), dtype=np.int16)
-        # Subtle diagonal slate smudge
         yy, xx = np.mgrid[0:height, 0:width]
         vignette = (np.sin(xx / 180.0) * 3.0 + np.cos(yy / 210.0) * 3.0).astype(np.int16)[:, :, None]
         board = np.clip(base[None, None, :] + fine + vignette, 14, 48).astype(np.uint8)
         stroke_color = np.array([242, 244, 236], dtype=np.float32)
     else:
-        # Archival warm cream sketchpad with paper tooth
-        base = np.array([247, 244, 237], dtype=np.int16)
-        grain = rng.integers(-3, 4, size=(height, width, 1), dtype=np.int16)
-        board = np.clip(base[None, None, :] + grain, 232, 255).astype(np.uint8)
-        stroke_color = np.array([26, 24, 23], dtype=np.float32)
+        base = np.array([248, 245, 238], dtype=np.int16)
+        grain = rng.integers(-2, 3, size=(height, width, 1), dtype=np.int16)
+        board = np.clip(base[None, None, :] + grain, 236, 255).astype(np.uint8)
+        stroke_color = np.array([22, 20, 19], dtype=np.float32)
 
     return board, stroke_color, is_dark_board
 
 
 def compute_subject_map(resized_rgb: Image.Image) -> np.ndarray:
-    """Computes a smooth 0..1 subject-importance map using edge density + chroma + center prior."""
+    """Computes a smooth 0..1 subject-importance map using chroma + detail + center bias."""
     arr = np.asarray(resized_rgb, dtype=np.float32) / 255.0
     h, w, _ = arr.shape
 
-    # 1. Local color saturation (subjects/characters typically carry richer chroma than pale backgrounds)
-    cmax = arr.max(axis=2)
-    cmin = arr.min(axis=2)
-    chroma = cmax - cmin
-
-    # 2. Edge detail energy
+    chroma = arr.max(axis=2) - arr.min(axis=2)
     gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
     gx = np.zeros_like(gray)
     gy = np.zeros_like(gray)
@@ -81,26 +122,345 @@ def compute_subject_map(resized_rgb: Image.Image) -> np.ndarray:
     gy[1:-1, :] = np.abs(gray[2:, :] - gray[:-2, :])
     edge_energy = np.clip((gx + gy) * 2.5, 0.0, 1.0)
 
-    # 3. Distance from border center bias
     yy, xx = np.mgrid[0:h, 0:w]
     nx = (xx - w * 0.5) / max(1.0, w * 0.5)
     ny = (yy - h * 0.5) / max(1.0, h * 0.5)
-    center_prior = np.exp(-0.9 * (nx**2 + 0.55 * (ny**2)))
-
-    # Non-white ink dominance (areas darker than white background tend to be subjects)
+    center_prior = np.exp(-0.85 * (nx**2 + 0.45 * (ny**2)))
     ink_presence = np.clip((0.92 - gray) * 1.4, 0.0, 1.0)
 
-    raw_sal = 0.35 * chroma + 0.30 * edge_energy + 0.25 * ink_presence + 0.15 * center_prior
+    raw_sal = 0.36 * chroma + 0.30 * edge_energy + 0.22 * ink_presence + 0.16 * center_prior
     sal_pil = Image.fromarray(np.clip(raw_sal * 255.0, 0, 255).astype(np.uint8), mode="L")
-    # Heavy blur turns local edges into contiguous semantic subject regions
     blur_radius = max(12, int(min(w, h) * 0.055))
     smooth_sal = np.asarray(sal_pil.filter(ImageFilter.GaussianBlur(radius=blur_radius)), dtype=np.float32) / 255.0
 
-    # Normalize to clean 0..1 percentiles
     lo = float(np.percentile(smooth_sal, 8))
     hi = float(np.percentile(smooth_sal, 95))
-    norm = np.clip((smooth_sal - lo) / max(0.05, hi - lo), 0.0, 1.0)
-    return norm.astype(np.float32)
+    return np.clip((smooth_sal - lo) / max(0.05, hi - lo), 0.0, 1.0).astype(np.float32)
+
+
+def zhang_suen_thin(binary: np.ndarray, max_iters: int = 20) -> np.ndarray:
+    """Fast vectorized Zhang-Suen topological thinning reducing strokes to 1px curves."""
+    img = binary.astype(np.uint8).copy()
+    # Clear 1px border safely
+    img[0, :] = 0
+    img[-1, :] = 0
+    img[:, 0] = 0
+    img[:, -1] = 0
+
+    for _ in range(max_iters):
+        changed = False
+        for step in (0, 1):
+            p2 = img[:-2, 1:-1]
+            p3 = img[:-2, 2:]
+            p4 = img[1:-1, 2:]
+            p5 = img[2:, 2:]
+            p6 = img[2:, 1:-1]
+            p7 = img[2:, :-2]
+            p8 = img[1:-1, :-2]
+            p9 = img[:-2, :-2]
+
+            center = img[1:-1, 1:-1] > 0
+            n_sum = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+
+            # 0 -> 1 clockwise transitions around boundary
+            a = (
+                ((p2 == 0) & (p3 == 1)).astype(np.uint8)
+                + ((p3 == 0) & (p4 == 1)).astype(np.uint8)
+                + ((p4 == 0) & (p5 == 1)).astype(np.uint8)
+                + ((p5 == 0) & (p6 == 1)).astype(np.uint8)
+                + ((p6 == 0) & (p7 == 1)).astype(np.uint8)
+                + ((p7 == 0) & (p8 == 1)).astype(np.uint8)
+                + ((p8 == 0) & (p9 == 1)).astype(np.uint8)
+                + ((p9 == 0) & (p2 == 1)).astype(np.uint8)
+            )
+
+            if step == 0:
+                cond = (p2 * p4 * p6 == 0) & (p4 * p6 * p8 == 0)
+            else:
+                cond = (p2 * p4 * p8 == 0) & (p2 * p6 * p8 == 0)
+
+            to_clear = center & (n_sum >= 2) & (n_sum <= 6) & (a == 1) & cond
+            if np.any(to_clear):
+                img[1:-1, 1:-1][to_clear] = 0
+                changed = True
+        if not changed:
+            break
+    return img > 0
+
+
+_OFFSETS_8: Tuple[Tuple[int, int], ...] = (
+    (-1, -1), (0, -1), (1, -1),
+    (-1, 0),           (1, 0),
+    (-1, 1),  (0, 1),  (1, 1),
+)
+
+
+def extract_vector_polylines(
+    ink_mask: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    width: int,
+    height: int,
+    aspect: str = "9:16",
+    min_path_len: int = 4,
+) -> List[List[Tuple[float, float]]]:
+    """Skeletonizes ink_mask and walks continuous tangent-smooth curves ordered naturally."""
+    # Downsample 2x via 2x2 max-pooling -> clean 1px curves in < 80ms
+    scale = 2
+    sw, sh = width // scale, height // scale
+    small = ink_mask[: sh * scale, : sw * scale].reshape(sh, scale, sw, scale).any(axis=(1, 3))
+
+    skel = zhang_suen_thin(small, max_iters=18)
+    ys, xs = np.nonzero(skel)
+    if len(xs) == 0:
+        return [[(width * 0.5, height * 0.5)]]
+
+    # Compute 8-neighbor degree per skeleton pixel to prioritize true curve endpoints first
+    deg = np.zeros_like(skel, dtype=np.uint8)
+    for dx, dy in _OFFSETS_8:
+        deg[1:-1, 1:-1] += skel[1 + dy : sh - 1 + dy if dy != 1 else sh, 1 + dx : sw - 1 + dx if dx != 1 else sw]
+
+    endpoints: List[Tuple[int, int]] = []
+    other_pts: List[Tuple[int, int]] = []
+    for x_i, y_i in zip(xs.tolist(), ys.tolist()):
+        if deg[y_i, x_i] <= 1:
+            endpoints.append((x_i, y_i))
+        else:
+            other_pts.append((x_i, y_i))
+
+    visited = np.zeros_like(skel, dtype=bool)
+    raw_chains: List[List[Tuple[int, int]]] = []
+
+    def trace_from(sx: int, sy: int) -> List[Tuple[int, int]]:
+        chain = [(sx, sy)]
+        visited[sy, sx] = True
+        cx, cy = sx, sy
+        prev_dx, prev_dy = 0.0, 0.0
+
+        while True:
+            best_pt: Optional[Tuple[int, int]] = None
+            best_score = -1e9
+            for dx, dy in _OFFSETS_8:
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < sw and 0 <= ny < sh and skel[ny, nx] and not visited[ny, nx]:
+                    # Strong tangent continuity preference avoids jagged branch turns
+                    step_len = math.hypot(dx, dy)
+                    ux, uy = dx / step_len, dy / step_len
+                    if prev_dx != 0.0 or prev_dy != 0.0:
+                        align = ux * prev_dx + uy * prev_dy
+                    else:
+                        align = 0.25 if dx >= 0 else 0.0
+                    # Slightly favor continuing in same direction over sharp orthogonal hop
+                    score = align * 4.0 - (0.08 * step_len)
+                    if score > best_score:
+                        best_score = score
+                        best_pt = (nx, ny)
+            if best_pt is None:
+                break
+            nx, ny = best_pt
+            step_dx, step_dy = nx - cx, ny - cy
+            sl = math.hypot(step_dx, step_dy)
+            prev_dx = prev_dx * 0.45 + (step_dx / sl) * 0.55
+            prev_dy = prev_dy * 0.45 + (step_dy / sl) * 0.55
+            visited[ny, nx] = True
+            chain.append((nx, ny))
+            cx, cy = nx, ny
+            if len(chain) >= 260:
+                break
+        return chain
+
+    for sx, sy in endpoints:
+        if not visited[sy, sx]:
+            c = trace_from(sx, sy)
+            if len(c) >= min_path_len:
+                raw_chains.append(c)
+
+    for sx, sy in other_pts:
+        if not visited[sy, sx]:
+            c = trace_from(sx, sy)
+            if len(c) >= min_path_len:
+                raw_chains.append(c)
+
+    if not raw_chains:
+        return [[(width * 0.5, height * 0.5)]]
+
+    # Scale polylines back to full 1080p canvas space and subsample gently (~5-7px per step)
+    full_chains: List[List[Tuple[float, float]]] = []
+    for ch in raw_chains:
+        pts: List[Tuple[float, float]] = []
+        last_pt: Optional[Tuple[float, float]] = None
+        for idx, (px, py) in enumerate(ch):
+            fx, fy = px * scale + 0.5, py * scale + 0.5
+            if last_pt is None or idx == len(ch) - 1 or math.hypot(fx - last_pt[0], fy - last_pt[1]) >= 5.5:
+                pts.append((fx, fy))
+                last_pt = (fx, fy)
+        if len(pts) >= 2:
+            full_chains.append(pts)
+
+    if not full_chains:
+        return [[(width * 0.5, height * 0.5)]]
+
+    # Group polylines naturally by panels (3 vertical bands for 9:16; 2 horizontal halves for 16:9 / 1:1)
+    x0, y0, tw, th = bbox
+    bands: List[List[List[Tuple[float, float]]]] = [[], [], []] if aspect == "9:16" else [[], []]
+    for pts in full_chains:
+        mid_x, mid_y = pts[len(pts) // 2]
+        if aspect == "9:16":
+            b = int(max(0, min(2, (mid_y - y0) // max(1, th / 3.0))))
+        else:
+            b = int(max(0, min(1, (mid_x - x0) // max(1, tw / 2.0))))
+        bands[b].append(pts)
+
+    # Order strokes inside each panel: longest prominent curves & closest endpoint chaining
+    ordered: List[List[Tuple[float, float]]] = []
+    cur_end: Tuple[float, float] = (x0 + tw * 0.15, y0 + th * 0.05)
+
+    for b_list in bands:
+        if not b_list:
+            continue
+        remaining = list(range(len(b_list)))
+        # Start near top prominent curve of the band
+        remaining.sort(key=lambda idx: b_list[idx][0][1] - len(b_list[idx]) * 1.4)
+
+        first_idx = remaining.pop(0)
+        ordered.append(b_list[first_idx])
+        cur_end = b_list[first_idx][-1]
+
+        starts = np.array([b_list[i][0] for i in range(len(b_list))], dtype=np.float32)
+        ends = np.array([b_list[i][-1] for i in range(len(b_list))], dtype=np.float32)
+        lens = np.array([len(b_list[i]) for i in range(len(b_list))], dtype=np.float32)
+        used = np.zeros(len(b_list), dtype=bool)
+        used[first_idx] = True
+
+        for _ in range(len(b_list) - 1):
+            avail = np.flatnonzero(~used)
+            if len(avail) == 0:
+                break
+            cx_f, cy_f = cur_end
+            d_start = np.hypot(starts[avail, 0] - cx_f, starts[avail, 1] - cy_f)
+            d_end = np.hypot(ends[avail, 0] - cx_f, ends[avail, 1] - cy_f)
+            min_d = np.minimum(d_start, d_end)
+            # Mild preference for prominent structural curves before tiny flecks
+            score = min_d - np.minimum(lens[avail] * 2.2, 65.0)
+            best_rel = int(np.argmin(score))
+            pick = int(avail[best_rel])
+            used[pick] = True
+
+            chosen = b_list[pick]
+            if d_end[best_rel] < d_start[best_rel]:
+                chosen = list(reversed(chosen))
+            ordered.append(chosen)
+            cur_end = chosen[-1]
+
+    return ordered
+
+
+def build_color_brush_ops(
+    color_arr: np.ndarray,
+    board_arr: np.ndarray,
+    subject_map: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    width: int,
+    height: int,
+    aspect: str = "9:16",
+    color_order: str = "subject_first",
+    is_dark_board: bool = False,
+) -> List[Tuple[Tuple[float, float], Tuple[float, float], bool, int]]:
+    """Builds segmented zig-zag brush strokes so colors paint progressively under the moving hand."""
+    x0, y0, tw, th = bbox
+    zone_size = 44
+    gz_h = height // zone_size
+    gz_w = width // zone_size
+
+    # Identify pixels containing non-background color pigment
+    diff = np.abs(color_arr.astype(np.int16) - board_arr.astype(np.int16)).max(axis=2)
+    luma = (0.299 * color_arr[:, :, 0] + 0.587 * color_arr[:, :, 1] + 0.114 * color_arr[:, :, 2])
+    if is_dark_board:
+        has_color = diff > 14
+    else:
+        # Exclude pure paper margin so background white isn't unnecessarily brushed
+        has_color = (diff > 14) & (luma < 244.0)
+
+    zones: List[Tuple[int, float, int, int, int, int]] = []
+    for zy in range(gz_h):
+        py0, py1 = zy * zone_size, min(height, (zy + 1) * zone_size)
+        for zx in range(gz_w):
+            px0, px1 = zx * zone_size, min(width, (zx + 1) * zone_size)
+            if px1 <= x0 or px0 >= x0 + tw or py1 <= y0 or py0 >= y0 + th:
+                continue
+            patch_mask = has_color[py0:py1, px0:px1]
+            if float(patch_mask.mean()) < 0.04:
+                continue
+            sal_mean = float(subject_map[py0:py1, px0:px1].mean())
+            cx, cy = (px0 + px1) // 2, (py0 + py1) // 2
+            panel = int(max(0, min(2, (cy - y0) // max(1, th / 3.0)))) if aspect == "9:16" else 0
+            # Border zones fill very last in subject_first (like Frame 10 outer frame in WhiteboardAnimation.ai!)
+            near_border = (
+                px0 < x0 + int(tw * 0.07)
+                or px1 > x0 + int(tw * 0.93)
+                or py0 < y0 + int(th * 0.04)
+                or py1 > y0 + int(th * 0.96)
+            )
+            zones.append((panel, sal_mean if not near_border else sal_mean * 0.25, px0, py0, px1, py1))
+
+    if not zones:
+        cx, cy = float(width * 0.5), float(height * 0.5)
+        return [((cx, cy), (cx + 1.0, cy + 1.0), True, 40)]
+
+    # Order zones cleanly by Subject-First, Background-First, or Top-Bottom Sweep
+    if color_order == "subject_first":
+        # High-saliency foreground zones per panel first, background + edges afterwards
+        zones.sort(key=lambda z: (z[0], 0 if z[1] >= 0.42 else 1, z[3], z[2]))
+    elif color_order == "background_first":
+        zones.sort(key=lambda z: (z[0], 0 if z[1] < 0.42 else 1, z[3], z[2]))
+    else:
+        zones.sort(key=lambda z: (z[0], z[3], z[2]))
+
+    # Spatial nearest-neighbor smoothing within same panel/tier so the brush moves organically
+    ordered_zones: List[Tuple[int, float, int, int, int, int]] = []
+    remaining = list(zones)
+    cur = remaining.pop(0)
+    ordered_zones.append(cur)
+    while remaining:
+        cur_p, cur_tier = cur[0], (0 if cur[1] >= 0.42 else 1) if color_order != "sweep" else 0
+        cx, cy = (cur[2] + cur[4]) * 0.5, (cur[3] + cur[5]) * 0.5
+        best_i = 0
+        best_cost = 1e12
+        for idx, z in enumerate(remaining):
+            zp, zt = z[0], (0 if z[1] >= 0.42 else 1) if color_order != "sweep" else 0
+            tier_pen = 0.0 if (zp == cur_p and (zt == cur_tier if color_order == "subject_first" else True)) else 9000.0
+            if color_order == "subject_first":
+                tier_pen = (zp * 2 + zt) * 8000.0
+            elif color_order == "background_first":
+                tier_pen = (zp * 2 + (1 - zt)) * 8000.0
+            else:
+                tier_pen = zp * 8000.0
+            zcx, zcy = (z[2] + z[4]) * 0.5, (z[3] + z[5]) * 0.5
+            cost = tier_pen + math.hypot(zcx - cx, zcy - cy)
+            if cost < best_cost:
+                best_cost = cost
+                best_i = idx
+        cur = remaining.pop(best_i)
+        ordered_zones.append(cur)
+
+    brush_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool, int]] = []
+    prev_end: Optional[Tuple[float, float]] = None
+    brush_r = max(24, int(width * 0.026))
+
+    for _, _, px0, py0, px1, py1 in ordered_zones:
+        # Diagonal zig-zag strokes inside each color zone matching hand painting motion
+        pA = (float(px0 + 6), float(py0 + 10))
+        pB = (float(px1 - 6), float(py0 + 6))
+        pC = (float(px0 + 6), float(py1 - 6))
+        pD = (float(px1 - 6), float(py1 - 10))
+        pts = [pA, pB, pC, pD]
+        if prev_end is not None and math.hypot(pA[0] - prev_end[0], pA[1] - prev_end[1]) > 70:
+            # Smooth pen hover jump (no paint dropped during quick transition)
+            brush_ops.append((prev_end, pA, False, brush_r))
+        for k in range(len(pts) - 1):
+            brush_ops.append((pts[k], pts[k + 1], True, brush_r))
+        prev_end = pts[-1]
+
+    return brush_ops
 
 
 def load_fitted_layers(
@@ -110,16 +470,15 @@ def load_fitted_layers(
     fit_mode: str = "contain",
     surface: str = "paper",
     pen_hold: str = "medium",
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Tuple[int, int, int, int]]:
-    """Loads any image onto the chosen surface & builds ink mask, line layer, B&W layer, color layer, & saliency map."""
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Tuple[int, int, int, int], bool]:
+    """Loads any image cleanly onto chosen surface and computes clean DoG ink lines + color + saliency."""
     raw = Image.open(input_path)
     raw = ImageOps.exif_transpose(raw).convert("RGB")
     board_arr, stroke_color, is_dark_board = build_surface_canvas(surface, width, height)
 
     if fit_mode == "cover":
         resized = ImageOps.fit(raw, (width, height), method=Image.Resampling.LANCZOS)
-        x0, y0 = 0, 0
-        target_w, target_h = width, height
+        x0, y0, target_w, target_h = 0, 0, width, height
     else:
         pad_x = max(24, int(width * 0.04))
         pad_y = max(28, int(height * 0.045))
@@ -132,18 +491,14 @@ def load_fitted_layers(
         x0 = (width - target_w) // 2
         y0 = (height - target_h) // 2
 
-    # Final color frame
     if is_dark_board:
-        # On chalkboard, blend bright chalk strokes & lifted vibrant pigments over dark slate
         src_arr = np.asarray(resized, dtype=np.float32)
         src_luma = (0.299 * src_arr[:, :, 0] + 0.587 * src_arr[:, :, 1] + 0.114 * src_arr[:, :, 2]) / 255.0
-        # Invert very bright pure-paper backgrounds so chalkboard stays dark & glowing!
         is_bright_bg = (src_luma > 0.85) & ((src_arr.max(axis=2) - src_arr.min(axis=2)) < 28.0)
         chalk_content = np.where(
             is_bright_bg[:, :, None],
             board_arr[y0 : y0 + target_h, x0 : x0 + target_w].astype(np.float32),
-            np.clip(255.0 - (255.0 - src_arr) * 0.92, 32.0, 252.0) * 0.85
-            + src_arr * 0.25,
+            np.clip(255.0 - (255.0 - src_arr) * 0.92, 32.0, 252.0) * 0.85 + src_arr * 0.25,
         )
         color_arr = board_arr.copy()
         color_arr[y0 : y0 + target_h, x0 : x0 + target_w] = np.clip(chalk_content, 16, 252).astype(np.uint8)
@@ -152,36 +507,35 @@ def load_fitted_layers(
         color_img.paste(resized, (x0, y0))
         color_arr = np.asarray(color_img, dtype=np.uint8)
 
-    # Extract adaptive strokes according to pen-hold strength
+    # Difference of Gaussians + Adaptive Dark Valley -> crisp ink line art (zero noisy halftone wash)
     hp = PEN_HOLD_PARAMS.get(pen_hold, PEN_HOLD_PARAMS["medium"])
     gray_pil = ImageOps.grayscale(resized)
-    blurred_pil = gray_pil.filter(ImageFilter.GaussianBlur(radius=hp["blur_r"]))
-    local_mean_pil = gray_pil.filter(ImageFilter.BoxBlur(radius=9))
-
+    g_fine = np.asarray(gray_pil.filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32)
+    g_broad = np.asarray(gray_pil.filter(ImageFilter.GaussianBlur(radius=hp["dog_r"])), dtype=np.float32)
+    local_mean = np.asarray(gray_pil.filter(ImageFilter.BoxBlur(radius=7)), dtype=np.float32)
     gray = np.asarray(gray_pil, dtype=np.float32)
-    blur = np.asarray(blurred_pil, dtype=np.float32)
-    local_mean = np.asarray(local_mean_pil, dtype=np.float32)
 
-    gx = np.zeros_like(blur)
-    gy = np.zeros_like(blur)
-    gx[:, 1:-1] = (blur[:, 2:] - blur[:, :-2]) * 0.5
-    gy[1:-1, :] = (blur[2:, :] - blur[:-2, :]) * 0.5
-    grad = np.hypot(gx, gy)
+    dog = g_broad - g_fine
+    dark_valley = local_mean - gray
+    ink_small = (dog > hp["dog_thresh"]) | (dark_valley > hp["local_diff"]) | (gray < hp["dark_cut"])
 
-    grad_thresh = max(6.5, float(np.percentile(grad, hp["pct"])))
-    ink_mask_small = (
-        (grad > grad_thresh)
-        | ((local_mean - gray) > hp["local_diff"])
-        | (gray < hp["dark_cut"])
+    # Drop isolated 1-pixel film speckles so traced curves stay clean and continuous
+    nbr_count = np.zeros_like(ink_small, dtype=np.uint8)
+    u8 = ink_small.astype(np.uint8)
+    nbr_count[1:-1, 1:-1] = (
+        u8[:-2, :-2] + u8[:-2, 1:-1] + u8[:-2, 2:]
+        + u8[1:-1, :-2] + u8[1:-1, 2:]
+        + u8[2:, :-2] + u8[2:, 1:-1] + u8[2:, 2:]
     )
+    ink_small = ink_small & (nbr_count >= 2)
 
     full_ink_mask = np.zeros((height, width), dtype=bool)
-    full_ink_mask[y0 : y0 + target_h, x0 : x0 + target_w] = ink_mask_small
+    full_ink_mask[y0 : y0 + target_h, x0 : x0 + target_w] = ink_small
 
-    # Stroke darkness strength inside mask
+    # Pure high-contrast ink alpha inside contours (clean white paper everywhere else)
     ink_strength = np.zeros((height, width), dtype=np.float32)
-    darkness = np.clip((232.0 - gray) / 185.0, 0.40, 1.0)
-    ink_strength[y0 : y0 + target_h, x0 : x0 + target_w] = np.where(ink_mask_small, darkness, 0.0)
+    stroke_wt = np.clip(np.maximum(dog / max(1.0, hp["dog_thresh"] * 1.35), (220.0 - gray) / 170.0), 0.55, 1.0)
+    ink_strength[y0 : y0 + target_h, x0 : x0 + target_w] = np.where(ink_small, stroke_wt, 0.0)
 
     alpha = ink_strength[:, :, None] * hp["ink_boost"]
     ink_arr = np.clip(
@@ -190,102 +544,11 @@ def load_fitted_layers(
         255,
     ).astype(np.uint8)
 
-    # Intermediate monochrome shaded layer
-    if is_dark_board:
-        chalk_gray = np.clip((245.0 - gray) * 0.95, 20.0, 240.0)
-        bw_arr = board_arr.copy().astype(np.float32)
-        bw_patch = np.stack([chalk_gray * 0.98, chalk_gray, chalk_gray * 0.96], axis=-1)
-        bw_arr[y0 : y0 + target_h, x0 : x0 + target_w] = np.maximum(
-            board_arr[y0 : y0 + target_h, x0 : x0 + target_w].astype(np.float32),
-            bw_patch * 0.85,
-        )
-        bw_arr = np.clip(bw_arr * (1.0 - alpha * 0.45) + stroke_color[None, None, :] * (alpha * 0.65), 0, 255).astype(np.uint8)
-    else:
-        gray_full = np.full((height, width), float(board_arr[0, 0, 0]), dtype=np.float32)
-        gray_full[y0 : y0 + target_h, x0 : x0 + target_w] = gray
-        bw_tone = np.clip((gray_full - 16.0) * 1.05 + 10.0, 18.0, 250.0)
-        bw_rgb = np.stack([bw_tone, bw_tone * 0.99, bw_tone * 0.98], axis=-1)
-        bw_arr = np.clip(
-            bw_rgb * (1.0 - alpha * 0.55) + stroke_color[None, None, :] * (alpha * 0.55),
-            0,
-            255,
-        ).astype(np.uint8)
-
-    # Full-frame subject saliency map (0..1, 1 = foreground hero subject)
     sal_small = compute_subject_map(resized)
     subject_map = np.zeros((height, width), dtype=np.float32)
     subject_map[y0 : y0 + target_h, x0 : x0 + target_w] = sal_small
 
-    return board_arr, full_ink_mask, ink_arr, bw_arr, color_arr, subject_map, (x0, y0, target_w, target_h)
-
-
-def build_stroke_order(
-    ink_mask: np.ndarray,
-    bbox: Tuple[int, int, int, int],
-    width: int,
-    height: int,
-    aspect: str = "9:16",
-    cell_size: int = 8,
-) -> Tuple[np.ndarray, List[Tuple[float, float]]]:
-    """Builds nearest-neighbor stroke reveal steps over active ink cells."""
-    x0, y0, tw, th = bbox
-    grid_h = height // cell_size
-    grid_w = width // cell_size
-
-    trimmed = ink_mask[: grid_h * cell_size, : grid_w * cell_size]
-    pooled = trimmed.reshape(grid_h, cell_size, grid_w, cell_size).any(axis=(1, 3))
-
-    ys, xs = np.nonzero(pooled)
-    if len(xs) == 0:
-        cx, cy = width / 2.0, height / 2.0
-        order_grid = np.ones((grid_h, grid_w), dtype=np.int32)
-        return order_grid, [(cx, cy)]
-
-    # Banding matches natural layout: 3 vertical panels for 9:16, 2 horizontal halves for 16:9 / 1:1
-    if aspect == "9:16":
-        band_h = max(1, th // 3)
-        band_idx = np.clip(((ys * cell_size - y0) // band_h), 0, 2)
-        bands = (0, 1, 2)
-    else:
-        band_w = max(1, tw // 2)
-        band_idx = np.clip(((xs * cell_size - x0) // band_w), 0, 1)
-        bands = (0, 1)
-
-    ordered_cells: List[Tuple[int, int]] = []
-    for b in bands:
-        mask_b = band_idx == b
-        b_pts = list(zip(xs[mask_b].tolist(), ys[mask_b].tolist()))
-        if not b_pts:
-            continue
-
-        pts_arr = np.array(b_pts, dtype=np.int32)
-        used = np.zeros(len(b_pts), dtype=bool)
-        scores = pts_arr[:, 1] * 2 + pts_arr[:, 0]
-        cur_idx = int(np.argmin(scores))
-        used[cur_idx] = True
-        ordered_cells.append((int(pts_arr[cur_idx, 0]), int(pts_arr[cur_idx, 1])))
-
-        cur_pt = pts_arr[cur_idx]
-        count = len(b_pts)
-        for _ in range(count - 1):
-            unused_idxs = np.flatnonzero(~used)
-            if len(unused_idxs) == 0:
-                break
-            diffs = pts_arr[unused_idxs] - cur_pt
-            dist2 = diffs[:, 0] ** 2 + diffs[:, 1] ** 2
-            nearest_rel = int(np.argmin(dist2))
-            next_idx = int(unused_idxs[nearest_rel])
-            used[next_idx] = True
-            cur_pt = pts_arr[next_idx]
-            ordered_cells.append((int(cur_pt[0]), int(cur_pt[1])))
-
-    order_grid = np.full((grid_h, grid_w), len(ordered_cells) + 10, dtype=np.int32)
-    coords: List[Tuple[float, float]] = []
-    for step_idx, (gx_i, gy_i) in enumerate(ordered_cells, start=1):
-        order_grid[gy_i, gx_i] = step_idx
-        coords.append((gx_i * cell_size + cell_size * 0.5, gy_i * cell_size + cell_size * 0.5))
-
-    return order_grid, coords
+    return board_arr, full_ink_mask, ink_arr, color_arr, subject_map, (x0, y0, target_w, target_h), is_dark_board
 
 
 def draw_plotter_overlay(frame_img: Image.Image, nib_x: float, nib_y: float, width: int, height: int) -> Image.Image:
@@ -294,8 +557,7 @@ def draw_plotter_overlay(frame_img: Image.Image, nib_x: float, nib_y: float, wid
     draw = ImageDraw.Draw(overlay, "RGBA")
     nx, ny = float(nib_x), float(nib_y)
 
-    rail_y0 = int(ny - 58)
-    rail_y1 = int(ny - 22)
+    rail_y0, rail_y1 = int(ny - 58), int(ny - 22)
     if rail_y1 > 0 and rail_y0 < height:
         draw.rectangle([0, rail_y0, width, rail_y1], fill=(205, 210, 218, 235), outline=(95, 102, 112, 240), width=2)
         draw.line([(0, rail_y0 + 10), (width, rail_y0 + 10)], fill=(125, 132, 145, 220), width=3)
@@ -304,56 +566,65 @@ def draw_plotter_overlay(frame_img: Image.Image, nib_x: float, nib_y: float, wid
     draw.rounded_rectangle([int(nx - 52), int(ny - 125), int(nx + 78), int(ny + 10)], radius=14, fill=(0, 0, 0, 42))
     draw.rounded_rectangle(
         [int(nx - 56), int(ny - 130), int(nx + 68), int(ny - 2)],
-        radius=12,
-        fill=(242, 118, 28, 248),
-        outline=(150, 62, 10, 255),
-        width=3,
+        radius=12, fill=(242, 118, 28, 248), outline=(150, 62, 10, 255), width=3,
     )
     draw.rectangle([int(nx - 68), int(ny - 92), int(nx + 18), int(ny - 76)], fill=(185, 192, 202, 250), outline=(90, 96, 104, 255), width=2)
     draw.ellipse([int(nx + 36), int(ny - 115), int(nx + 58), int(ny - 93)], fill=(65, 70, 78, 255), outline=(220, 224, 230, 255), width=2)
 
-    p0 = (nx + 60, ny - 65)
-    p1 = (nx + 130, ny - 165)
-    p2 = (nx + 230, ny - 30)
-    p3 = (width + 24, ny + 45)
+    p0, p1, p2, p3 = (nx + 60, ny - 65), (nx + 130, ny - 165), (nx + 230, ny - 30), (width + 24, ny + 45)
     cable_pts = []
     for k in range(17):
         u = k / 16.0
         v = 1.0 - u
-        bx = (v**3)*p0[0] + 3*(v**2)*u*p1[0] + 3*v*(u**2)*p2[0] + (u**3)*p3[0]
-        by = (v**3)*p0[1] + 3*(v**2)*u*p1[1] + 3*v*(u**2)*p2[1] + (u**3)*p3[1]
-        cable_pts.append((bx, by))
+        cable_pts.append((
+            (v**3)*p0[0] + 3*(v**2)*u*p1[0] + 3*v*(u**2)*p2[0] + (u**3)*p3[0],
+            (v**3)*p0[1] + 3*(v**2)*u*p1[1] + 3*v*(u**2)*p2[1] + (u**3)*p3[1],
+        ))
     draw.line(cable_pts, fill=(24, 24, 28, 235), width=8)
-
-    draw.polygon(
-        [(nx - 14, ny - 148), (nx + 14, ny - 148), (nx + 11, ny - 22), (nx, ny), (nx - 11, ny - 22)],
-        fill=(32, 34, 38, 255),
-        outline=(12, 12, 15, 255),
-    )
+    draw.polygon([(nx - 14, ny - 148), (nx + 14, ny - 148), (nx + 11, ny - 22), (nx, ny), (nx - 11, ny - 22)], fill=(32, 34, 38, 255), outline=(12, 12, 15, 255))
     draw.rectangle([int(nx - 14), int(ny - 110), int(nx + 14), int(ny - 94)], fill=(232, 178, 42, 255))
     draw.ellipse([int(nx - 4), int(ny - 4), int(nx + 4), int(ny + 4)], fill=(18, 18, 20, 255))
     return overlay
 
 
+_HAND_SPRITE_CACHE: Dict[str, Tuple[Image.Image, int, int]] = {}
+
+
+def load_hand_sprite(pointer_variant: str, target_width: int) -> Optional[Tuple[Image.Image, int, int]]:
+    """Loads calibrated transparent photorealistic RGBA hand sprite from scripts/assets/hands/."""
+    key = f"{pointer_variant}:{target_width}"
+    if key in _HAND_SPRITE_CACHE:
+        return _HAND_SPRITE_CACHE[key]
+
+    assets_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "hands")
+    candidate = os.path.join(assets_dir, f"{pointer_variant}.png")
+    meta_file = os.path.join(assets_dir, f"{pointer_variant}.anchor")
+    if not os.path.exists(candidate):
+        return None
+
+    sprite = Image.open(candidate).convert("RGBA")
+    anchor_x_norm, anchor_y_norm = 0.04, 0.25
+    if os.path.exists(meta_file):
+        try:
+            parts = open(meta_file, "r", encoding="utf-8").read().strip().split(",")
+            anchor_x_norm, anchor_y_norm = float(parts[0]), float(parts[1])
+        except Exception:
+            pass
+
+    scale = max(360, int(target_width * 0.70)) / max(1, sprite.width)
+    nw = max(64, int(round(sprite.width * scale)))
+    nh = max(64, int(round(sprite.height * scale)))
+    resized = sprite.resize((nw, nh), Image.Resampling.LANCZOS)
+    ax = int(round(nw * anchor_x_norm))
+    ay = int(round(nh * anchor_y_norm))
+    _HAND_SPRITE_CACHE[key] = (resized, ax, ay)
+    return resized, ax, ay
+
+
 HAND_SKINS = {
-    "hand_light": {
-        "skin": (244, 208, 184, 255),
-        "skin_shadow": (214, 168, 140, 255),
-        "sleeve": (244, 246, 250, 255),
-        "sleeve_trim": (195, 202, 214, 255),
-    },
-    "hand_tan": {
-        "skin": (198, 146, 108, 255),
-        "skin_shadow": (162, 112, 78, 255),
-        "sleeve": (58, 96, 148, 255),
-        "sleeve_trim": (42, 72, 115, 255),
-    },
-    "hand_dark": {
-        "skin": (128, 86, 62, 255),
-        "skin_shadow": (94, 58, 40, 255),
-        "sleeve": (38, 42, 50, 255),
-        "sleeve_trim": (24, 26, 32, 255),
-    },
+    "hand_light": {"skin": (244, 208, 184, 255), "skin_shadow": (214, 168, 140, 255), "sleeve": (244, 246, 250, 255), "sleeve_trim": (195, 202, 214, 255)},
+    "hand_tan": {"skin": (198, 146, 108, 255), "skin_shadow": (162, 112, 78, 255), "sleeve": (58, 96, 148, 255), "sleeve_trim": (42, 72, 115, 255)},
+    "hand_dark": {"skin": (128, 86, 62, 255), "skin_shadow": (94, 58, 40, 255), "sleeve": (38, 42, 50, 255), "sleeve_trim": (24, 26, 32, 255)},
 }
 
 
@@ -364,122 +635,61 @@ def draw_artist_hand_overlay(
     pointer_variant: str = "hand_light",
     surface: str = "paper",
 ) -> Image.Image:
-    """Draws a detailed stylized artist hand + forearm cuff gripping a pen/marker/chalk at exact (nib_x, nib_y)."""
+    """Composites photorealistic hand sprite (if available) or sculpted fallback arm cleanly at (nib_x, nib_y)."""
+    loaded = load_hand_sprite(pointer_variant, frame_img.width)
+    if loaded is not None:
+        sprite, ax, ay = loaded
+        canvas = frame_img.copy()
+        px = int(round(nib_x - ax))
+        py = int(round(nib_y - ay))
+        canvas.paste(sprite, (px, py), sprite)
+        return canvas
+
+    # Fallback stylized angled hand if PNG sprite hasn't been added yet
     overlay = frame_img.copy()
     draw = ImageDraw.Draw(overlay, "RGBA")
     nx, ny = float(nib_x), float(nib_y)
     pal = HAND_SKINS.get(pointer_variant, HAND_SKINS["hand_light"])
-
-    # Soft cast shadow beneath hand and pen
     draw.line([(nx + 4, ny + 4), (nx + 185, ny + 265)], fill=(0, 0, 0, 38), width=32)
-    draw.polygon(
-        [(nx + 38, ny + 55), (nx + 215, ny + 150), (nx + 335, ny + 430), (nx + 135, ny + 445)],
-        fill=(0, 0, 0, 30),
-    )
-
     if surface == "chalkboard":
-        # Crisp white cylindrical chalk stick held at tip
-        draw.polygon(
-            [(nx, ny), (nx + 18, ny + 6), (nx + 132, ny + 156), (nx + 110, ny + 168)],
-            fill=(242, 244, 236, 255),
-            outline=(180, 184, 176, 255),
-        )
+        draw.polygon([(nx, ny), (nx + 18, ny + 6), (nx + 132, ny + 156), (nx + 110, ny + 168)], fill=(242, 244, 236, 255), outline=(180, 184, 176, 255))
     else:
-        # Fine black marker / artist pen cone + barrel
         draw.polygon([(nx, ny), (nx + 24, ny + 46), (nx + 46, ny + 26)], fill=(38, 40, 46, 255), outline=(14, 14, 18, 255))
-        draw.polygon(
-            [(nx + 24, ny + 46), (nx + 46, ny + 26), (nx + 215, ny + 245), (nx + 190, ny + 268)],
-            fill=(228, 174, 48, 255) if pointer_variant == "hand_light" else (34, 38, 46, 255),
-            outline=(18, 20, 24, 255),
-        )
-
-    # Palm + curled fingers gripping pen naturally
-    palm_pts = [
-        (nx + 44, ny + 58),
-        (nx + 108, ny + 42),
-        (nx + 178, ny + 118),
-        (nx + 235, ny + 230),
-        (nx + 125, ny + 280),
-        (nx + 58, ny + 158),
-    ]
-    draw.polygon(palm_pts, fill=pal["skin"], outline=pal["skin_shadow"])
-
-    # Index finger pressing over pen barrel
-    draw.polygon(
-        [(nx + 36, ny + 44), (nx + 92, ny + 38), (nx + 132, ny + 92), (nx + 72, ny + 102)],
-        fill=pal["skin"],
-        outline=pal["skin_shadow"],
-    )
-    # Thumb pinching lower side
-    draw.polygon(
-        [(nx + 28, ny + 62), (nx + 64, ny + 54), (nx + 96, ny + 128), (nx + 54, ny + 142)],
-        fill=pal["skin"],
-        outline=pal["skin_shadow"],
-    )
-    # Knuckle/fingerfold creases
-    draw.line([(nx + 82, ny + 58), (nx + 108, ny + 82)], fill=pal["skin_shadow"], width=3)
-    draw.line([(nx + 64, ny + 98), (nx + 90, ny + 120)], fill=pal["skin_shadow"], width=3)
-
-    # Forearm wrist leading off bottom-right into sleeve cuff
-    draw.polygon(
-        [(nx + 125, ny + 275), (nx + 235, ny + 225), (nx + 335, ny + 385), (nx + 205, ny + 435)],
-        fill=pal["skin"],
-        outline=pal["skin_shadow"],
-    )
-    draw.polygon(
-        [(nx + 195, ny + 395), (nx + 335, ny + 345), (nx + 560, ny + 760), (nx + 360, ny + 820)],
-        fill=pal["sleeve"],
-        outline=pal["sleeve_trim"],
-    )
-    draw.line([(nx + 195, ny + 395), (nx + 335, ny + 345)], fill=pal["sleeve_trim"], width=6)
-
+        draw.polygon([(nx + 24, ny + 46), (nx + 46, ny + 26), (nx + 215, ny + 245), (nx + 190, ny + 268)], fill=(228, 174, 48, 255), outline=(18, 20, 24, 255))
+    draw.polygon([(nx + 44, ny + 58), (nx + 108, ny + 42), (nx + 178, ny + 118), (nx + 235, ny + 230), (nx + 125, ny + 280), (nx + 58, ny + 158)], fill=pal["skin"], outline=pal["skin_shadow"])
+    draw.polygon([(nx + 125, ny + 275), (nx + 235, ny + 225), (nx + 335, ny + 385), (nx + 205, ny + 435)], fill=pal["skin"], outline=pal["skin_shadow"])
+    draw.polygon([(nx + 195, ny + 395), (nx + 335, ny + 345), (nx + 560, ny + 760), (nx + 360, ny + 820)], fill=pal["sleeve"], outline=pal["sleeve_trim"])
     return overlay
 
 
-def synth_pencil_audio_wav(
-    wav_path: str,
-    duration: float,
-    speeds: List[float],
-    audio_style: str,
-) -> None:
-    """Generates audio matching plotter servo, marker glide, chalk grit, or silence."""
+def synth_pencil_audio_wav(wav_path: str, duration: float, speeds: List[float], audio_style: str) -> None:
+    """Generates plotter servo, felt marker, chalk dust, or silence track synced to active drawing."""
     sample_rate = 44100
     total_samples = max(1, int(round(duration * sample_rate)))
     rng = np.random.default_rng(7)
-
     noise = rng.standard_normal(total_samples + 1).astype(np.float32)
-    speeds_arr = np.array(speeds, dtype=np.float32)
-    if len(speeds_arr) == 0:
-        speeds_arr = np.zeros(1, dtype=np.float32)
-    sample_times = np.linspace(0.0, len(speeds_arr) - 1.0, total_samples)
-    env = np.interp(sample_times, np.arange(len(speeds_arr)), speeds_arr)
+
+    speeds_arr = np.array(speeds, dtype=np.float32) if speeds else np.zeros(1, dtype=np.float32)
+    env = np.interp(np.linspace(0.0, len(speeds_arr) - 1.0, total_samples), np.arange(len(speeds_arr)), speeds_arr)
 
     if audio_style == "plotter":
         scratch = noise[1:] - 0.55 * noise[:-1]
         t = np.arange(total_samples, dtype=np.float32) / sample_rate
-        servo = (
-            np.sin(2.0 * math.pi * 195.0 * t) * 0.14 + np.sin(2.0 * math.pi * 390.0 * t) * 0.08
-        ) * np.clip(env * 1.4, 0.0, 1.0)
+        servo = (np.sin(2.0 * math.pi * 195.0 * t) * 0.14 + np.sin(2.0 * math.pi * 390.0 * t) * 0.08) * np.clip(env * 1.4, 0.0, 1.0)
         mixed = (scratch * 0.045 * env) + (servo * 0.05)
     elif audio_style == "chalk":
-        # Grittier mid-high bandpassed chalk dust resonance
-        chalk = noise[1:] - 0.72 * noise[:-1]
-        mixed = chalk * 0.068 * env
+        mixed = (noise[1:] - 0.72 * noise[:-1]) * 0.068 * env
     elif audio_style == "marker":
-        # Soft felt-tip marker glide (smoother low-passed swoosh)
-        felt = (noise[1:] + noise[:-1]) * 0.5
-        mixed = felt * 0.036 * env
+        mixed = ((noise[1:] + noise[:-1]) * 0.5) * 0.036 * env
     else:
         mixed = np.zeros(total_samples, dtype=np.float32)
 
     pcm = np.clip(mixed * 32767.0, -32767, 32767).astype(np.int16)
-    stereo = np.stack([pcm, pcm], axis=-1)
-
     with wave.open(wav_path, "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(stereo.tobytes())
+        wf.writeframes(np.stack([pcm, pcm], axis=-1).tobytes())
 
 
 def render_sketch_video(
@@ -501,44 +711,49 @@ def render_sketch_video(
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
 
-    board_arr, full_ink_mask, ink_arr, bw_arr, color_arr, subject_map, bbox = load_fitted_layers(
-        input_path=input_path,
-        width=width,
-        height=height,
-        fit_mode=fit_mode,
-        surface=surface,
-        pen_hold=pen_hold,
+    board_arr, full_ink_mask, ink_arr, color_arr, subject_map, bbox, is_dark_board = load_fitted_layers(
+        input_path=input_path, width=width, height=height, fit_mode=fit_mode, surface=surface, pen_hold=pen_hold,
     )
-    x0, y0, target_w, target_h = bbox
+    hp = PEN_HOLD_PARAMS.get(pen_hold, PEN_HOLD_PARAMS["medium"])
 
-    cell_size = 8
-    order_grid, stroke_coords = build_stroke_order(full_ink_mask, bbox, width, height, aspect=aspect, cell_size=cell_size)
+    # 1. Extract continuous skeleton curve paths
+    polylines = extract_vector_polylines(
+        full_ink_mask, bbox, width, height, aspect=aspect, min_path_len=int(hp["min_path_len"]),
+    )
 
-    order_full = np.repeat(np.repeat(order_grid, cell_size, axis=0), cell_size, axis=1)
-    if order_full.shape[0] < height or order_full.shape[1] < width:
-        padded = np.full((height, width), len(stroke_coords) + 10, dtype=np.int32)
-        padded[: order_full.shape[0], : order_full.shape[1]] = order_full
-        order_full = padded
-    order_full = order_full[:height, :width]
+    # Flatten polylines into per-segment curve ops with quick pen-hover hops between distant arcs
+    curve_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = []
+    prev_tail: Optional[Tuple[float, float]] = None
+    for poly in polylines:
+        head = poly[0]
+        if prev_tail is not None:
+            gap = math.hypot(head[0] - prev_tail[0], head[1] - prev_tail[1])
+            if gap > 36.0:
+                hops = min(5, max(2, int(gap / 140.0)))
+                for h in range(hops):
+                    u0, u1 = h / hops, (h + 1) / hops
+                    curve_ops.append((
+                        (prev_tail[0] + (head[0] - prev_tail[0]) * u0, prev_tail[1] + (head[1] - prev_tail[1]) * u0),
+                        (prev_tail[0] + (head[0] - prev_tail[0]) * u1, prev_tail[1] + (head[1] - prev_tail[1]) * u1),
+                        False,
+                    ))
+            else:
+                curve_ops.append((prev_tail, head, True))
+        for k in range(len(poly) - 1):
+            curve_ops.append((poly[k], poly[k + 1], True))
+        prev_tail = poly[-1]
 
-    total_strokes = max(1, len(stroke_coords))
+    if not curve_ops:
+        cx, cy = width * 0.5, height * 0.5
+        curve_ops = [((cx, cy), (cx + 1.0, cy + 1.0), True)]
 
-    # Build color-reveal threshold field (0..1) according to chosen order
-    yy, xx = np.mgrid[0:height, 0:width]
-    sweep_norm = np.clip(
-        ((yy - y0) * 0.78 + (xx - x0) * 0.22) / max(1.0, target_h * 0.78 + target_w * 0.22),
-        0.0,
-        1.0,
-    ).astype(np.float32)
+    nib_radius = max(7, int(width * 0.0075))
 
-    if color_order == "subject_first":
-        # Hero foreground fills first (0.0 -> 0.55), background follows (0.45 -> 1.0)
-        reveal_field = np.clip((1.0 - subject_map) * 0.75 + sweep_norm * 0.25, 0.0, 1.0).astype(np.float32)
-    elif color_order == "background_first":
-        # Background scenery enters first, focal character reveals last
-        reveal_field = np.clip(subject_map * 0.75 + sweep_norm * 0.25, 0.0, 1.0).astype(np.float32)
-    else:
-        reveal_field = sweep_norm
+    # 2. Extract diagonal brush swaths for segmented coloring
+    brush_ops = build_color_brush_ops(
+        color_arr=color_arr, board_arr=board_arr, subject_map=subject_map, bbox=bbox,
+        width=width, height=height, aspect=aspect, color_order=color_order, is_dark_board=is_dark_board,
+    )
 
     def draw_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
         pil = Image.fromarray(img_arr, mode="RGB")
@@ -549,23 +764,35 @@ def render_sketch_video(
             return draw_artist_hand_overlay(pil, nx, ny, pointer_variant=variant, surface=surface)
         return pil
 
-    # Fast 4-frame trace preview PNG (1-2 seconds!)
+    board_f = board_arr.astype(np.float32)
+    ink_f = ink_arr.astype(np.float32)
+    color_f = color_arr.astype(np.float32)
+
+    # Fast 4-panel trace preview mode (shows real curves + segmented brush reveal)
     if preview_only:
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-        # Panel 1: ~32% lines traced with active tool
-        cut1 = int(round(0.32 * total_strokes))
-        cx1, cy1 = stroke_coords[min(total_strokes - 1, max(0, cut1 - 1))]
-        f1 = draw_tool(np.where((order_full <= cut1)[:, :, None], ink_arr, board_arr), cx1, cy1)
-        # Panel 2: Complete ink outline stage
+        m1 = np.zeros((height, width), dtype=np.float32)
+        lim1 = max(1, int(len(curve_ops) * 0.30))
+        for p0, p1, down in curve_ops[:lim1]:
+            if down:
+                stamp_line_mask(m1, p0, p1, nib_radius)
+        cx1, cy1 = curve_ops[lim1 - 1][1]
+        arr1 = np.clip(board_f * (1.0 - m1[:, :, None]) + ink_f * m1[:, :, None], 0, 255).astype(np.uint8)
+        f1 = draw_tool(arr1, cx1, cy1)
         f2 = Image.fromarray(ink_arr, mode="RGB")
-        # Panel 3: Mid-fill stage (subject_first vs background_first preview!)
+
         if draw_mode == "lines_only":
-            f3 = Image.fromarray(bw_arr, mode="RGB")
-            f4 = Image.fromarray(ink_arr, mode="RGB")
+            f3 = f2
+            f4 = f2
         else:
-            alpha_mid = np.clip((0.52 * 1.15 - reveal_field) * 5.0, 0.0, 1.0)[:, :, None]
-            mid_arr = (bw_arr.astype(np.float32) * (1.0 - alpha_mid) + color_arr.astype(np.float32) * alpha_mid).astype(np.uint8)
-            f3 = Image.fromarray(mid_arr, mode="RGB")
+            cm = np.zeros((height, width), dtype=np.float32)
+            lim_c = max(1, int(len(brush_ops) * 0.50))
+            for p0, p1, down, br in brush_ops[:lim_c]:
+                if down:
+                    stamp_line_mask(cm, p0, p1, br)
+            cx3, cy3 = brush_ops[lim_c - 1][1]
+            arr3 = np.clip(ink_f * (1.0 - cm[:, :, None]) + color_f * cm[:, :, None], 0, 255).astype(np.uint8)
+            f3 = draw_tool(arr3, cx3, cy3)
             f4 = Image.fromarray(color_arr, mode="RGB")
 
         thumb_h = 460
@@ -576,18 +803,16 @@ def render_sketch_video(
         sheet.save(output_path, format="PNG")
         return
 
-    # Video encode timeline frames
+    # Video encode
     total_frames = max(90, int(round(duration * fps)))
     clean_ratio = max(0.35, min(0.85, lines_ratio))
-    active_ratio = 0.88  # remaining 12% = lift + final reveal hold
+    active_ratio = 0.88
 
     if draw_mode == "lines_only":
         outline_end_f = int(total_frames * 0.85)
-        shade_end_f = outline_end_f
         color_end_f = outline_end_f
     else:
         outline_end_f = int(total_frames * (active_ratio * clean_ratio))
-        shade_end_f = int(total_frames * (active_ratio * (clean_ratio + (1.0 - clean_ratio) * 0.30)))
         color_end_f = int(total_frames * active_ratio)
     lift_end_f = int(total_frames * 0.92)
 
@@ -598,32 +823,21 @@ def render_sketch_video(
     pipe_target = tmp_vid if include_audio else output_path
 
     encode_cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-f", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-s", f"{width}x{height}",
-        "-r", str(fps),
-        "-i", "pipe:0",
-        "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", "18",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
+        ffmpeg_bin, "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         pipe_target,
     ]
-
     proc = subprocess.Popen(encode_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
 
-    cur_x, cur_y = stroke_coords[0]
+    ink_reveal = np.zeros((height, width), dtype=np.float32)
+    color_reveal = np.zeros((height, width), dtype=np.float32)
+    prev_curve_op = 0
+    prev_brush_op = 0
+    cur_x, cur_y = curve_ops[0][0]
     speeds: List[float] = []
     final_frame_arr = ink_arr if draw_mode == "lines_only" else color_arr
-
-    # Cache ordered high-salience coords for realistic hand tracking during Subject-First fill
-    sal_ys, sal_xs = np.nonzero(subject_map > 0.52 if color_order == "subject_first" else subject_map < 0.35)
-    anchor_x = float(np.mean(sal_xs)) if len(sal_xs) > 0 else width * 0.5
-    anchor_y = float(np.mean(sal_ys)) if len(sal_ys) > 0 else height * 0.45
 
     try:
         for f_idx in range(total_frames):
@@ -632,41 +846,54 @@ def render_sketch_video(
 
             if f_idx <= outline_end_f:
                 t = f_idx / max(1, outline_end_f)
-                cutoff = int(round(t * total_strokes))
-                stroke_mask = order_full <= cutoff
-                frame_arr = np.where(stroke_mask[:, :, None], ink_arr, board_arr)
-                coord_idx = min(total_strokes - 1, max(0, cutoff - 1))
-                tx, ty = stroke_coords[coord_idx]
-                cur_x = cur_x * 0.55 + tx * 0.45
-                cur_y = cur_y * 0.55 + ty * 0.45
-                frame_speed = 0.85 if f_idx > 0 else 0.2
-
-            elif f_idx <= shade_end_f:
-                t = (f_idx - outline_end_f) / max(1, shade_end_f - outline_end_f)
-                alpha = np.clip((t * 1.15 - reveal_field) * 6.5, 0.0, 1.0)[:, :, None]
-                frame_arr = (ink_arr.astype(np.float32) * (1.0 - alpha) + bw_arr.astype(np.float32) * alpha).astype(np.uint8)
-                tx = anchor_x + target_w * 0.24 * math.sin(t * math.pi * 6.0)
-                ty = y0 + target_h * (0.25 + 0.55 * t)
-                cur_x = cur_x * 0.65 + tx * 0.35
-                cur_y = cur_y * 0.65 + ty * 0.35
-                frame_speed = 0.72
+                target_op = min(len(curve_ops), int(round(t * len(curve_ops))))
+                any_down = False
+                for op_i in range(prev_curve_op, target_op):
+                    p0, p1, down = curve_ops[op_i]
+                    if down:
+                        stamp_line_mask(ink_reveal, p0, p1, nib_radius)
+                        any_down = True
+                prev_curve_op = target_op
+                last_idx = max(0, target_op - 1)
+                tx, ty = curve_ops[last_idx][1]
+                cur_x = cur_x * 0.45 + tx * 0.55
+                cur_y = cur_y * 0.45 + ty * 0.55
+                a = ink_reveal[:, :, None]
+                frame_arr = np.clip(board_f * (1.0 - a) + ink_f * a, 0, 255).astype(np.uint8)
+                frame_speed = 0.88 if any_down else 0.22
 
             elif f_idx <= color_end_f:
-                t = (f_idx - shade_end_f) / max(1, color_end_f - shade_end_f)
-                alpha = np.clip((t * 1.15 - reveal_field) * 5.8, 0.0, 1.0)[:, :, None]
-                frame_arr = (bw_arr.astype(np.float32) * (1.0 - alpha) + color_arr.astype(np.float32) * alpha).astype(np.uint8)
-                tx = x0 + target_w * (0.2 + 0.6 * abs(math.sin(t * math.pi * 7.5)))
-                ty = (anchor_y * (1.0 - t) + (y0 + target_h * 0.65) * t) if color_order == "subject_first" else (y0 + target_h * t)
-                cur_x = cur_x * 0.65 + tx * 0.35
-                cur_y = cur_y * 0.65 + ty * 0.35
-                frame_speed = 0.90
+                # Ensure all remaining tiny contour details are clean before color brushes pass
+                if prev_curve_op < len(curve_ops):
+                    for op_i in range(prev_curve_op, len(curve_ops)):
+                        p0, p1, down = curve_ops[op_i]
+                        if down:
+                            stamp_line_mask(ink_reveal, p0, p1, nib_radius)
+                    prev_curve_op = len(curve_ops)
+
+                t = (f_idx - outline_end_f) / max(1, color_end_f - outline_end_f)
+                target_op = min(len(brush_ops), int(round(t * len(brush_ops))))
+                for op_i in range(prev_brush_op, target_op):
+                    p0, p1, down, br = brush_ops[op_i]
+                    if down:
+                        stamp_line_mask(color_reveal, p0, p1, br)
+                prev_brush_op = target_op
+                last_idx = max(0, target_op - 1)
+                tx, ty = brush_ops[last_idx][1]
+                cur_x = cur_x * 0.55 + tx * 0.45
+                cur_y = cur_y * 0.55 + ty * 0.45
+
+                ca = color_reveal[:, :, None]
+                # Untouched zones stay crisp B&W line art; brushed zones blend directly to rich color!
+                frame_arr = np.clip(ink_f * (1.0 - ca) + color_f * ca, 0, 255).astype(np.uint8)
+                frame_speed = 0.82
 
             elif f_idx <= lift_end_f:
                 t = (f_idx - color_end_f) / max(1, lift_end_f - color_end_f)
                 frame_arr = final_frame_arr
                 cur_x = cur_x + (width + 240 - cur_x) * 0.25
                 cur_y = cur_y + (height + 240 - cur_y) * 0.25
-                frame_speed = max(0.0, 0.3 * (1.0 - t))
+                frame_speed = max(0.0, 0.28 * (1.0 - t))
 
             else:
                 draw_cursor = False
@@ -685,11 +912,7 @@ def render_sketch_video(
                 frame_speed = 0.0
 
             speeds.append(frame_speed)
-
-            if draw_cursor and pointer != "clean":
-                out_bytes = draw_tool(frame_arr, cur_x, cur_y).tobytes()
-            else:
-                out_bytes = frame_arr.tobytes()
+            out_bytes = draw_tool(frame_arr, cur_x, cur_y).tobytes() if (draw_cursor and pointer != "clean") else frame_arr.tobytes()
             proc.stdin.write(out_bytes)
 
         proc.stdin.close()
@@ -701,11 +924,8 @@ def render_sketch_video(
         if include_audio and tmp_wav and tmp_vid:
             synth_pencil_audio_wav(tmp_wav, total_frames / fps, speeds, audio_style)
             mux_cmd = [
-                ffmpeg_bin, "-y",
-                "-i", tmp_vid, "-i", tmp_wav,
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-shortest", "-movflags", "+faststart",
+                ffmpeg_bin, "-y", "-i", tmp_vid, "-i", tmp_wav,
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                 output_path,
             ]
             mux_res = subprocess.run(mux_cmd, capture_output=True, text=True)
@@ -722,7 +942,6 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
-    # Backward compatible `--style` plus full `--pointer`
     parser.add_argument("--style", choices=["plotter", "hand", "clean"], default="plotter")
     parser.add_argument("--pointer", choices=["plotter", "hand", "hand_light", "hand_tan", "hand_dark", "clean"], default=None)
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
@@ -749,21 +968,11 @@ def main() -> None:
         resolved_audio = "chalk" if args.surface == "chalkboard" else ("plotter" if resolved_pointer == "plotter" else "marker")
 
     render_sketch_video(
-        input_path=args.input,
-        output_path=args.output,
-        pointer=resolved_pointer,
-        aspect=args.aspect,
-        fit_mode=args.fit,
-        surface=args.surface,
-        draw_mode=args.draw_mode,
-        color_order=args.color_order,
-        pen_hold=args.pen_hold,
-        lines_ratio=args.lines_ratio,
-        duration=max(8.0, min(120.0, args.duration)),
-        fps=max(15, min(60, args.fps)),
-        audio_style=resolved_audio,
-        preview_only=args.preview_only,
-        ffmpeg_bin=args.ffmpeg,
+        input_path=args.input, output_path=args.output, pointer=resolved_pointer,
+        aspect=args.aspect, fit_mode=args.fit, surface=args.surface, draw_mode=args.draw_mode,
+        color_order=args.color_order, pen_hold=args.pen_hold, lines_ratio=args.lines_ratio,
+        duration=max(8.0, min(120.0, args.duration)), fps=max(15, min(60, args.fps)),
+        audio_style=resolved_audio, preview_only=args.preview_only, ffmpeg_bin=args.ffmpeg,
     )
 
 

@@ -1169,3 +1169,13 @@ Ensures characters have authentic voices and narrative sound without paid API de
 - **Verification**:
   - Live 4-panel `--preview-only` trace sheet + live `9:16` (`1080×1920`) `hand_tan` `subject_first` MP4 smoke render verified, `/sketch-studio` HTTP `200`, `npx tsc --noEmit` (`0` errors), and `pnpm test` (`43/43` files, `221/221` tests passing).
 
+## ADR-069: True Vector Curve Tracing, Segmented Brush Colouring & Photorealistic Hand Sprites
+- **Date**: 2026-12-16 · **Status**: Implemented & Verified
+- **Context**: Frame-by-frame audit comparing `cinema-sketch-hand_tan-paper-v1797356963473.mp4` against `image_·_WhiteboardAnimation.ai.mp4` identified three visual gaps: an `8×8` top-to-bottom tile reveal acting like an eraser wipe, a global grey wash over uncolored areas, and a flat polygon hand overlay.
+- **Decision**:
+  1. **DoG Line Extraction + Zhang-Suen Vector Curve Tracing (`scripts/sketch_renderer.py`)**: Extracted clean contour strokes via Difference-of-Gaussians + speckle filtering, reduced strokes to `1px` topological skeletons with vectorized Zhang-Suen thinning (`zhang_suen_thin`), chained curves along smooth tangent direction (`extract_vector_polylines`), and rasterized incrementally via soft anti-aliased capsules (`stamp_line_mask`) with pen-lift hops.
+  2. **Segmented Zig-Zag Brush Colouring (`build_color_brush_ops`)**: Eliminated global grey blanket fading so untouched areas stay crisp ink line art while colored regions fill zone-by-zone (`subject_first`, `background_first`, `sweep`) under diagonal brush strokes.
+  3. **Calibrated Transparent Hand Sprites (`scripts/assets/hands/`)**: Generated and BFS-matted `hand_light.png`, `hand_tan.png`, and `hand_dark.png` with soft cuff feathering and auto-calibrated `.anchor` nib offsets, composited smoothly via Pillow C-level paste.
+- **Verification**:
+  - Verified on real 3-panel cinema artwork (`v2_early_frames.png`, `v2_full_timeline.png`, `v2_rotated_preview.png`, `v2_vector_hand_20s.mp4`), `python -m py_compile`, `npx tsc --noEmit` (`0` errors), and full `pnpm test`.
+

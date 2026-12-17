@@ -81,6 +81,7 @@ type ColorOrderOption = "subject_first" | "background_first" | "sweep";
 type PenHoldOption = "light" | "medium" | "strong";
 type FitModeOption = "contain" | "cover";
 type AudioStyleOption = "plotter" | "marker" | "chalk" | "mute";
+type OpeningHookOption = "none" | "reverse_erase" | "robotic_angles" | "confetti_crunch" | "compare_wipe";
 
 const TEMPLATES: Array<{
   id: string;
@@ -196,6 +197,7 @@ export default function SketchStudioPage() {
   const [linesRatio, setLinesRatio] = useState<number>(0.6);
   const [durationSeconds, setDurationSeconds] = useState<number>(50);
   const [audioStyle, setAudioStyle] = useState<AudioStyleOption>("plotter");
+  const [openingHook, setOpeningHook] = useState<OpeningHookOption>("none");
 
   const [previewing, setPreviewing] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -328,6 +330,7 @@ export default function SketchStudioPage() {
     form.append("linesRatio", String(linesRatio));
     form.append("durationSeconds", String(durationSeconds));
     form.append("audioStyle", audioStyle);
+    form.append("openingHook", mode === "video" ? openingHook : "none");
     if (mode === "preview") form.append("previewOnly", "1");
     if (mode === "thumbnail") {
       form.append("thumbnailOnly", "1");
@@ -899,8 +902,8 @@ export default function SketchStudioPage() {
                 </div>
               </div>
 
-              {/* Format, Surface, Pen Hold, Fit */}
-              <div className="grid gap-3 sm:grid-cols-4">
+              {/* Format, Surface, Pen Hold, Fit, Opening Hook */}
+              <div className="grid gap-3 sm:grid-cols-5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">Format</label>
                   <div className="grid grid-cols-3 gap-1">
@@ -956,6 +959,21 @@ export default function SketchStudioPage() {
                   >
                     <option value="contain">Full Image</option>
                     <option value="cover">Fill Frame</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Opening Hook (0–3s)</label>
+                  <select
+                    value={openingHook}
+                    onChange={(e) => setOpeningHook(e.target.value as OpeningHookOption)}
+                    className="w-full rounded-lg border border-rose-200 bg-rose-50/70 px-2 py-1.5 text-[11px] font-bold text-rose-950"
+                  >
+                    <option value="none">None (Standard)</option>
+                    <option value="reverse_erase">1. Option-4 Reverse (3s)</option>
+                    <option value="robotic_angles">2. 3-Angle Robotic</option>
+                    <option value="confetti_crunch">3. Confetti Crunch (3s)</option>
+                    <option value="compare_wipe">4. B&amp;W ↔ Color Wipe (3s)</option>
                   </select>
                 </div>
               </div>

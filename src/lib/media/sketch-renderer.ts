@@ -22,6 +22,7 @@ export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
 export type SketchPenHold = "light" | "medium" | "strong";
 export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute";
 export type SketchThumbnailStyle = "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom";
+export type SketchOpeningHook = "none" | "reverse_erase" | "robotic_angles" | "confetti_crunch" | "compare_wipe";
 
 export const SKETCH_ASPECT_DIMENSIONS: Record<SketchAspectRatio, { width: number; height: number }> = {
   "9:16": { width: 1080, height: 1920 },
@@ -48,6 +49,7 @@ export interface RenderProgressiveSketchOptions {
   previewOnly?: boolean;
   thumbnailOnly?: boolean;
   thumbStyle?: SketchThumbnailStyle;
+  openingHook?: SketchOpeningHook;
 }
 
 export interface RenderProgressiveSketchResult {
@@ -156,6 +158,7 @@ export async function renderProgressiveSketchVideo(
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),
     ...(opts.thumbnailOnly ? ["--thumbnail-only", "--thumb-style", opts.thumbStyle ?? "eyes_wip"] : []),
+    ...(!opts.previewOnly && !opts.thumbnailOnly && opts.openingHook ? ["--opening-hook", opts.openingHook] : []),
   ];
 
   const result = await new Promise<{ code: number; stderr: string }>((resolve) => {

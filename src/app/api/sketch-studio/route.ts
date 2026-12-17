@@ -20,6 +20,7 @@ import {
   type SketchPointerVariant,
   type SketchSurface,
   type SketchThumbnailStyle,
+  type SketchOpeningHook,
 } from "@/lib/media/sketch-renderer";
 import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
 
@@ -42,6 +43,7 @@ const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "backgrou
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
 const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
 const VALID_THUMB_STYLES = new Set<SketchThumbnailStyle>(["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"]);
+const VALID_OPENING_HOOKS = new Set<SketchOpeningHook>(["none", "reverse_erase", "robotic_angles", "confetti_crunch", "compare_wipe"]);
 
 function toDbAspectRatio(aspect: SketchAspectRatio) {
   if (aspect === "16:9") return "LANDSCAPE_16_9" as const;
@@ -166,6 +168,8 @@ export const POST = apiHandler(async (req) => {
   const thumbnailOnly = formData.get("thumbnailOnly") === "1" || formData.get("thumbnailOnly") === "true";
   const rawThumbStyle = String(formData.get("thumbStyle") || "eyes_wip").trim() as SketchThumbnailStyle;
   const thumbStyle: SketchThumbnailStyle = VALID_THUMB_STYLES.has(rawThumbStyle) ? rawThumbStyle : "eyes_wip";
+  const rawOpeningHook = String(formData.get("openingHook") || "none").trim() as SketchOpeningHook;
+  const openingHook: SketchOpeningHook = VALID_OPENING_HOOKS.has(rawOpeningHook) ? rawOpeningHook : "none";
   const existingProjectId = String(formData.get("projectId") || "").trim();
 
   const pointer: SketchPointerVariant = VALID_POINTERS.has(rawPointer) ? rawPointer : "plotter";
@@ -416,6 +420,7 @@ export const POST = apiHandler(async (req) => {
     durationSeconds,
     fps: 30,
     audioStyle,
+    openingHook,
   });
 
   if (!rendered.success || !existsSync(videoPath)) {
@@ -439,7 +444,7 @@ export const POST = apiHandler(async (req) => {
       provenance: "GENERATED",
       approvalStatus: "APPROVED",
       providerId: "local:sketch-renderer",
-      modelId: `${pointer}:${surface}:${drawMode}`,
+      modelId: `${pointer}:${surface}:${drawMode}:${openingHook}`,
     },
   });
 

@@ -1641,6 +1641,271 @@ def _extract_single_hero_crop(input_path: str, num_bands: int, aspect: str) -> O
     return band_img
 
 
+def _find_perspective_coeffs(src_pts: List[Tuple[float, float]], dst_pts: List[Tuple[float, float]]) -> Tuple[float, ...]:
+    """Computes 8-coeff projective homography mapping dst_pts <- src_pts for PIL PERSPECTIVE."""
+    matrix = []
+    for (sx, sy), (dx, dy) in zip(src_pts, dst_pts):
+        matrix.append([dx, dy, 1.0, 0.0, 0.0, 0.0, -sx * dx, -sx * dy])
+        matrix.append([0.0, 0.0, 0.0, dx, dy, 1.0, -sy * dx, -sy * dy])
+    res = np.linalg.solve(np.array(matrix, dtype=np.float64), np.array([v for pt in src_pts for v in pt], dtype=np.float64))
+    return tuple(res.tolist())
+
+
+def _apply_robotic_angle(
+    pil_img: Image.Image,
+    board_rgb: Tuple[int, int, int],
+    width: int,
+    height: int,
+    cx: float,
+    cy: float,
+    zoom: float,
+    rot_deg: float,
+    tilt_x: float,
+    tilt_y: float,
+) -> Image.Image:
+    """Applies smooth 3D camera zoom + tilt perspective centered around live nib/hero coordinates."""
+    if zoom <= 1.004 and abs(rot_deg) < 0.1 and abs(tilt_x) < 0.005 and abs(tilt_y) < 0.005:
+        return pil_img
+    hw = (width / 2.0) / max(1.0, zoom)
+    hh = (height / 2.0) / max(1.0, zoom)
+    cx_c = max(hw * 0.72, min(width - hw * 0.72, cx))
+    cy_c = max(hh * 0.72, min(height - hh * 0.72, cy))
+    ang = math.radians(rot_deg)
+    ca, sa = math.cos(ang), math.sin(ang)
+    raw_corners = [
+        (-hw * (1.0 + tilt_y), -hh * (1.0 + tilt_x)),
+        ( hw * (1.0 + tilt_y), -hh * (1.0 - tilt_x)),
+        ( hw * (1.0 - tilt_y),  hh * (1.0 - tilt_x)),
+        (-hw * (1.0 - tilt_y),  hh * (1.0 + tilt_x)),
+    ]
+    src_quad = [(cx_c + rx * ca - ry * sa, cy_c + rx * sa + ry * ca) for (rx, ry) in raw_corners]
+    dst_quad = [(0.0, 0.0), (float(width), 0.0), (float(width), float(height)), (0.0, float(height))]
+    coeffs = _find_perspective_coeffs(src_quad, dst_quad)
+    return pil_img.transform((width, height), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC, fillcolor=board_rgb)
+
+
+def _stream_opening_hook_frames(
+    opening_hook: str,
+    proc_stdin,
+    board_arr: np.ndarray,
+    ink_arr: np.ndarray,
+    color_arr: np.ndarray,
+    subject_map: np.ndarray,
+    bbox: Tuple[int, int, int, int],
+    width: int,
+    height: int,
+    pointer: str,
+    surface: str,
+    curve_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool]],
+    fps: int,
+    speeds: List[float],
+    pen_downs: List[float],
+    xs_norm: List[float],
+) -> None:
+    """Streams a crisp 3.0s (90-frame) attention hook ahead of forward drawing for reverse_erase, confetti_crunch, or compare_wipe."""
+    hook_frames = int(round(3.0 * fps))
+    board_f = board_arr.astype(np.float32)
+    plain_pil = Image.fromarray(board_arr.copy(), mode="RGB")
+    board_rgb = tuple(int(c) for c in board_arr[0, 0])
+    final_pil = Image.fromarray(color_arr, mode="RGB")
+
+    # Build clean tonal B&W graphite version of finished image
+    g_f = np.asarray(final_pil.convert("L"), dtype=np.float32)
+    g_norm = np.clip((g_f - 14.0) / 224.0, 0.0, 1.0)
+    bw_tone = np.where(
+        g_norm < 0.42,
+        np.power(np.maximum(0.0, g_norm / 0.42), 1.15) * 0.36,
+        0.36 + np.power(np.maximum(0.0, (g_norm - 0.42) / 0.58), 0.58) * 0.64,
+    )
+    is_dark = surface == "chalkboard"
+    bw_f = np.clip(ink_arr.astype(np.float32), 0, 255) if is_dark else np.clip(board_f * np.clip(bw_tone, 0.05, 1.0)[:, :, None], 0, 255)
+
+    if opening_hook == "reverse_erase":
+        # Generate unobstructed Option-4 Hero Bloom artwork cleanly into a temporary memory-backed file
+        tmp_opt4 = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+        try:
+            render_viral_thumbnail(
+                output_path=tmp_opt4,
+                board_arr=board_arr,
+                ink_arr=ink_arr,
+                color_arr=color_arr,
+                subject_map=subject_map,
+                bbox=bbox,
+                width=width,
+                height=height,
+                pointer="clean",
+                surface=surface,
+                thumb_style="hero_color_bloom",
+            )
+            opt4_pil = Image.open(tmp_opt4).convert("RGB")
+        finally:
+            if os.path.exists(tmp_opt4):
+                os.unlink(tmp_opt4)
+
+        opt4_f = np.asarray(opt4_pil, dtype=np.float32)
+        yy, xx = np.mgrid[0:height, 0:width]
+        rng = np.random.default_rng(7)
+        nf = rng.uniform(0.0, 1.0, (max(4, height // 4), max(4, width // 4))).astype(np.float32)
+        bsm = sum(np.roll(np.roll(nf, sh, axis=0), -sh, axis=1) for sh in range(-4, 5)) / 9.0
+        bristle = np.asarray(Image.fromarray((bsm * 255).astype(np.uint8), mode="L").resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        diag_norm = np.clip(((xx / width) * 0.45 + (yy / height) * 0.55) + (bristle - 0.5) * 0.16, 0.0, 1.0)
+        down_segs = [(op[0], op[1]) for op in curve_ops if op[2]]
+        total_segs = max(1, len(down_segs))
+        stroke_col = (232, 236, 244) if is_dark else (34, 32, 30)
+
+        for f in range(hook_frames):
+            u = f / max(1.0, hook_frames - 1.0)
+            if u < 0.15:
+                t = u / 0.15
+                z = 1.04 - 0.04 * (1.0 - (1.0 - t) ** 2)
+                zw, zh = max(64, int(width / z)), max(64, int(height / z))
+                im = opt4_pil.crop(((width - zw) // 2, (height - zh) // 2, (width + zw) // 2, (height + zh) // 2)).resize((width, height), Image.Resampling.LANCZOS)
+                nx, ny = width * 0.65, height * 0.58
+                out = draw_pointer_tool(im, nx, ny, pointer, width, height, surface) if pointer != "clean" else im
+                spd, pdown = 0.0, 0.0
+            elif u < 0.45:
+                t = (u - 0.15) / 0.30
+                cut = 1.05 - t * 1.15
+                ca = np.clip((cut - diag_norm) / 0.12, 0.0, 1.0)[:, :, None]
+                comp = bw_f * (1.0 - ca) + opt4_f * ca
+                im = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), mode="RGB")
+                nx = width * (0.65 - t * 0.18 + 0.04 * math.sin(t * 14.0))
+                ny = height * (0.58 - t * 0.24)
+                out = draw_pointer_tool(im, nx, ny, pointer, width, height, surface) if pointer != "clean" else im
+                spd, pdown = 0.65, 0.45
+            elif u < 0.94:
+                t = (u - 0.45) / 0.49
+                shade_amt = np.clip(1.0 - t * 2.1, 0.0, 1.0)
+                rem_frac = max(0.0, 1.0 - (t ** 1.15))
+                keep_n = int(round(rem_frac * total_segs))
+                im = plain_pil
+                if shade_amt > 0.02:
+                    im = Image.fromarray(np.clip(board_f * (1.0 - shade_amt) + bw_f * shade_amt, 0, 255).astype(np.uint8), mode="RGB")
+                if shade_amt <= 0.35 and keep_n > 0:
+                    sc = Image.new("RGB", (width, height), board_rgb)
+                    dr = ImageDraw.Draw(sc)
+                    for si in range(keep_n):
+                        dr.line([down_segs[si][0], down_segs[si][1]], fill=stroke_col, width=max(2, int(width * 0.0028)))
+                    mix = np.clip((0.35 - shade_amt) / 0.35, 0.0, 1.0)
+                    im = Image.fromarray(np.clip(np.asarray(im, dtype=np.float32) * (1.0 - mix) + np.asarray(sc, dtype=np.float32) * mix, 0, 255).astype(np.uint8), mode="RGB")
+                pt = down_segs[min(max(0, keep_n - 1), total_segs - 1)][0] if keep_n > 0 else curve_ops[0][0]
+                nx, ny = float(pt[0]), float(pt[1])
+                out = draw_pointer_tool(im, nx, ny, pointer, width, height, surface) if pointer != "clean" else im
+                spd, pdown = 0.85, 0.55
+            else:
+                out = plain_pil
+                nx, ny = curve_ops[0][0]
+                spd, pdown = 0.0, 0.0
+
+            speeds.append(spd)
+            pen_downs.append(pdown)
+            xs_norm.append(float(nx) / max(1.0, float(width)))
+            proc_stdin.write(out.tobytes())
+        return
+
+    if opening_hook == "confetti_crunch":
+        cols, rows = 14, 22
+        tw, th = max(8, width // cols), max(8, height // rows)
+        rng = np.random.default_rng(42)
+        tiles = []
+        for r in range(rows):
+            for c in range(cols):
+                x0, y0 = c * tw, r * th
+                tile_im = final_pil.crop((x0, y0, min(width, x0 + tw), min(height, y0 + th))).convert("RGBA")
+                dx_n = (c + 0.5) / cols - 0.5
+                dy_n = (r + 0.5) / rows - 0.45
+                delay = float(rng.uniform(0.0, 0.20) + (1.0 - r / rows) * 0.14)
+                vx = float(dx_n * width * 1.05 + rng.uniform(-width * 0.22, width * 0.22))
+                vy = float(dy_n * height * 0.40 - rng.uniform(height * 0.10, height * 0.32))
+                spin = float(rng.uniform(-420.0, 420.0))
+                tiles.append((x0 + tw * 0.5, y0 + th * 0.5, tile_im, delay, vx, vy, spin))
+
+        grav = height * 1.40
+        for f in range(hook_frames):
+            u = f / max(1.0, hook_frames - 1.0)
+            if u < 0.18:
+                t = u / 0.18
+                z = 1.04 - 0.04 * t
+                zw, zh = max(64, int(width / z)), max(64, int(height / z))
+                out = final_pil.crop(((width - zw) // 2, (height - zh) // 2, (width + zw) // 2, (height + zh) // 2)).resize((width, height), Image.Resampling.LANCZOS)
+                spd = 0.0
+            elif u < 0.28:
+                t = (u - 0.18) / 0.10
+                pinch = 1.0 - 0.08 * t
+                pw, ph = max(64, int(width * pinch)), max(64, int(height * pinch))
+                jx = int(math.sin(f * 3.7) * 8 * t)
+                jy = int(math.cos(f * 4.3) * 8 * t)
+                out = Image.new("RGB", (width, height), board_rgb)
+                out.paste(final_pil.resize((pw, ph), Image.Resampling.BICUBIC), ((width - pw) // 2 + jx, (height - ph) // 2 + jy))
+                dr = ImageDraw.Draw(out)
+                for ci in range(1, cols):
+                    xl = (width - pw) // 2 + jx + int(ci * pw / cols)
+                    dr.line([(xl, (height - ph) // 2), (xl, (height + ph) // 2)], fill=board_rgb, width=max(1, int(3 * t)))
+                for ri in range(1, rows):
+                    yl = (height - ph) // 2 + jy + int(ri * ph / rows)
+                    dr.line([((width - pw) // 2, yl), ((width + pw) // 2, yl)], fill=board_rgb, width=max(1, int(3 * t)))
+                spd = 0.4
+            elif u < 0.90:
+                base = plain_pil.convert("RGBA")
+                t_burst = ((u - 0.28) / 0.62) * 1.85
+                for (cx0, cy0, tile_im, delay, vx, vy, spin) in tiles:
+                    dt = t_burst - delay
+                    if dt <= 0.0:
+                        px_t, py_t, ang_t, sc_t = cx0, cy0, 0.0, 0.93
+                    else:
+                        px_t = cx0 + vx * dt
+                        py_t = cy0 + vy * dt + 0.5 * grav * (dt * dt)
+                        ang_t = spin * dt
+                        sc_t = max(0.25, 0.93 - dt * 0.28)
+                    if py_t > height + 100 or px_t < -140 or px_t > width + 140:
+                        continue
+                    if dt <= 0.0:
+                        rot_im = tile_im
+                    else:
+                        sw, sh = max(6, int(tile_im.width * sc_t)), max(6, int(tile_im.height * sc_t))
+                        rot_im = tile_im.resize((sw, sh), Image.Resampling.BILINEAR).rotate(ang_t, expand=True, resample=Image.Resampling.BILINEAR)
+                    base.alpha_composite(rot_im, dest=(int(round(px_t - rot_im.width / 2.0)), int(round(py_t - rot_im.height / 2.0))))
+                out = base.convert("RGB")
+                spd = 0.35
+            else:
+                out = plain_pil
+                spd = 0.0
+
+            speeds.append(spd)
+            pen_downs.append(0.0)
+            xs_norm.append(0.5)
+            proc_stdin.write(out.tobytes())
+        return
+
+    if opening_hook == "compare_wipe":
+        yy, xx = np.mgrid[0:height, 0:width]
+        col_f = color_arr.astype(np.float32)
+        for f in range(hook_frames):
+            u = f / max(1.0, hook_frames - 1.0)
+            if u < 0.85:
+                t = u / 0.85
+                split_u = (0.14 + (t / 0.62) * 0.74) if t < 0.62 else (0.88 - ((t - 0.62) / 0.38) * 0.38)
+                split_x = int(round(split_u * width))
+                mask_c = (xx >= split_x).astype(np.float32)[:, :, None]
+                comp = bw_f * (1.0 - mask_c) + col_f * mask_c
+                out = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), mode="RGB")
+                dr = ImageDraw.Draw(out)
+                dr.line([(split_x, 0), (split_x, height)], fill=(56, 189, 248), width=max(4, int(width * 0.006)))
+                r_dot = max(14, int(width * 0.022))
+                dr.ellipse([(split_x - r_dot, height // 2 - r_dot), (split_x + r_dot, height // 2 + r_dot)], fill=(15, 23, 42), outline=(56, 189, 248), width=4)
+            else:
+                alpha = max(0.0, 1.0 - (u - 0.85) / 0.15)
+                split_x = width // 2
+                mask_c = (xx >= split_x).astype(np.float32)[:, :, None]
+                comp = bw_f * (1.0 - mask_c) + col_f * mask_c
+                out = Image.fromarray(np.clip(board_f * (1.0 - alpha) + comp * alpha, 0, 255).astype(np.uint8), mode="RGB")
+            speeds.append(0.25 if u < 0.85 else 0.0)
+            pen_downs.append(0.0)
+            xs_norm.append(0.5)
+            proc_stdin.write(out.tobytes())
+        return
+
+
 def render_sketch_video(
     input_path: str,
     output_path: str,
@@ -1658,6 +1923,7 @@ def render_sketch_video(
     preview_only: bool = False,
     thumbnail_only: bool = False,
     thumb_style: str = "eyes_wip",
+    opening_hook: str = "none",
     ffmpeg_bin: str = "ffmpeg",
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
@@ -1835,8 +2101,30 @@ def render_sketch_video(
     pen_downs: List[float] = []
     xs_norm: List[float] = []
     final_frame_arr = ink_arr if draw_mode == "lines_only" else color_arr
+    board_rgb_tuple = tuple(int(c) for c in board_arr[0, 0])
+    smooth_cam_x, smooth_cam_y = float(cur_x), float(cur_y)
 
     try:
+        if opening_hook in ("reverse_erase", "confetti_crunch", "compare_wipe"):
+            _stream_opening_hook_frames(
+                opening_hook=opening_hook,
+                proc_stdin=proc.stdin,
+                board_arr=board_arr,
+                ink_arr=ink_arr,
+                color_arr=final_frame_arr,
+                subject_map=subject_map,
+                bbox=bbox,
+                width=width,
+                height=height,
+                pointer=pointer,
+                surface=surface,
+                curve_ops=curve_ops,
+                fps=fps,
+                speeds=speeds,
+                pen_downs=pen_downs,
+                xs_norm=xs_norm,
+            )
+
         for f_idx in range(total_frames):
             draw_cursor = True
             frame_speed = 0.0
@@ -1922,8 +2210,47 @@ def render_sketch_video(
             speeds.append(frame_speed)
             pen_downs.append(frame_down)
             xs_norm.append(float(cur_x) / max(1.0, float(width)))
-            out_bytes = draw_tool(frame_arr, cur_x, cur_y).tobytes() if (draw_cursor and pointer != "clean") else frame_arr.tobytes()
-            proc.stdin.write(out_bytes)
+            frame_pil = draw_tool(frame_arr, cur_x, cur_y) if (draw_cursor and pointer != "clean") else Image.fromarray(frame_arr, mode="RGB")
+
+            if opening_hook == "robotic_angles":
+                smooth_cam_x = smooth_cam_x * 0.85 + cur_x * 0.15
+                smooth_cam_y = smooth_cam_y * 0.85 + cur_y * 0.15
+                prog = f_idx / max(1.0, total_frames - 1.0)
+                if prog < 0.16:
+                    # Shot 1: 45-degree low tilted close pen-tip tracking pulling slightly outward
+                    lt = prog / 0.16
+                    frame_pil = _apply_robotic_angle(
+                        frame_pil, board_rgb_tuple, width, height,
+                        cx=smooth_cam_x * (1.0 - lt * 0.30) + (width * 0.48) * (lt * 0.30),
+                        cy=smooth_cam_y * (1.0 - lt * 0.30) + (height * 0.42) * (lt * 0.30),
+                        zoom=1.68 - 0.50 * (1.0 - (1.0 - lt) ** 2),
+                        rot_deg=14.0 - 5.0 * lt,
+                        tilt_x=0.14,
+                        tilt_y=0.16,
+                    )
+                elif prog < 0.34:
+                    # Shot 2: Opposite side-angle hero profile pan view
+                    lt = (prog - 0.16) / 0.18
+                    frame_pil = _apply_robotic_angle(
+                        frame_pil, board_rgb_tuple, width, height,
+                        cx=width * (0.42 + 0.12 * lt),
+                        cy=height * (0.38 + 0.12 * lt),
+                        zoom=1.34 - 0.22 * lt,
+                        rot_deg=-12.0 + 6.0 * lt,
+                        tilt_x=-0.15,
+                        tilt_y=-0.11,
+                    )
+                elif prog < 0.45:
+                    # Shot 3: Smooth overhead 1.08x -> 1.00x settle
+                    lt = (prog - 0.34) / 0.11
+                    frame_pil = _apply_robotic_angle(
+                        frame_pil, board_rgb_tuple, width, height,
+                        cx=width * 0.5, cy=height * 0.5,
+                        zoom=1.08 - 0.08 * lt,
+                        rot_deg=0.0, tilt_x=0.0, tilt_y=0.0,
+                    )
+
+            proc.stdin.write(frame_pil.tobytes())
 
         proc.stdin.close()
         stderr_out = proc.stderr.read().decode(errors="ignore")
@@ -1931,10 +2258,11 @@ def render_sketch_video(
         if ret != 0:
             raise RuntimeError(f"FFmpeg video encode failed ({ret}): {stderr_out[-600:]}")
 
+        actual_dur = len(speeds) / float(fps)
         if include_audio and tmp_wav and tmp_vid:
             synth_pencil_audio_wav(
                 tmp_wav,
-                total_frames / fps,
+                actual_dur,
                 speeds,
                 audio_style,
                 pen_downs=pen_downs,
@@ -1977,6 +2305,7 @@ def main() -> None:
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--thumbnail-only", action="store_true")
     parser.add_argument("--thumb-style", choices=["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"], default="eyes_wip")
+    parser.add_argument("--opening-hook", choices=["none", "reverse_erase", "robotic_angles", "confetti_crunch", "compare_wipe"], default="none")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
 
@@ -1994,7 +2323,8 @@ def main() -> None:
         color_order=args.color_order, pen_hold=args.pen_hold, lines_ratio=args.lines_ratio,
         duration=max(8.0, min(120.0, args.duration)), fps=max(15, min(60, args.fps)),
         audio_style=resolved_audio, preview_only=args.preview_only,
-        thumbnail_only=args.thumbnail_only, thumb_style=args.thumb_style, ffmpeg_bin=args.ffmpeg,
+        thumbnail_only=args.thumbnail_only, thumb_style=args.thumb_style,
+        opening_hook=args.opening_hook, ffmpeg_bin=args.ffmpeg,
     )
 
 

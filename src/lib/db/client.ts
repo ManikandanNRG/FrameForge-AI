@@ -21,7 +21,7 @@ function resolvePrismaClient(): PrismaClient {
     : undefined;
 
   const cached = globalForPrisma.__prisma as
-    | (PrismaClient & { directorThread?: unknown })
+    | (PrismaClient & { directorThread?: unknown; studioNote?: unknown })
     | undefined;
   const cachedUrl = globalForPrisma.__prismaDatabaseUrl;
 
@@ -31,7 +31,7 @@ function resolvePrismaClient(): PrismaClient {
       cachedUrl === safeVitestUrl &&
       !isDevDatabaseUrl(cachedUrl));
 
-  if (cached && cached.directorThread && cacheMatchesUrl) {
+  if (cached && cached.directorThread && cached.studioNote && cacheMatchesUrl) {
     return cached;
   }
 

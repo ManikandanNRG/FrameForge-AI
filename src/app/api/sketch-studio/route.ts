@@ -4,9 +4,9 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { DEFAULT_CHANNEL_PRESETS } from "@/lib/series/channel-presets";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { normalizeRoot, resolveSafe } from "@/lib/media/paths";
+import { isWithinRoot, normalizeRoot, resolveSafe } from "@/lib/media/paths";
 import { fileSize, sha256File } from "@/lib/media/checksum";
 import {
   renderProgressiveSketchVideo,
@@ -15,6 +15,7 @@ import {
   type SketchAudioStyle,
   type SketchColorOrder,
   type SketchDrawMode,
+  type SketchDrawSequence,
   type SketchFitMode,
   type SketchPenHold,
   type SketchPointerVariant,
@@ -39,6 +40,7 @@ const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_FIT = new Set<SketchFitMode>(["contain", "cover"]);
 const VALID_SURFACES = new Set<SketchSurface>(["paper", "whiteboard", "chalkboard"]);
 const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
+const VALID_DRAW_SEQUENCES = new Set<SketchDrawSequence>(["full_bw_then_color", "vignette_by_vignette"]);
 const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
 const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
@@ -145,6 +147,7 @@ export const POST = apiHandler(async (req) => {
 
   const formData = await req.formData();
   const file = formData.get("file") as File | null;
+  const sourceImagePathInput = String(formData.get("sourceImagePath") || "").trim();
   const titleInput = String(formData.get("title") || "").trim();
   const songOrMovie = String(formData.get("songOrMovie") || titleInput || "Tamil Cinema Sketch").trim();
   const characterFocus = String(formData.get("characterFocus") || "").trim();
@@ -156,6 +159,7 @@ export const POST = apiHandler(async (req) => {
   const rawFit = String(formData.get("fitMode") || "contain").trim() as SketchFitMode;
   const rawSurface = String(formData.get("surface") || "paper").trim() as SketchSurface;
   const rawDrawMode = String(formData.get("drawMode") || "lines_color").trim() as SketchDrawMode;
+  const rawDrawSequence = String(formData.get("drawSequence") || "full_bw_then_color").trim() as SketchDrawSequence;
   const rawColorOrder = String(formData.get("colorOrder") || "subject_first").trim() as SketchColorOrder;
   const rawPenHold = String(formData.get("penHold") || "medium").trim() as SketchPenHold;
   const rawLinesRatio = Number(formData.get("linesRatio") || 0.6);
@@ -177,6 +181,9 @@ export const POST = apiHandler(async (req) => {
   const fitMode: SketchFitMode = VALID_FIT.has(rawFit) ? rawFit : "contain";
   const surface: SketchSurface = VALID_SURFACES.has(rawSurface) ? rawSurface : "paper";
   const drawMode: SketchDrawMode = VALID_DRAW_MODES.has(rawDrawMode) ? rawDrawMode : "lines_color";
+  const drawSequence: SketchDrawSequence = VALID_DRAW_SEQUENCES.has(rawDrawSequence)
+    ? rawDrawSequence
+    : "full_bw_then_color";
   const colorOrder: SketchColorOrder = VALID_COLOR_ORDERS.has(rawColorOrder) ? rawColorOrder : "subject_first";
   const penHold: SketchPenHold = VALID_PEN_HOLD.has(rawPenHold) ? rawPenHold : "medium";
   const linesRatio = Number.isFinite(rawLinesRatio) ? Math.max(0.35, Math.min(0.85, rawLinesRatio)) : 0.6;
@@ -219,8 +226,8 @@ export const POST = apiHandler(async (req) => {
   let existingStillPath: string | null = null;
 
   if (!project) {
-    if (!file || file.size <= 0) {
-      throw badRequest("Please upload an image file (JPG, PNG, or WEBP) to render your Cinema Sketch video.");
+    if ((!file || file.size <= 0) && !sourceImagePathInput) {
+      throw badRequest("Please upload an image file (JPG, PNG, or WEBP) or build a collage first.");
     }
     const cleanTitle = (titleInput || songOrMovie).slice(0, 80);
     const created = await prisma.project.create({
@@ -330,6 +337,47 @@ export const POST = apiHandler(async (req) => {
       data: { selectedStillId: importedStill.id },
     });
     sourceImagePath = imgPath;
+  } else if (sourceImagePathInput) {
+    const userRoots = await prisma.mediaRoot.findMany({ where: { ownerId } });
+    const defaultMediaRoot = normalizeRoot(process.env.MEDIA_ROOT || "./media");
+    const legacyRoot = path.resolve("./media");
+    const allowedRoots = [normalizedRoot, defaultMediaRoot, legacyRoot, ...userRoots.map((r) => r.path)];
+    const candidate = path.normalize(sourceImagePathInput);
+    if (!allowedRoots.some((r) => isWithinRoot(r, candidate))) {
+      throw forbidden("Collage image path escapes registered media roots.");
+    }
+    if (!existsSync(candidate)) {
+      throw badRequest("Selected collage image no longer exists on disk.");
+    }
+    const imgDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "images"));
+    await mkdir(imgDir, { recursive: true });
+    const rawExt = (path.extname(candidate).replace(".", "") || "png").toLowerCase();
+    const ext = ALLOWED_IMAGE_EXT.has(rawExt) ? rawExt : "png";
+    const imgFilename = `sketch-collage-v${Date.now()}.${ext}`;
+    const imgPath = resolveSafe(imgDir, imgFilename);
+    await copyFile(candidate, imgPath);
+
+    const stillCount = await prisma.shotMedia.count({ where: { shotId, kind: "STORYBOARD_STILL" } });
+    importedStill = await prisma.shotMedia.create({
+      data: {
+        shotId,
+        kind: "STORYBOARD_STILL",
+        versionNumber: stillCount + 1,
+        filename: imgFilename,
+        storagePath: imgPath,
+        mimeType: ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/png",
+        fileSize: await fileSize(imgPath),
+        checksum: await sha256File(imgPath),
+        provenance: "MANUAL_IMPORT",
+        approvalStatus: "APPROVED",
+        providerId: "collage:sketch-studio",
+      },
+    });
+    await prisma.shot.update({
+      where: { id: shotId },
+      data: { selectedStillId: importedStill.id },
+    });
+    sourceImagePath = imgPath;
   }
 
   if (!sourceImagePath) {
@@ -349,6 +397,7 @@ export const POST = apiHandler(async (req) => {
       fitMode,
       surface,
       drawMode,
+      drawSequence,
       colorOrder,
       penHold,
       linesRatio,
@@ -414,6 +463,7 @@ export const POST = apiHandler(async (req) => {
     fitMode,
     surface,
     drawMode,
+    drawSequence,
     colorOrder,
     penHold,
     linesRatio,
@@ -444,7 +494,7 @@ export const POST = apiHandler(async (req) => {
       provenance: "GENERATED",
       approvalStatus: "APPROVED",
       providerId: "local:sketch-renderer",
-      modelId: `${pointer}:${surface}:${drawMode}:${openingHook}`,
+      modelId: `${pointer}:${surface}:${drawMode}:${drawSequence}:${openingHook}`,
     },
   });
 

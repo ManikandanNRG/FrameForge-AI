@@ -1906,6 +1906,128 @@ def _stream_opening_hook_frames(
         return
 
 
+def _polylines_to_curve_ops(
+    polylines: List[List[Tuple[float, float]]],
+) -> List[Tuple[Tuple[float, float], Tuple[float, float], bool]]:
+    """Converts ordered polylines into drawing segments separated by smooth hover hops."""
+    ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = []
+    prev_tail: Optional[Tuple[float, float]] = None
+    for poly in polylines:
+        head = poly[0]
+        if prev_tail is not None:
+            gap = math.hypot(head[0] - prev_tail[0], head[1] - prev_tail[1])
+            if gap > 36.0:
+                hops = min(8, max(2, int(gap / 120.0)))
+                for h in range(hops):
+                    u0, u1 = h / hops, (h + 1) / hops
+                    ops.append((
+                        (prev_tail[0] + (head[0] - prev_tail[0]) * u0, prev_tail[1] + (head[1] - prev_tail[1]) * u0),
+                        (prev_tail[0] + (head[0] - prev_tail[0]) * u1, prev_tail[1] + (head[1] - prev_tail[1]) * u1),
+                        False,
+                    ))
+            else:
+                ops.append((prev_tail, head, True))
+        for k in range(len(poly) - 1):
+            ops.append((poly[k], poly[k + 1], True))
+        prev_tail = poly[-1]
+    return ops
+
+
+def _build_vignette_stages(
+    polylines: List[List[Tuple[float, float]]],
+    brush_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]],
+    region_crops: List[Optional[Tuple[int, int, int, int, np.ndarray]]],
+    full_ink_mask: np.ndarray,
+    color_arr: np.ndarray,
+    board_arr: np.ndarray,
+    width: int,
+    height: int,
+    aspect: str,
+    num_bands: int,
+) -> List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float], bool]], List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]], np.ndarray]]:
+    """Groups lines and color ops into Top->Bottom (or Left->Right on 16:9) story vignettes
+    so each scene sketches in B&W and immediately pops with color before jumping to the next vignette.
+    """
+    horizontal = aspect == "16:9"
+    axis_len = width if horizontal else height
+    painted = (full_ink_mask > 0) | (np.abs(color_arr.astype(np.float32) - board_arr.astype(np.float32)).max(axis=2) > 14.0)
+    axis_density = painted.mean(axis=0 if horizontal else 1).astype(np.float32)
+
+    active_Span_frac = float((axis_density > 0.02).mean())
+    target_v = 3 if (num_bands == 3 or horizontal or active_Span_frac < 0.58) else 4
+
+    cum = np.cumsum(np.maximum(axis_density, 1e-4))
+    total_mass = float(cum[-1]) if len(cum) > 0 else 1.0
+    cuts: List[int] = [0]
+    win = max(12, int(axis_len * 0.055))
+    for k in range(1, target_v):
+        ideal = int(np.searchsorted(cum, total_mass * (k / target_v)))
+        lo = max(cuts[-1] + int(axis_len * 0.12), ideal - win)
+        hi = min(axis_len - int(axis_len * 0.12), ideal + win)
+        if hi <= lo:
+            cut = min(axis_len - 1, max(cuts[-1] + 20, ideal))
+        else:
+            cut = lo + int(np.argmin(axis_density[lo:hi]))
+        cuts.append(cut)
+    cuts.append(axis_len)
+
+    def coord_to_stage(coord: float) -> int:
+        for s_idx in range(target_v):
+            if coord <= cuts[s_idx + 1]:
+                return s_idx
+        return target_v - 1
+
+    stage_polys: List[List[List[Tuple[float, float]]]] = [[] for _ in range(target_v)]
+    for poly in polylines:
+        if not poly:
+            continue
+        mid = poly[len(poly) // 2]
+        coord = mid[0] if horizontal else mid[1]
+        stage_polys[coord_to_stage(coord)].append(poly)
+
+    stage_brushes: List[List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]]] = [[] for _ in range(target_v)]
+    # Determine compact regions so local facial strokes stay cleanly together in one vignette
+    region_stage: Dict[int, int] = {}
+    for r_i, rc in enumerate(region_crops):
+        if rc is None:
+            continue
+        ox, oy, r_mask = rc
+        rh, rw = r_mask.shape[:2]
+        rx0, ry0, rx1, ry1 = ox, oy, ox + rw, oy + rh
+        span = (rx1 - rx0) if horizontal else (ry1 - ry0)
+        if span <= (axis_len / max(2, target_v)) * 1.15:
+            center_c = (rx0 + rx1) * 0.5 if horizontal else (ry0 + ry1) * 0.5
+            region_stage[r_i] = coord_to_stage(center_c)
+
+    for op in brush_ops:
+        p0, p1, _down, _br, r_idx = op
+        if r_idx in region_stage:
+            s_idx = region_stage[r_idx]
+        else:
+            coord = (p0[0] + p1[0]) * 0.5 if horizontal else (p0[1] + p1[1]) * 0.5
+            s_idx = coord_to_stage(coord)
+        stage_brushes[s_idx].append(op)
+
+    stages: List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float], bool]], List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]], np.ndarray]] = []
+    for s_idx in range(target_v):
+        c_ops = _polylines_to_curve_ops(stage_polys[s_idx])
+        b_ops = stage_brushes[s_idx]
+        if not c_ops and not b_ops:
+            continue
+        band_mask = np.zeros((height, width), dtype=np.float32)
+        c0, c1 = cuts[s_idx], cuts[s_idx + 1]
+        if horizontal:
+            band_mask[:, c0:c1] = 1.0
+        else:
+            band_mask[c0:c1, :] = 1.0
+        stages.append((c_ops, b_ops, band_mask))
+
+    if not stages:
+        full_mask = np.ones((height, width), dtype=np.float32)
+        return [(_polylines_to_curve_ops(polylines), brush_ops, full_mask)]
+    return stages
+
+
 def render_sketch_video(
     input_path: str,
     output_path: str,
@@ -1914,6 +2036,7 @@ def render_sketch_video(
     fit_mode: str = "contain",
     surface: str = "paper",
     draw_mode: str = "lines_color",
+    draw_sequence: str = "full_bw_then_color",
     color_order: str = "subject_first",
     pen_hold: str = "medium",
     lines_ratio: float = 0.60,
@@ -1981,26 +2104,7 @@ def render_sketch_video(
     )
 
     # Flatten polylines into per-segment curve ops with smooth pen-hover hops between distant arcs
-    curve_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = []
-    prev_tail: Optional[Tuple[float, float]] = None
-    for poly in polylines:
-        head = poly[0]
-        if prev_tail is not None:
-            gap = math.hypot(head[0] - prev_tail[0], head[1] - prev_tail[1])
-            if gap > 36.0:
-                hops = min(8, max(2, int(gap / 120.0)))
-                for h in range(hops):
-                    u0, u1 = h / hops, (h + 1) / hops
-                    curve_ops.append((
-                        (prev_tail[0] + (head[0] - prev_tail[0]) * u0, prev_tail[1] + (head[1] - prev_tail[1]) * u0),
-                        (prev_tail[0] + (head[0] - prev_tail[0]) * u1, prev_tail[1] + (head[1] - prev_tail[1]) * u1),
-                        False,
-                    ))
-            else:
-                curve_ops.append((prev_tail, head, True))
-        for k in range(len(poly) - 1):
-            curve_ops.append((poly[k], poly[k + 1], True))
-        prev_tail = poly[-1]
+    curve_ops = _polylines_to_curve_ops(polylines)
 
     if not curve_ops:
         cx, cy = width * 0.5, height * 0.5
@@ -2013,6 +2117,23 @@ def render_sketch_video(
         color_arr=color_arr, board_arr=board_arr, subject_map=subject_map, bbox=bbox,
         width=width, height=height, aspect=aspect, color_order=color_order, is_dark_board=is_dark_board,
         num_bands=num_bands,
+    )
+
+    vignette_stages = (
+        _build_vignette_stages(
+            polylines=polylines,
+            brush_ops=brush_ops,
+            region_crops=region_crops,
+            full_ink_mask=full_ink_mask,
+            color_arr=color_arr,
+            board_arr=board_arr,
+            width=width,
+            height=height,
+            aspect=aspect,
+            num_bands=num_bands,
+        )
+        if draw_sequence == "vignette_by_vignette"
+        else None
     )
 
     def apply_brush_op(cm_mask: np.ndarray, op: Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]) -> None:
@@ -2033,6 +2154,55 @@ def render_sketch_video(
     # Fast 4-panel trace preview mode (shows real curves + color-wise region painting)
     if preview_only:
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        if vignette_stages and len(vignette_stages) >= 2 and draw_mode != "lines_only":
+            # Show progression across vignettes: Scene 1 B&W -> Scene 1 Color + Scene 2 B&W -> Mid -> Complete
+            panels: List[Image.Image] = []
+            im_v = np.zeros((height, width), dtype=np.float32)
+            cm_v = np.zeros((height, width), dtype=np.float32)
+            sn = len(vignette_stages)
+            for p_idx in range(4):
+                if p_idx == 0:
+                    c_ops, _b_ops, _bm = vignette_stages[0]
+                    for p0, p1, down in c_ops:
+                        if down:
+                            stamp_line_mask(im_v, p0, p1, nib_radius)
+                    tx, ty = (c_ops[-1][1] if c_ops else (width * 0.5, height * 0.25))
+                    base_p = np.clip(board_f * (1.0 - im_v[:, :, None]) + ink_f * im_v[:, :, None], 0, 255).astype(np.uint8)
+                    panels.append(draw_tool(base_p, tx, ty))
+                elif p_idx == 3:
+                    panels.append(Image.fromarray(color_arr, mode="RGB"))
+                else:
+                    upto = min(sn, max(1, int(round(sn * (0.45 if p_idx == 1 else 0.80)))))
+                    tx, ty = width * 0.5, height * 0.5
+                    for s_k in range(upto):
+                        c_ops, b_ops, b_mask = vignette_stages[s_k]
+                        for p0, p1, down in c_ops:
+                            if down:
+                                stamp_line_mask(im_v, p0, p1, nib_radius)
+                        for op in b_ops:
+                            apply_brush_op(cm_v, op)
+                        cm_v = np.maximum(cm_v, b_mask * 0.92)
+                        if b_ops:
+                            tx, ty = b_ops[-1][1]
+                    if upto < sn:
+                        nc_ops = vignette_stages[upto][0]
+                        for p0, p1, down in nc_ops[: max(1, int(len(nc_ops) * 0.5))]:
+                            if down:
+                                stamp_line_mask(im_v, p0, p1, nib_radius)
+                        if nc_ops:
+                            tx, ty = nc_ops[max(0, int(len(nc_ops) * 0.5) - 1)][1]
+                    base_p = board_f * (1.0 - im_v[:, :, None]) + ink_f * im_v[:, :, None]
+                    comp_p = np.clip(base_p * (1.0 - cm_v[:, :, None]) + color_f * cm_v[:, :, None], 0, 255).astype(np.uint8)
+                    panels.append(draw_tool(comp_p, tx, ty))
+
+            thumb_h = 460
+            thumb_w = max(200, int(round(thumb_h * (width / height))))
+            sheet = Image.new("RGB", (thumb_w * 4 + 30, thumb_h + 20), (241, 245, 249))
+            for idx, pimg in enumerate(panels):
+                sheet.paste(pimg.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS), (6 + idx * (thumb_w + 6), 10))
+            sheet.save(output_path, format="PNG")
+            return
+
         m1 = np.zeros((height, width), dtype=np.float32)
         lim1 = max(1, int(len(curve_ops) * 0.40))
         for p0, p1, down in curve_ops[:lim1]:
@@ -2125,13 +2295,111 @@ def render_sketch_video(
                 xs_norm=xs_norm,
             )
 
+        # Precompute balanced vignette stage timelines when draw_sequence == "vignette_by_vignette"
+        stage_windows: List[Tuple[int, int, int]] = []
+        stage_c_done: List[int] = []
+        stage_b_done: List[int] = []
+        use_vignette_loop = bool(vignette_stages and draw_mode != "lines_only" and draw_sequence == "vignette_by_vignette")
+        if use_vignette_loop and vignette_stages:
+            total_ops_v = max(1, sum(max(1, len(c) + len(b)) for c, b, _ in vignette_stages))
+            nv = len(vignette_stages)
+            raw_weights = [
+                0.45 * ((len(c) + len(b)) / total_ops_v) + 0.55 / nv
+                for c, b, _ in vignette_stages
+            ]
+            w_sum = max(1e-6, sum(raw_weights))
+            cur_f = 0
+            for s_idx, (c_ops_s, b_ops_s, _bm) in enumerate(vignette_stages):
+                if s_idx == nv - 1:
+                    end_f = color_end_f
+                else:
+                    span_f = max(4, int(round((color_end_f + 1) * (raw_weights[s_idx] / w_sum))))
+                    end_f = min(color_end_f - (nv - 1 - s_idx) * 2, cur_f + span_f - 1)
+                c_frac = clean_ratio if b_ops_s else 1.0
+                fl_end = cur_f + max(1, int(round((end_f - cur_f) * c_frac)))
+                if not b_ops_s:
+                    fl_end = end_f
+                stage_windows.append((cur_f, fl_end, end_f))
+                stage_c_done.append(0)
+                stage_b_done.append(0)
+                cur_f = end_f + 1
+
         for f_idx in range(total_frames):
             draw_cursor = True
             frame_speed = 0.0
             frame_down = 0.0
             prev_x, prev_y = cur_x, cur_y
 
-            if f_idx <= outline_end_f:
+            if use_vignette_loop and vignette_stages and f_idx <= color_end_f:
+                active_s = len(stage_windows) - 1
+                for s_i, (sf0, _sfl, sf1) in enumerate(stage_windows):
+                    if f_idx <= sf1:
+                        active_s = s_i
+                        break
+
+                # Ensure all previous vignettes are 100% completed cleanly before drawing active_s
+                for prev_s in range(active_s):
+                    pc_ops, pb_ops, p_mask = vignette_stages[prev_s]
+                    if stage_c_done[prev_s] < len(pc_ops):
+                        for p0, p1, down in pc_ops[stage_c_done[prev_s]:]:
+                            if down:
+                                stamp_line_mask(ink_reveal, p0, p1, nib_radius)
+                        stage_c_done[prev_s] = len(pc_ops)
+                    if stage_b_done[prev_s] < len(pb_ops):
+                        for op in pb_ops[stage_b_done[prev_s]:]:
+                            apply_brush_op(color_reveal, op)
+                        stage_b_done[prev_s] = len(pb_ops)
+                    color_reveal = np.maximum(color_reveal, p_mask)
+
+                c_ops_s, b_ops_s, b_mask_s = vignette_stages[active_s]
+                sf0, sfl_end, sf1 = stage_windows[active_s]
+                if f_idx <= sfl_end:
+                    lt = (f_idx - sf0) / max(1, sfl_end - sf0)
+                    target_c = min(len(c_ops_s), int(round(lt * len(c_ops_s))))
+                    any_down = False
+                    for op_i in range(stage_c_done[active_s], target_c):
+                        p0, p1, down = c_ops_s[op_i]
+                        if down:
+                            stamp_line_mask(ink_reveal, p0, p1, nib_radius)
+                            any_down = True
+                    stage_c_done[active_s] = target_c
+                    if c_ops_s:
+                        tx, ty = c_ops_s[max(0, target_c - 1)][1]
+                        cur_x = cur_x * 0.45 + tx * 0.55
+                        cur_y = cur_y * 0.45 + ty * 0.55
+                    move_dist = math.hypot(cur_x - prev_x, cur_y - prev_y)
+                    frame_down = 1.0 if any_down else 0.0
+                    frame_speed = min(1.0, 0.22 + move_dist / 34.0) if any_down else min(0.45, move_dist / 60.0)
+                else:
+                    if stage_c_done[active_s] < len(c_ops_s):
+                        for p0, p1, down in c_ops_s[stage_c_done[active_s]:]:
+                            if down:
+                                stamp_line_mask(ink_reveal, p0, p1, nib_radius)
+                        stage_c_done[active_s] = len(c_ops_s)
+                    ct = (f_idx - sfl_end) / max(1, sf1 - sfl_end)
+                    target_b = min(len(b_ops_s), int(round(ct * len(b_ops_s))))
+                    any_down_c = False
+                    for op_i in range(stage_b_done[active_s], target_b):
+                        op = b_ops_s[op_i]
+                        if op[2]:
+                            apply_brush_op(color_reveal, op)
+                            any_down_c = True
+                    stage_b_done[active_s] = target_b
+                    if b_ops_s:
+                        tx, ty = b_ops_s[max(0, target_b - 1)][1]
+                        cur_x = cur_x * 0.55 + tx * 0.45
+                        cur_y = cur_y * 0.55 + ty * 0.45
+                    edge_fill_s = max(0.0, (ct - 0.90) / 0.10) if ct > 0.90 else 0.0
+                    if edge_fill_s > 0.0:
+                        color_reveal = np.maximum(color_reveal, b_mask_s * edge_fill_s)
+                    move_dist = math.hypot(cur_x - prev_x, cur_y - prev_y)
+                    frame_down = 0.85 if any_down_c else 0.0
+                    frame_speed = min(0.95, 0.25 + move_dist / 42.0) if any_down_c else min(0.35, move_dist / 65.0)
+
+                sketch_base = board_f * (1.0 - ink_reveal[:, :, None]) + ink_f * ink_reveal[:, :, None]
+                frame_arr = np.clip(sketch_base * (1.0 - color_reveal[:, :, None]) + color_f * color_reveal[:, :, None], 0, 255).astype(np.uint8)
+
+            elif f_idx <= outline_end_f:
                 t = f_idx / max(1, outline_end_f)
                 target_op = min(len(curve_ops), int(round(t * len(curve_ops))))
                 any_down = False
@@ -2295,6 +2563,7 @@ def main() -> None:
     parser.add_argument("--fit", choices=["contain", "cover"], default="contain")
     parser.add_argument("--surface", choices=["paper", "whiteboard", "chalkboard"], default="paper")
     parser.add_argument("--draw-mode", choices=["lines_color", "lines_only"], default="lines_color")
+    parser.add_argument("--draw-sequence", choices=["full_bw_then_color", "vignette_by_vignette"], default="full_bw_then_color")
     parser.add_argument("--color-order", choices=["subject_first", "background_first", "sweep"], default="subject_first")
     parser.add_argument("--pen-hold", choices=["light", "medium", "strong"], default="medium")
     parser.add_argument("--lines-ratio", type=float, default=0.60)
@@ -2320,6 +2589,7 @@ def main() -> None:
     render_sketch_video(
         input_path=args.input, output_path=args.output, pointer=resolved_pointer,
         aspect=args.aspect, fit_mode=args.fit, surface=args.surface, draw_mode=args.draw_mode,
+        draw_sequence=args.draw_sequence,
         color_order=args.color_order, pen_hold=args.pen_hold, lines_ratio=args.lines_ratio,
         duration=max(8.0, min(120.0, args.duration)), fps=max(15, min(60, args.fps)),
         audio_style=resolved_audio, preview_only=args.preview_only,

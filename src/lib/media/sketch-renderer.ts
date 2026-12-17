@@ -18,6 +18,7 @@ export type SketchAspectRatio = "9:16" | "16:9" | "1:1";
 export type SketchFitMode = "contain" | "cover";
 export type SketchSurface = "paper" | "whiteboard" | "chalkboard";
 export type SketchDrawMode = "lines_color" | "lines_only";
+export type SketchDrawSequence = "full_bw_then_color" | "vignette_by_vignette";
 export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
 export type SketchPenHold = "light" | "medium" | "strong";
 export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute";
@@ -39,6 +40,7 @@ export interface RenderProgressiveSketchOptions {
   fitMode?: SketchFitMode;
   surface?: SketchSurface;
   drawMode?: SketchDrawMode;
+  drawSequence?: SketchDrawSequence;
   colorOrder?: SketchColorOrder;
   penHold?: SketchPenHold;
   linesRatio?: number;
@@ -126,6 +128,7 @@ export async function renderProgressiveSketchVideo(
   const fitMode: SketchFitMode = opts.fitMode ?? "contain";
   const surface: SketchSurface = opts.surface ?? "paper";
   const drawMode: SketchDrawMode = opts.drawMode ?? "lines_color";
+  const drawSequence: SketchDrawSequence = opts.drawSequence ?? "full_bw_then_color";
   const colorOrder: SketchColorOrder = opts.colorOrder ?? "subject_first";
   const penHold: SketchPenHold = opts.penHold ?? "medium";
   const linesRatio = Math.max(0.35, Math.min(0.85, opts.linesRatio ?? 0.6));
@@ -149,6 +152,7 @@ export async function renderProgressiveSketchVideo(
     "--fit", fitMode,
     "--surface", surface,
     "--draw-mode", drawMode,
+    "--draw-sequence", drawSequence,
     "--color-order", colorOrder,
     "--pen-hold", penHold,
     "--lines-ratio", String(linesRatio),

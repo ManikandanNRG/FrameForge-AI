@@ -19,6 +19,8 @@ import {
   Minus,
   Plus,
   Scissors,
+  Film,
+  Layers,
 } from "lucide-react";
 
 interface SketchMedia {
@@ -77,6 +79,7 @@ type PointerVariant =
 type AspectRatioOption = "9:16" | "16:9" | "1:1";
 type SurfaceOption = "paper" | "whiteboard" | "chalkboard";
 type DrawModeOption = "lines_color" | "lines_only";
+type DrawSequenceOption = "full_bw_then_color" | "vignette_by_vignette";
 type ColorOrderOption = "subject_first" | "background_first" | "sweep";
 type PenHoldOption = "light" | "medium" | "strong";
 type FitModeOption = "contain" | "cover";
@@ -182,6 +185,7 @@ export default function SketchStudioPage() {
   // SpeedPaint & WhiteboardAnimation Controls
   const [activeTemplate, setActiveTemplate] = useState<string>("cinema_shorts");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sourceImagePathInput, setSourceImagePathInput] = useState<string | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [traceSheetPath, setTraceSheetPath] = useState<string | null>(null);
   const [thumbStyle, setThumbStyle] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom">("eyes_wip");
@@ -192,12 +196,35 @@ export default function SketchStudioPage() {
   const [fitMode, setFitMode] = useState<FitModeOption>("contain");
   const [surface, setSurface] = useState<SurfaceOption>("paper");
   const [drawMode, setDrawMode] = useState<DrawModeOption>("lines_color");
+  const [drawSequence, setDrawSequence] = useState<DrawSequenceOption>("full_bw_then_color");
   const [colorOrder, setColorOrder] = useState<ColorOrderOption>("subject_first");
   const [penHold, setPenHold] = useState<PenHoldOption>("medium");
   const [linesRatio, setLinesRatio] = useState<number>(0.6);
   const [durationSeconds, setDurationSeconds] = useState<number>(50);
   const [audioStyle, setAudioStyle] = useState<AudioStyleOption>("plotter");
   const [openingHook, setOpeningHook] = useState<OpeningHookOption>("none");
+
+  // Song Video -> Keyframe Extractor & 4-Frame Doodle Collage Builder
+  const [showVideoBuilder, setShowVideoBuilder] = useState(false);
+  const [extractingVideo, setExtractingVideo] = useState(false);
+  const [extractedVideo, setExtractedVideo] = useState<{
+    durationSeconds: number;
+    width: number;
+    height: number;
+    audioPath: string | null;
+    frames: Array<{ index: number; timestampSec: number; path: string; filename: string }>;
+  } | null>(null);
+  const [selectedFramePaths, setSelectedFramePaths] = useState<string[]>([]);
+  const [collageStylize, setCollageStylize] = useState<"oil_paint" | "doodle_ink" | "clean_photo">("oil_paint");
+  const [cropBottomPercent, setCropBottomPercent] = useState<number>(11);
+  const [buildingCollage, setBuildingCollage] = useState(false);
+  const [collageResult, setCollageResult] = useState<{
+    collagePath: string;
+    referenceSheetPath: string;
+    audioPath: string | null;
+    oilPaintPrompt: string;
+    doodlePrompt: string;
+  } | null>(null);
 
   const [previewing, setPreviewing] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -287,6 +314,7 @@ export default function SketchStudioPage() {
 
   function handleFileChange(file: File | null) {
     setSelectedFile(file);
+    setSourceImagePathInput(null);
     setTraceSheetPath(null);
     setGeneratedThumb(null);
     if (file) {
@@ -302,6 +330,7 @@ export default function SketchStudioPage() {
     setActiveVideo(null);
     setActiveStill(null);
     setSelectedFile(null);
+    setSourceImagePathInput(null);
     setPreviewSrc(null);
     setTraceSheetPath(null);
     setGeneratedThumb(null);
@@ -311,9 +340,107 @@ export default function SketchStudioPage() {
     setError(null);
   }
 
+  async function extractSongVideoFrames(videoFile: File | null) {
+    if (!videoFile) return;
+    setExtractingVideo(true);
+    setError(null);
+    setCollageResult(null);
+    setSelectedFramePaths([]);
+    try {
+      const form = new FormData();
+      form.append("video", videoFile);
+      form.append("frameCount", "16");
+      const r = await fetch("/api/sketch-studio/extract-video", {
+        method: "POST",
+        body: form,
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Failed to extract frames from video");
+      const payload = d.data;
+      setExtractedVideo(payload);
+      // Pre-select 4 evenly spaced moments cleanly
+      if (Array.isArray(payload?.frames) && payload.frames.length >= 4) {
+        const len = payload.frames.length;
+        setSelectedFramePaths([
+          payload.frames[1].path,
+          payload.frames[Math.floor(len * 0.38)].path,
+          payload.frames[Math.floor(len * 0.68)].path,
+          payload.frames[len - 2].path,
+        ]);
+      }
+      if (!songOrMovie) {
+        setSongOrMovie(videoFile.name.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim().slice(0, 80));
+      }
+    } catch (err: any) {
+      setError(err?.message || "Video frame extraction failed");
+    } finally {
+      setExtractingVideo(false);
+    }
+  }
+
+  function togglePickFrame(framePath: string) {
+    setSelectedFramePaths((prev) => {
+      if (prev.includes(framePath)) {
+        return prev.filter((p) => p !== framePath);
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(1), framePath];
+      }
+      return [...prev, framePath];
+    });
+  }
+
+  async function buildStoryCollage() {
+    if (selectedFramePaths.length < 2) {
+      setError("Select 3 or 4 story frames first.");
+      return;
+    }
+    setBuildingCollage(true);
+    setError(null);
+    try {
+      const r = await fetch("/api/sketch-studio/build-collage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          framePaths: selectedFramePaths,
+          stylizeMode: collageStylize,
+          aspect,
+          cropBottomPercent,
+          songOrMovie: songOrMovie.trim(),
+          audioPath: extractedVideo?.audioPath ?? null,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Failed to build collage");
+      setCollageResult(d.data);
+    } catch (err: any) {
+      setError(err?.message || "Collage generation failed");
+    } finally {
+      setBuildingCollage(false);
+    }
+  }
+
+  function useCollageInRenderer(collagePath: string) {
+    setActiveProjectId(null);
+    setActiveVideo(null);
+    setActiveStill(null);
+    setSelectedFile(null);
+    setSourceImagePathInput(collagePath);
+    setPreviewSrc(fileUrl(collagePath, `collage-${Date.now()}`));
+    setDrawSequence("vignette_by_vignette");
+    setOpeningHook("reverse_erase");
+    if (extractedVideo?.durationSeconds && extractedVideo.durationSeconds >= 10 && extractedVideo.durationSeconds <= 60) {
+      setDurationSeconds(Math.round(extractedVideo.durationSeconds));
+    }
+    setTraceSheetPath(null);
+    setGeneratedThumb(null);
+    setError(null);
+  }
+
   function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string) {
     const form = new FormData();
     if (selectedFile) form.append("file", selectedFile);
+    if (!selectedFile && sourceImagePathInput) form.append("sourceImagePath", sourceImagePathInput);
     if (reuseProjectId) form.append("projectId", reuseProjectId);
     form.append("title", songOrMovie.trim() || selectedFile?.name.replace(/\.[^.]+$/, "") || "Cinema Scene Sketch");
     form.append("songOrMovie", songOrMovie.trim() || "Tamil Cinema Sketch");
@@ -325,6 +452,7 @@ export default function SketchStudioPage() {
     form.append("fitMode", fitMode);
     form.append("surface", surface);
     form.append("drawMode", drawMode);
+    form.append("drawSequence", drawSequence);
     form.append("colorOrder", colorOrder);
     form.append("penHold", penHold);
     form.append("linesRatio", String(linesRatio));
@@ -340,8 +468,8 @@ export default function SketchStudioPage() {
   }
 
   async function runTracePreview() {
-    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
-    if (!selectedFile && !reuseId) {
+    const reuseId = selectedFile || sourceImagePathInput ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !sourceImagePathInput && !reuseId) {
       setError("Upload an artwork or photo first.");
       return;
     }
@@ -362,6 +490,7 @@ export default function SketchStudioPage() {
       }
       if (d.data?.promptPack) setPromptPack(d.data.promptPack);
       setSelectedFile(null);
+      setSourceImagePathInput(null);
       await loadProjects();
     } catch (err: any) {
       setError(err?.message || "Trace preview failed");
@@ -371,8 +500,8 @@ export default function SketchStudioPage() {
   }
 
   async function renderSketchVideo() {
-    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
-    if (!selectedFile && !reuseId) {
+    const reuseId = selectedFile || sourceImagePathInput ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !sourceImagePathInput && !reuseId) {
       setError("Upload an artwork or photo first.");
       return;
     }
@@ -398,6 +527,7 @@ export default function SketchStudioPage() {
       }
       if (d.data?.projectId) setActiveProjectId(d.data.projectId);
       setSelectedFile(null);
+      setSourceImagePathInput(null);
       await loadProjects();
     } catch (err: any) {
       setError(err?.message || "Sketch render failed");
@@ -411,8 +541,8 @@ export default function SketchStudioPage() {
   }
 
   async function generateWipThumbnail() {
-    const reuseId = selectedFile ? undefined : activeProjectId || undefined;
-    if (!selectedFile && !reuseId) {
+    const reuseId = selectedFile || sourceImagePathInput ? undefined : activeProjectId || undefined;
+    if (!selectedFile && !sourceImagePathInput && !reuseId) {
       setError("Upload an artwork or photo first.");
       return;
     }
@@ -437,6 +567,7 @@ export default function SketchStudioPage() {
         setPreviewSrc(fileUrl(d.data.stillMedia.storagePath, d.data.stillMedia.id));
       }
       setSelectedFile(null);
+      setSourceImagePathInput(null);
       await loadProjects();
     } catch (err: any) {
       setError(err?.message || "Thumbnail generation failed");
@@ -551,8 +682,239 @@ export default function SketchStudioPage() {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
+          {/* Left Column: Video Collage Builder + Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
           <div className="lg:col-span-7 space-y-5">
+            {/* 0. Song Video -> Keyframe Picker + 4-Frame Oil-Paint / Doodle Collage Builder */}
+            <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Film className="h-4 w-4 text-indigo-600" />
+                  <h2 className="text-sm font-bold text-slate-900">
+                    0. Song Video → 4-Frame Doodle / Oil-Paint Collage Builder
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowVideoBuilder((v) => !v)}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100 transition"
+                >
+                  {showVideoBuilder ? "Hide Builder" : "Open MP4 Frame Extractor"}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Upload a WhatsApp / Reels song MP4 → auto-extract 16 frames &amp; song audio → pick 3–4 story moments → build an overlapping oil-paint poster or clean 2×2 ChatGPT reference sheet.
+              </p>
+
+              {showVideoBuilder && (
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3">
+                    <label className="cursor-pointer flex items-center gap-2.5 flex-1 min-w-[200px]">
+                      <input
+                        type="file"
+                        accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                        className="hidden"
+                        onChange={(e) => void extractSongVideoFrames(e.target.files?.[0] || null)}
+                      />
+                      <div className="h-9 w-9 rounded-lg bg-white border border-indigo-200 flex items-center justify-center shrink-0">
+                        {extractingVideo ? (
+                          <RefreshCw className="h-4 w-4 text-indigo-600 animate-spin" />
+                        ) : (
+                          <Upload className="h-4 w-4 text-indigo-600" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {extractingVideo
+                            ? "Extracting 16 keyframes + MP3 audio..."
+                            : "Click to Upload Song Video Clip (MP4 / MOV / WEBM)"}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {extractedVideo
+                            ? `Loaded: ${extractedVideo.durationSeconds}s · ${extractedVideo.width}×${extractedVideo.height} · ${extractedVideo.frames.length} frames extracted`
+                            : "Automatically extracts timeline frames + saves clean MP3 song audio"}
+                        </p>
+                      </div>
+                    </label>
+
+                    {extractedVideo?.audioPath && (
+                      <div className="flex items-center gap-2">
+                        <audio
+                          controls
+                          src={fileUrl(extractedVideo.audioPath, `aud-${extractedVideo.durationSeconds}`)}
+                          className="h-8 w-44"
+                        />
+                        <a
+                          href={fileUrl(extractedVideo.audioPath, `aud-dl-${extractedVideo.durationSeconds}`)}
+                          download="extracted-song-audio.mp3"
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                        >
+                          <Download className="h-3 w-3" />
+                          MP3
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  {extractedVideo && extractedVideo.frames.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-slate-700">
+                          Click 3 or 4 best story frames in sequence ({selectedFramePaths.length}/4 selected):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFramePaths([])}
+                          className="text-slate-500 hover:text-slate-800 underline"
+                        >
+                          Clear selection
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 max-h-60 overflow-y-auto p-1 rounded-xl border border-slate-200 bg-slate-50">
+                        {extractedVideo.frames.map((fr) => {
+                          const orderIdx = selectedFramePaths.indexOf(fr.path);
+                          const isSelected = orderIdx !== -1;
+                          return (
+                            <button
+                              key={fr.filename}
+                              type="button"
+                              onClick={() => togglePickFrame(fr.path)}
+                              className={`relative aspect-[9/16] rounded-lg overflow-hidden border-2 transition ${
+                                isSelected
+                                  ? "border-indigo-600 ring-2 ring-indigo-500/30"
+                                  : "border-transparent hover:border-slate-300"
+                              }`}
+                            >
+                              <img
+                                src={fileUrl(fr.path, fr.filename)}
+                                alt={`Frame ${fr.index}`}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 py-0.5 text-[9px] font-mono text-white">
+                                {fr.timestampSec}s
+                              </span>
+                              {isSelected && (
+                                <span className="absolute top-0.5 right-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold w-5 h-5 flex items-center justify-center shadow">
+                                  #{orderIdx + 1}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Collage Options + Build Button */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <label className="font-bold text-slate-700">Style:</label>
+                          <select
+                            value={collageStylize}
+                            onChange={(e) => setCollageStylize(e.target.value as "oil_paint" | "doodle_ink" | "clean_photo")}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800"
+                          >
+                            <option value="oil_paint">🎨 Oil-Paint Poster</option>
+                            <option value="doodle_ink">✏️ Sticker Doodle Ink</option>
+                            <option value="clean_photo">📸 Clean Upscaled</option>
+                          </select>
+
+                          <label className="font-bold text-slate-700 ml-1">
+                            Trim Bottom Watermark ({cropBottomPercent}%):
+                          </label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={22}
+                            value={cropBottomPercent}
+                            onChange={(e) => setCropBottomPercent(Number(e.target.value))}
+                            className="w-20 accent-indigo-600"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={buildingCollage || selectedFramePaths.length < 2}
+                          onClick={() => void buildStoryCollage()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-3.5 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-50"
+                        >
+                          <Layers className="h-3.5 w-3.5" />
+                          {buildingCollage ? "Building Collage..." : `Build ${selectedFramePaths.length}-Frame Collage + AI Sheet`}
+                        </button>
+                      </div>
+
+                      {collageResult && (
+                        <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
+                          <div className="space-y-2">
+                            <p className="text-[11px] font-extrabold text-indigo-950">
+                              Option A: Instant In-App Collage ({aspect})
+                            </p>
+                            <img
+                              src={fileUrl(collageResult.collagePath, collageResult.collagePath)}
+                              alt="Generated diagonal brush collage"
+                              className="w-full max-h-64 object-contain rounded-lg border border-slate-200 bg-white"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => useCollageInRenderer(collageResult.collagePath)}
+                                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1.5 text-[11px] font-extrabold text-white transition"
+                              >
+                                <PenTool className="h-3 w-3" />
+                                Load Into Studio (Scene-by-Scene) →
+                              </button>
+                              <a
+                                href={fileUrl(collageResult.collagePath, "collage-dl")}
+                                download="cinema-collage.png"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                <Download className="h-3 w-3" />
+                              </a>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <p className="text-[11px] font-extrabold text-slate-900">
+                              Option B: Blurry MP4? Send Clean 2×2 Sheet to ChatGPT / Gemini
+                            </p>
+                            <img
+                              src={fileUrl(collageResult.referenceSheetPath, collageResult.referenceSheetPath)}
+                              alt="Numbered 2x2 AI reference sheet"
+                              className="w-full max-h-64 object-contain rounded-lg border border-slate-200 bg-white"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              <a
+                                href={fileUrl(collageResult.referenceSheetPath, "sheet-dl")}
+                                download="4-frame-ai-reference-sheet.png"
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                              >
+                                <Download className="h-3 w-3" />
+                                Download Sheet
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(collageResult.oilPaintPrompt, "oil_prompt")}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                {copiedKey === "oil_prompt" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                Copy Oil-Paint Prompt
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(collageResult.doodlePrompt, "doodle_prompt")}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
+                              >
+                                {copiedKey === "doodle_prompt" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                Copy Doodle Prompt
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Step 1: Universal Art Prompt & Shorts Pack */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -738,6 +1100,8 @@ export default function SketchStudioPage() {
                 <span className="text-[11px] font-bold text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-full border border-rose-200">
                   {selectedFile
                     ? "New Upload Ready"
+                    : sourceImagePathInput
+                    ? "Collage Ready to Render"
                     : activeProjectId
                     ? "Re-render Saved or Upload New"
                     : "Step 2A: Drop Image Below"}
@@ -789,7 +1153,7 @@ export default function SketchStudioPage() {
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    disabled={previewing || rendering || (!selectedFile && !activeStill)}
+                    disabled={previewing || rendering || (!selectedFile && !sourceImagePathInput && !activeStill)}
                     onClick={() => void runTracePreview()}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 transition disabled:opacity-50"
                   >
@@ -799,7 +1163,7 @@ export default function SketchStudioPage() {
 
                   <button
                     type="button"
-                    disabled={rendering || previewing || (!selectedFile && !activeStill)}
+                    disabled={rendering || previewing || (!selectedFile && !sourceImagePathInput && !activeStill)}
                     onClick={() => void renderSketchVideo()}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
                   >
@@ -811,7 +1175,7 @@ export default function SketchStudioPage() {
                     ) : (
                       <>
                         <Video className="h-3.5 w-3.5" />
-                        {selectedFile ? `Create New ${exportResLabel} Clip` : `Render ${exportResLabel} MP4`}
+                        {selectedFile || sourceImagePathInput ? `Create New ${exportResLabel} Clip` : `Render ${exportResLabel} MP4`}
                       </>
                     )}
                   </button>
@@ -902,8 +1266,8 @@ export default function SketchStudioPage() {
                 </div>
               </div>
 
-              {/* Format, Surface, Pen Hold, Fit, Opening Hook */}
-              <div className="grid gap-3 sm:grid-cols-5">
+              {/* Format, Surface, Pen Hold, Fit, Opening Hook, Draw Sequence */}
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">Format</label>
                   <div className="grid grid-cols-3 gap-1">
@@ -974,6 +1338,18 @@ export default function SketchStudioPage() {
                     <option value="robotic_angles">2. 3-Angle Robotic</option>
                     <option value="confetti_crunch">3. Confetti Crunch (3s)</option>
                     <option value="compare_wipe">4. B&amp;W ↔ Color Wipe (3s)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Draw Sequence</label>
+                  <select
+                    value={drawSequence}
+                    onChange={(e) => setDrawSequence(e.target.value as DrawSequenceOption)}
+                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-1.5 text-[11px] font-bold text-indigo-950"
+                  >
+                    <option value="full_bw_then_color">Full B&amp;W → Color</option>
+                    <option value="vignette_by_vignette">Scene by Scene (Doodle)</option>
                   </select>
                 </div>
               </div>
@@ -1099,7 +1475,7 @@ export default function SketchStudioPage() {
 
                 <button
                   type="button"
-                  disabled={thumbLoading || rendering || previewing || (!selectedFile && !activeStill)}
+                  disabled={thumbLoading || rendering || previewing || (!selectedFile && !sourceImagePathInput && !activeStill)}
                   onClick={() => void generateWipThumbnail()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
                 >

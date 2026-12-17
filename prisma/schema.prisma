@@ -25,6 +25,7 @@ model User {
   auditEvents AuditEvent[]
   mediaRoots  MediaRoot[]
   providerConnections ProviderConnection[]
+  studioNotes StudioNote[]
 }
 
 /// A channel or series collection that groups recurring episodic projects with shared DNA.
@@ -463,4 +464,24 @@ model DirectorMessage {
   createdAt           DateTime       @default(now())
 
   @@index([threadId, createdAt])
+}
+
+/// User-authored & channel-curated production notes, content strategies, and episode ideas
+model StudioNote {
+  id          String   @id @default(cuid())
+  ownerId     String
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title       String
+  channelTag  String   @default("CinemaSceneSketch")
+  category    String   @default("Content Idea")
+  content     String
+  isPinned    Boolean  @default(false)
+  isDone      Boolean  @default(false)
+  presetKey   String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([ownerId, presetKey])
+  @@index([ownerId, isPinned, sortOrder])
 }

@@ -1247,3 +1247,11 @@ Ensures characters have authentic voices and narrative sound without paid API de
 **Decision:** In `build_color_brush_ops`, smooth and quantize non-background pigment pixels into 10 `MEDIANCUT` color clusters, extract connected regions per panel, store tight soft-feathered region alpha bounding crops, and sweep `38°` diagonal brush strokes bounded strictly inside each region crop (`stamp_line_mask(..., region_crop=...)`). Order regions naturally by pigment color & artist tier (`Subject 1st`: hero skin/accents -> hair -> garments -> outer background; `BG 1st`: reversed; `Sweep`: spatial top-to-bottom within natural region masks) while finishing edge sub-pixels in the last 6% of color duration.
 
 **Consequences:** Colors bloom naturally inside real skin, hair, jewelry, and fabric boundaries with zero rectangular seams, while leaving `lines_only`, `thumbnail_only`, `preview_only`, and ASMR displacement audio fully intact.
+
+## ADR-078: Hole-Free Continuous Bristle-Streak Color Wash
+
+**Context:** Perceptual `MEDIANCUT` color quantization split smooth skin and clothing gradients into disconnected shadow/midtone/highlight buckets, leaving patchy white highlight holes inside arms, necks, and sarees mid-reveal (`media_1797478933324_5b8805e7.jpg`).
+
+**Decision:** Replace `MEDIANCUT` shade slicing inside `build_color_brush_ops` with morphological closing (`MaxFilter(5) -> MinFilter(3)`) across active non-background foreground components per panel, and paint angled `38°` sub-strokes using a solid-core + bristle-fiber-skirt stamp (`get_soft_brush(..., bristle=True)`) ordered coherently outward from the primary hero face anchor `(hc_x, hc_y)` (`subject_first`), inward from outer edges (`background_first`), or diagonally (`sweep`).
+
+**Consequences:** Dark shadows, midtones, and bright highlights within skin, hair, and drapery always paint smoothly together with authentic paintbrush bristle feathering along the advancing edge and zero interior holes or rectangular grid seams.

@@ -34,18 +34,36 @@ PEN_HOLD_PARAMS: Dict[str, Dict[str, float]] = {
     "strong": {"dog_r": 1.8, "dog_thresh": 2.6, "local_diff": 9.0, "dark_cut": 64.0, "ink_boost": 1.00, "min_path_len": 3},
 }
 
-# Precomputed soft circular brush kernels keyed by radius
-_BRUSH_CACHE: Dict[int, np.ndarray] = {}
+# Precomputed soft circular and textured bristle brush kernels keyed by radius
+_BRUSH_CACHE: Dict[Tuple[int, bool], np.ndarray] = {}
 
 
-def get_soft_brush(radius: int) -> np.ndarray:
-    """Returns a cached float32 soft circular nib kernel (0..1) of size (2r+1)x(2r+1)."""
-    if radius in _BRUSH_CACHE:
-        return _BRUSH_CACHE[radius]
+def get_soft_brush(radius: int, bristle: bool = False) -> np.ndarray:
+    """Returns cached float32 brush kernel (0..1): crisp nib circle for ink outlines, or solid core + 38-deg bristle-streak skirt for painterly color."""
+    key = (radius, bristle)
+    if key in _BRUSH_CACHE:
+        return _BRUSH_CACHE[key]
     yy, xx = np.mgrid[-radius : radius + 1, -radius : radius + 1]
-    dist = np.hypot(xx, yy) / max(1.0, float(radius))
-    kernel = np.clip((1.0 - dist) * 1.45, 0.0, 1.0).astype(np.float32)
-    _BRUSH_CACHE[radius] = kernel
+    r_f = max(1.0, float(radius))
+    dist = np.hypot(xx, yy) / r_f
+    base = np.clip((1.0 - dist) * 1.45, 0.0, 1.0)
+    if bristle and radius >= 14:
+        # Rotate coordinates along ~38-deg painter stroke direction (v = perpendicular fiber axis)
+        v_ax = -xx * 0.62 + yy * 0.78
+        u_ax = xx * 0.78 + yy * 0.62
+        # Multi-frequency bristle hair streaks ONLY in outer skirt (dist > 0.56); keep center 56% 100% solid (zero holes!)
+        rng_b = np.random.default_rng(31)
+        fiber_noise = rng_b.normal(0.0, 0.16, (1, 2 * radius + 1)).astype(np.float32)
+        v_idx = np.clip(np.round(v_ax + radius).astype(np.int32), 0, 2 * radius)
+        fibers = np.sin(v_ax * 0.78) * 0.18 + np.sin(v_ax * 1.85) * 0.11 + fiber_noise[0, v_idx]
+        # Elliptical painter bristle elongation slightly along stroke vector u
+        e_dist = np.hypot(u_ax * 0.88, v_ax * 1.08) / r_f
+        outer = np.clip((1.0 - e_dist) * 1.85 + fibers * 0.75, 0.0, 1.0)
+        core = np.clip((0.64 - e_dist) * 6.0, 0.0, 1.0)
+        kernel = np.maximum(core, outer).astype(np.float32)
+    else:
+        kernel = base.astype(np.float32)
+    _BRUSH_CACHE[key] = kernel
     return kernel
 
 
@@ -55,15 +73,16 @@ def stamp_line_mask(
     p1: Tuple[float, float],
     radius: int,
     region_crop: Optional[Tuple[int, int, np.ndarray]] = None,
+    bristle: bool = False,
 ) -> None:
-    """In-place anti-aliased float32 capsule stamp from p0 to p1 onto (H, W) mask, optionally clamped to a feathered color region."""
+    """In-place anti-aliased float32 capsule stamp from p0 to p1 onto (H, W) mask, optionally using textured bristle edge."""
     h, w = mask.shape
     x0, y0 = p0
     x1, y1 = p1
     dx, dy = x1 - x0, y1 - y0
     dist = math.hypot(dx, dy)
-    steps = max(1, int(math.ceil(dist / max(2.0, radius * 0.45))))
-    kernel = get_soft_brush(radius)
+    steps = max(1, int(math.ceil(dist / max(2.0, radius * 0.36))))
+    kernel = get_soft_brush(radius, bristle=bristle)
 
     if region_crop is not None:
         rx0, ry0, r_alpha = region_crop
@@ -464,47 +483,60 @@ def build_color_brush_ops(
     is_dark_board: bool = False,
     num_bands: int = 1,
 ) -> Tuple[List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]], List[Tuple[int, int, np.ndarray]]]:
-    """Segments painted artwork into perceptual color regions and emits angled diagonal artist brush sweeps bounded by each pigment zone."""
+    """Generates silky continuous ~38-deg bristle brush strokes flowing smoothly outward from hero faces (never splits highlights from shadows)."""
     from collections import deque
 
     x0, y0, tw, th = bbox
     scale = 4
     sw, sh = max(48, width // scale), max(48, height // scale)
 
-    # 1. Identify active non-background pigment mask on downsampled grid
+    # 1. Build UNBROKEN solid subject/paint mask (morphologically closed so skin/shoulder highlights never punch holes!)
     small_col = Image.fromarray(color_arr, mode="RGB").resize((sw, sh), Image.Resampling.BILINEAR)
     small_board = Image.fromarray(board_arr, mode="RGB").resize((sw, sh), Image.Resampling.BILINEAR)
     sc_arr = np.asarray(small_col, dtype=np.float32)
     sb_arr = np.asarray(small_board, dtype=np.float32)
     diff = np.abs(sc_arr - sb_arr).max(axis=2)
     luma_s = 0.299 * sc_arr[:, :, 0] + 0.587 * sc_arr[:, :, 1] + 0.114 * sc_arr[:, :, 2]
-    has_color = (diff > 14) if is_dark_board else ((diff > 14) & (luma_s < 245.0))
+    raw_fg = (diff > 10) if is_dark_board else ((diff > 10) | (luma_s < 247.0))
 
-    # Quantize smoothed RGB into 10 clean pigment clusters so paper tooth merges into coherent skin/hair/fabric planes
-    smooth_pil = small_col.filter(ImageFilter.MedianFilter(size=3)).filter(ImageFilter.GaussianBlur(radius=1.0))
-    quant = smooth_pil.quantize(colors=10, method=Image.Quantize.MEDIANCUT)
-    q_labels = np.asarray(quant, dtype=np.int32)
-    pal_rgb = np.array(quant.getpalette()[: 10 * 3], dtype=np.float32).reshape(-1, 3)
+    # Morphological closing on coarse grid bridges bright skin/flower highlights cleanly into 1 continuous painting plane
+    fg_pil = Image.fromarray(np.where(raw_fg, 255, 0).astype(np.uint8), mode="L")
+    closed_fg = fg_pil.filter(ImageFilter.MaxFilter(size=5)).filter(ImageFilter.MinFilter(size=3))
+    has_paint = np.asarray(closed_fg, dtype=np.uint8) > 80
 
     sal_small = np.asarray(
         Image.fromarray(np.clip(subject_map * 255.0, 0, 255).astype(np.uint8), mode="L").resize((sw, sh), Image.Resampling.BILINEAR),
         dtype=np.float32,
     ) / 255.0
 
-    # 2. Extract connected color regions per panel band
+    # Find warm skin/face hero focus per panel so paint flows naturally Face -> Neck/Shoulder -> Hair/Garments
+    r_c, b_c = sc_arr[:, :, 0], sc_arr[:, :, 2]
+    skin_s = np.clip((r_c - b_c) / 38.0, 0.0, 1.0) * ((luma_s > 65) & (luma_s < 235)).astype(np.float32)
+    hero_cue = sal_small * 0.65 + skin_s * 0.35
+
     bx0, by0 = max(0, x0 // scale), max(0, y0 // scale)
     bw, bh = max(1, tw // scale), max(1, th // scale)
-    visited = np.zeros((sh, sw), dtype=bool)
-    raw_regions: List[Dict[str, object]] = []
 
+    panel_anchors: List[Tuple[float, float]] = []
+    for p_idx in range(num_bands):
+        py_a = by0 + int(bh * (p_idx / float(num_bands)))
+        py_b = by0 + int(bh * ((p_idx + 0.62) / float(num_bands)))
+        sub_h = hero_cue[py_a:max(py_a + 2, py_b), bx0:min(sw, bx0 + bw)]
+        if sub_h.size > 0 and float(sub_h.max()) > 0.05:
+            hy, hx = np.unravel_index(int(np.argmax(sub_h)), sub_h.shape)
+            panel_anchors.append((float(bx0 + hx) * scale, float(py_a + hy) * scale))
+        else:
+            panel_anchors.append((float(x0 + tw * 0.5), float(y0 + th * ((p_idx + 0.4) / float(num_bands)))))
+
+    # 2. Extract whole spatial components per panel (no palette splitting!)
+    visited = np.zeros((sh, sw), dtype=bool)
+    whole_regions: List[Tuple[int, np.ndarray, np.ndarray]] = []
     for sy in range(by0, min(sh, by0 + bh + 1)):
         panel = int(max(0, min(num_bands - 1, (sy - by0) // max(1, bh / float(num_bands))))) if num_bands > 1 else 0
         for sx in range(bx0, min(sw, bx0 + bw + 1)):
-            if visited[sy, sx] or not has_color[sy, sx]:
+            if visited[sy, sx] or not has_paint[sy, sx]:
                 continue
-            target_q = int(q_labels[sy, sx])
-            pts_y: List[int] = []
-            pts_x: List[int] = []
+            pts_y, pts_x = [], []
             q_bfs = deque([(sy, sx)])
             visited[sy, sx] = True
             while q_bfs:
@@ -514,171 +546,160 @@ def build_color_brush_ops(
                 for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                     ny_i, nx_i = cy + dy, cx + dx
                     if by0 <= ny_i < min(sh, by0 + bh + 1) and bx0 <= nx_i < min(sw, bx0 + bw + 1):
-                        if not visited[ny_i, nx_i] and has_color[ny_i, nx_i] and q_labels[ny_i, nx_i] == target_q:
+                        if not visited[ny_i, nx_i] and has_paint[ny_i, nx_i]:
                             p_ny = int(max(0, min(num_bands - 1, (ny_i - by0) // max(1, bh / float(num_bands))))) if num_bands > 1 else 0
                             if p_ny == panel:
                                 visited[ny_i, nx_i] = True
                                 q_bfs.append((ny_i, nx_i))
+            if len(pts_y) >= 16:
+                whole_regions.append((panel, np.array(pts_y, dtype=np.int32), np.array(pts_x, dtype=np.int32)))
 
-            area = len(pts_y)
-            if area < 14:
-                continue
-            ay = np.array(pts_y, dtype=np.int32)
-            ax = np.array(pts_x, dtype=np.int32)
-            sal_m = float(sal_small[ay, ax].mean())
-            rgb_c = pal_rgb[target_q] if target_q < len(pal_rgb) else np.array([128.0, 128.0, 128.0])
-            luma_c = float(0.299 * rgb_c[0] + 0.587 * rgb_c[1] + 0.114 * rgb_c[2])
-            warm_skin = float((rgb_c[0] - rgb_c[2]) > 22 and luma_c > 85)
-            near_border = (
-                int(ax.min()) < bx0 + int(bw * 0.05)
-                and int(ax.max()) < bx0 + int(bw * 0.15)
-            ) or (
-                int(ax.max()) > bx0 + int(bw * 0.95)
-                and int(ax.min()) > bx0 + int(bw * 0.85)
-            )
-
-            # Tiering inside subject_first:
-            # 0 = Hero Warm Skin/Faces/Gold Accents, 1 = Hero Hair/Dark Detail, 2 = Hero Garments/Flowers, 3 = Outer Margin/BG
-            if near_border or sal_m < 0.36:
-                tier = 3
-            elif warm_skin > 0.5 and sal_m >= 0.44:
-                tier = 0
-            elif luma_c < 95.0 and sal_m >= 0.40:
-                tier = 1
-            else:
-                tier = 2
-
-            raw_regions.append({
-                "panel": panel,
-                "tier": tier,
-                "q": target_q,
-                "sal": sal_m,
-                "area": area,
-                "cx": float(ax.mean() * scale),
-                "cy": float(ay.mean() * scale),
-                "ys": ay,
-                "xs": ax,
-            })
-
-    if not raw_regions:
+    if not whole_regions:
         cx, cy = float(width * 0.5), float(height * 0.5)
         full_mask = np.ones((height, width), dtype=np.float32)
-        return [((cx, cy), (cx + 1.0, cy + 1.0), True, 44, 0)], [(0, 0, full_mask)]
+        return [((cx, cy), (cx + 1.0, cy + 1.0), True, 56, 0)], [(0, 0, full_mask)]
 
-    # 3. Order regions cleanly by pigment group & natural artist sequence (zero horizontal wiper cuts!)
-    if color_order == "background_first":
-        for reg in raw_regions:
-            reg["sort_tier"] = 3 - int(reg["tier"])  # type: ignore[index]
-    elif color_order == "sweep":
-        for reg in raw_regions:
-            reg["sort_tier"] = 0
-    else:
-        for reg in raw_regions:
-            reg["sort_tier"] = int(reg["tier"])
+    # 3. Slice each whole component into angled ~38-deg artist brush ribbons & chunk long passes so faces/body paint smoothly
+    brush_r = max(44, int(width * 0.048))
+    stride = max(24.0, float(brush_r) * 0.56)
+    seg_max_len = max(140.0, float(width) * 0.16)
+    cos_a, sin_a = 0.78, 0.62
 
-    # Group regions by (panel, sort_tier, palette_color) prioritizing largest anchor of each palette color first
-    ordered_regions: List[Dict[str, object]] = []
-    remaining = list(raw_regions)
-    # Seed deterministically by (panel, sort_tier, -area)
-    remaining.sort(key=lambda r: (int(r["panel"]), int(r["sort_tier"]), -int(r["area"]), float(r["cy"])))
-    cur_reg = remaining.pop(0)
-    ordered_regions.append(cur_reg)
-    while remaining:
-        cp, ct, cq = int(cur_reg["panel"]), int(cur_reg["sort_tier"]), int(cur_reg["q"])
-        ccx, ccy = float(cur_reg["cx"]), float(cur_reg["cy"])
-        best_i = 0
-        best_cost = 1e12
-        for idx, r in enumerate(remaining):
-            rp, rt, rq = int(r["panel"]), int(r["sort_tier"]), int(r["q"])
-            rcx, rcy = float(r["cx"]), float(r["cy"])
-            if color_order == "sweep":
-                cost = rp * 40000.0 + float(r["cy"]) * 2.5 + math.hypot(rcx - ccx, rcy - ccy) * 0.4
-            else:
-                same_color_bonus = 0.0 if rq == cq else 420.0
-                cost = rp * 80000.0 + rt * 15000.0 + same_color_bonus + math.hypot(rcx - ccx, rcy - ccy)
-            if cost < best_cost:
-                best_cost = cost
-                best_i = idx
-        cur_reg = remaining.pop(best_i)
-        ordered_regions.append(cur_reg)
-
-    # 4. Build tight soft-feathered RGBA region crops & organic 38-deg diagonal brush sweeps inside each region
     region_crops: List[Tuple[int, int, np.ndarray]] = []
-    brush_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]] = []
-    prev_end: Optional[Tuple[float, float]] = None
-    brush_r = max(28, int(width * 0.032))
-    pad = 14
-    cos_a, sin_a = 0.78, 0.62  # ~38 deg diagonal artist stroke axis
+    # Each ribbon: (panel, dist_hero, u_coord, sal_m, p_start, p_stop, reg_idx)
+    ribbons: List[Tuple[int, float, float, float, Tuple[float, float], Tuple[float, float], int]] = []
 
-    for r_idx, reg in enumerate(ordered_regions):
-        ay = reg["ys"]  # type: ignore[assignment]
-        ax = reg["xs"]  # type: ignore[assignment]
+    for r_idx, (panel, ay, ax) in enumerate(whole_regions):
+        pad = 18
         min_x = max(0, int(ax.min()) * scale - pad)
         max_x = min(width, (int(ax.max()) + 1) * scale + pad)
         min_y = max(0, int(ay.min()) * scale - pad)
         max_y = min(height, (int(ay.max()) + 1) * scale + pad)
-        cw_r = max(8, max_x - min_x)
-        ch_r = max(8, max_y - min_y)
+        cw_r, ch_r = max(8, max_x - min_x), max(8, max_y - min_y)
 
-        # Build crisp dilated + softly feathered region mask strictly inside its tight bbox
         s_x0, s_y0 = max(0, min_x // scale), max(0, min_y // scale)
         s_x1, s_y1 = min(sw, (max_x + scale - 1) // scale), min(sh, (max_y + scale - 1) // scale)
         sub_bin = np.zeros((max(2, s_y1 - s_y0), max(2, s_x1 - s_x0)), dtype=np.uint8)
         sub_bin[np.clip(ay - s_y0, 0, sub_bin.shape[0] - 1), np.clip(ax - s_x0, 0, sub_bin.shape[1] - 1)] = 255
         sub_pil = Image.fromarray(sub_bin, mode="L").filter(ImageFilter.MaxFilter(size=3))
-        full_alpha = (
+        alpha_r = (
             np.asarray(
-                sub_pil.resize((cw_r, ch_r), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=3.5)),
+                sub_pil.resize((cw_r, ch_r), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=4.5)),
                 dtype=np.float32,
             )
             / 255.0
         )
-        region_crops.append((min_x, min_y, np.clip(full_alpha * 1.15, 0.0, 1.0)))
+        region_crops.append((min_x, min_y, np.clip(alpha_r * 1.25, 0.0, 1.0)))
 
-        # Generate diagonal scanline strokes along u = x*cos + y*sin exclusively over active pixels
         ry_pts = (ay.astype(np.float32) + 0.5) * scale
         rx_pts = (ax.astype(np.float32) + 0.5) * scale
         u_vals = rx_pts * cos_a + ry_pts * sin_a
         v_vals = -rx_pts * sin_a + ry_pts * cos_a
         u_min, u_max = float(u_vals.min()), float(u_vals.max())
-        stride = max(16.0, float(brush_r) * 0.62)
         n_steps = max(2, int(math.ceil((u_max - u_min) / stride)) + 1)
+        anchor_x, anchor_y = panel_anchors[panel]
 
-        pts: List[Tuple[float, float]] = []
         for s_i in range(n_steps):
             u_c = u_min + (u_max - u_min) * (s_i / max(1, n_steps - 1))
-            band_m = np.abs(u_vals - u_c) <= max(18.0, stride * 0.95)
+            band_m = np.abs(u_vals - u_c) <= max(20.0, stride * 0.90)
             if not np.any(band_m):
                 continue
             v_lo = float(v_vals[band_m].min())
             v_hi = float(v_vals[band_m].max())
-            p_start = (
-                float(np.clip(u_c * cos_a - v_lo * sin_a, x0, x0 + tw - 1)),
-                float(np.clip(u_c * sin_a + v_lo * cos_a, y0, y0 + th - 1)),
-            )
-            p_stop = (
-                float(np.clip(u_c * cos_a - v_hi * sin_a, x0, x0 + tw - 1)),
-                float(np.clip(u_c * sin_a + v_hi * cos_a, y0, y0 + th - 1)),
-            )
-            if s_i % 2 == 0:
-                pts.extend([p_start, p_stop])
+            # Split long strokes into coherent brush sweeps so the artist paints one section smoothly before moving outward
+            n_sub = max(1, int(math.ceil((v_hi - v_lo) / seg_max_len)))
+            for sub_k in range(n_sub):
+                va = v_lo + (v_hi - v_lo) * (sub_k / float(n_sub))
+                vb = v_lo + (v_hi - v_lo) * ((sub_k + 1) / float(n_sub))
+                p0 = (
+                    float(np.clip(u_c * cos_a - va * sin_a, x0, x0 + tw - 1)),
+                    float(np.clip(u_c * sin_a + va * cos_a, y0, y0 + th - 1)),
+                )
+                p1 = (
+                    float(np.clip(u_c * cos_a - vb * sin_a, x0, x0 + tw - 1)),
+                    float(np.clip(u_c * sin_a + vb * cos_a, y0, y0 + th - 1)),
+                )
+                mx, my = (p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5
+                sx_m = max(0, min(width - 1, int(mx)))
+                sy_m = max(0, min(height - 1, int(my)))
+                sal_m = float(subject_map[sy_m, sx_m])
+                d_hero = math.hypot(mx - anchor_x, my - anchor_y)
+                ribbons.append((panel, d_hero, u_c, sal_m, p0, p1, r_idx))
+
+    if not ribbons:
+        cx, cy = float(width * 0.5), float(height * 0.5)
+        full_mask = np.ones((height, width), dtype=np.float32)
+        return [((cx, cy), (cx + 1.0, cy + 1.0), True, brush_r, 0)], [(0, 0, full_mask)]
+
+    # 4. Walk ribbons smoothly outward from Hero Face (or inward / diagonal sweep) with minimal travel jitter
+    brush_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]] = []
+    for p_idx in range(num_bands):
+        p_ribbons = [rb for rb in ribbons if rb[0] == p_idx]
+        if not p_ribbons:
+            continue
+
+        if color_order == "sweep":
+            # Smooth continuous 38-deg diagonal painterly sweep across the whole panel (zero straight horizontal wiper!)
+            p_ribbons.sort(key=lambda rb: (round(rb[2] / max(1.0, stride)), rb[4][1]))
+            ordered_p = p_ribbons
+            # Zigzag adjacent sweeps smoothly
+            prev_end_s: Optional[Tuple[float, float]] = None
+            for idx_rb, (_, _, _, _, pa, pb, r_i) in enumerate(ordered_p):
+                if idx_rb % 2 == 1:
+                    pa, pb = pb, pa
+                if prev_end_s is not None and math.hypot(pa[0] - prev_end_s[0], pa[1] - prev_end_s[1]) > brush_r * 2.2:
+                    brush_ops.append((prev_end_s, pa, False, brush_r, -1))
+                brush_ops.append((pa, pb, True, brush_r, r_i))
+                prev_end_s = pb
+            continue
+
+        # Subject-First starts on closest hero face ribbon and ripples coherently outward; BG-First starts farthest out
+        if color_order == "background_first":
+            p_ribbons.sort(key=lambda rb: (-rb[1], rb[3]))
+        else:
+            p_ribbons.sort(key=lambda rb: (rb[1] - rb[3] * 140.0, rb[2]))
+
+        used = np.zeros(len(p_ribbons), dtype=bool)
+        cur_rb = p_ribbons[0]
+        used[0] = True
+        pa, pb, r_i = cur_rb[4], cur_rb[5], cur_rb[6]
+        if brush_ops:
+            brush_ops.append((brush_ops[-1][1], pa, False, brush_r, -1))
+        brush_ops.append((pa, pb, True, brush_r, r_i))
+        cur_end = pb
+
+        starts = np.array([rb[4] for rb in p_ribbons], dtype=np.float32)
+        ends = np.array([rb[5] for rb in p_ribbons], dtype=np.float32)
+        d_heroes = np.array([rb[1] for rb in p_ribbons], dtype=np.float32)
+        sals = np.array([rb[3] for rb in p_ribbons], dtype=np.float32)
+
+        for _ in range(len(p_ribbons) - 1):
+            avail = np.flatnonzero(~used)
+            if len(avail) == 0:
+                break
+            cx_f, cy_f = cur_end
+            d_s = np.hypot(starts[avail, 0] - cx_f, starts[avail, 1] - cy_f)
+            d_e = np.hypot(ends[avail, 0] - cx_f, ends[avail, 1] - cy_f)
+            min_d = np.minimum(d_s, d_e)
+            if color_order == "background_first":
+                radial_term = -d_heroes[avail] * 0.48
             else:
-                pts.extend([p_stop, p_start])
-
-        if len(pts) < 2:
-            cx_r, cy_r = float(reg["cx"]), float(reg["cy"])
-            pts = [(cx_r - 12.0, cy_r), (cx_r + 12.0, cy_r)]
-
-        if prev_end is not None and math.hypot(pts[0][0] - prev_end[0], pts[0][1] - prev_end[1]) > 75.0:
-            brush_ops.append((prev_end, pts[0], False, brush_r, -1))
-        for k in range(len(pts) - 1):
-            brush_ops.append((pts[k], pts[k + 1], True, brush_r, r_idx))
-        prev_end = pts[-1]
+                radial_term = d_heroes[avail] * 0.48 - sals[avail] * 85.0
+            cost = min_d + radial_term
+            best_rel = int(np.argmin(cost))
+            pick = int(avail[best_rel])
+            used[pick] = True
+            rb_p = p_ribbons[pick]
+            pa_n, pb_n = (rb_p[5], rb_p[4]) if d_e[best_rel] < d_s[best_rel] else (rb_p[4], rb_p[5])
+            if math.hypot(pa_n[0] - cur_end[0], pa_n[1] - cur_end[1]) > brush_r * 2.2:
+                brush_ops.append((cur_end, pa_n, False, brush_r, -1))
+            brush_ops.append((pa_n, pb_n, True, brush_r, rb_p[6]))
+            cur_end = pb_n
 
     if not brush_ops:
         cx, cy = float(width * 0.5), float(height * 0.5)
         full_mask = np.ones((height, width), dtype=np.float32)
-        return [((cx, cy), (cx + 1.0, cy + 1.0), True, 44, 0)], [(0, 0, full_mask)]
+        return [((cx, cy), (cx + 1.0, cy + 1.0), True, brush_r, 0)], [(0, 0, full_mask)]
 
     return brush_ops, region_crops
 
@@ -1623,7 +1644,7 @@ def render_sketch_video(
         if not down:
             return
         rcrop = region_crops[r_idx] if 0 <= r_idx < len(region_crops) else None
-        stamp_line_mask(cm_mask, p0, p1, br, region_crop=rcrop)
+        stamp_line_mask(cm_mask, p0, p1, br, region_crop=rcrop, bristle=True)
 
     def draw_tool(img_arr: np.ndarray, nx: float, ny: float) -> Image.Image:
         pil = Image.fromarray(img_arr, mode="RGB")

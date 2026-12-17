@@ -165,8 +165,8 @@ export function compileTransformationClipsToProductionPlan(params: {
     project.aspectRatio === "PORTRAIT_9_16"
       ? "9:16"
       : project.aspectRatio === "SQUARE_1_1"
-      ? "1:1"
-      : "16:9";
+        ? "1:1"
+        : "16:9";
 
   const leadCharAsset = assets.find((a) => a.assetType === "CHARACTER");
   let leadWardrobe = profile.characterIdentity.wardrobeLock || "";
@@ -175,7 +175,7 @@ export function compileTransformationClipsToProductionPlan(params: {
       const parsed = JSON.parse(leadCharAsset.attributes) as Record<string, unknown>;
       if (typeof parsed.wardrobeLock === "string") leadWardrobe = parsed.wardrobeLock;
       else if (typeof parsed.wardrobe === "string") leadWardrobe = parsed.wardrobe;
-    } catch {}
+    } catch { }
   }
 
   const safetyStatement = design.safetyPolicy.safetyStatement;
@@ -207,11 +207,10 @@ export function compileTransformationClipsToProductionPlan(params: {
         ? ` Showcase plated ${design.dish.dishName}${validPlatter ? ` on ${validPlatter}` : ""} as conceptual ASMR art (strictly zero eating or tasting; ${safetyStatement}).`
         : "";
 
-      const actionDescription = `${clip.primaryPhysicalAction} at ${unit.station}.${
-        clip.continuityAnchors.length > 0
+      const actionDescription = `${clip.primaryPhysicalAction} at ${unit.station}.${clip.continuityAnchors.length > 0
           ? ` Continuity anchors: ${clip.continuityAnchors.join(", ")}.`
           : ""
-      }${safetyNote}`;
+        }${safetyNote}`;
 
       const targetDurationSeconds = snapToWorkflowDuration(
         clip.estimatedDurationSeconds,

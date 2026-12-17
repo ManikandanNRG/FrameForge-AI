@@ -1255,3 +1255,11 @@ Ensures characters have authentic voices and narrative sound without paid API de
 **Decision:** Replace `MEDIANCUT` shade slicing inside `build_color_brush_ops` with morphological closing (`MaxFilter(5) -> MinFilter(3)`) across active non-background foreground components per panel, and paint angled `38°` sub-strokes using a solid-core + bristle-fiber-skirt stamp (`get_soft_brush(..., bristle=True)`) ordered coherently outward from the primary hero face anchor `(hc_x, hc_y)` (`subject_first`), inward from outer edges (`background_first`), or diagonally (`sweep`).
 
 **Consequences:** Dark shadows, midtones, and bright highlights within skin, hair, and drapery always paint smoothly together with authentic paintbrush bristle feathering along the advancing edge and zero interior holes or rectangular grid seams.
+
+## ADR-079: Multi-Track CapCut Editor (`/editor`) with Song Merging & Cross-Channel Import
+
+**Context:** The existing NLE page (`/projects/[projectId]/edit`) had mock UI audio waveforms, ignored `AUDIO` and `TEXT` tracks during FFmpeg concat export (and skipped `V1` video clips if muted to `0%`), lacked song upload, speed control, or color/text filters, and had no sidebar route or handoff from Cinema Sketch.
+
+**Decision:** Introduce a backwards-compatible multi-track timeline (`TimelineItemSchema` extensions in `src/lib/edit/timeline.ts`), replace concat-only export with a unified `filter_complex` builder (`buildTimelineFfmpegArgs` in `src/lib/edit/ffmpeg.ts`), expose cross-channel media browsing + song/video upload APIs (`/api/editor/workspace`, `/api/editor/upload`), add a top-level `/editor` sidebar route (`AppShell.tsx`) plus **Send to Video Editor** links in `/sketch-studio`, and share one `NleEditorWorkspace` component across `/editor` and `/projects/[projectId]/edit`.
+
+**Consequences:** Creators can send rendered Cinema Sketch, ASMR, or TVKadviser clips directly into `/editor`, upload any `.mp3/.wav/.m4a` song, balance original drawing audio vs song volume, tweak speed (`0.25×–4×`), fades, color, and text overlays in live synced preview, and export merged MP4s with zero breaking changes to existing channel workflows.

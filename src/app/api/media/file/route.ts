@@ -37,6 +37,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       ".webp": "image/webp", ".gif": "image/gif",
       ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
       ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+      ".aac": "audio/aac", ".ogg": "audio/ogg",
     };
     const contentType = mimeMap[ext] ?? "application/octet-stream";
 

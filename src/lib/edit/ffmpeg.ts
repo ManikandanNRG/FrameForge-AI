@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import type { Timeline } from "./timeline";
-import { framesToSeconds } from "./timeline";
+import type { Timeline, TimelineItem } from "./timeline";
+import { framesToSeconds, itemDurationSeconds } from "./timeline";
 
 /**
  * Phase 4: FFmpeg rendering via the local companion model.
@@ -86,8 +86,278 @@ export interface RenderOptions {
   onProgress?: (pct: number) => void;
 }
 
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+
+function isImagePath(p: string): boolean {
+  return IMAGE_EXTS.has(path.extname(p).toLowerCase());
+}
+
+/** Chain FFmpeg atempo filters cleanly for any speed in [0.25 .. 4.0]. */
+export function buildAtempoChain(speed: number): string {
+  const s = Math.max(0.25, Math.min(4.0, speed || 1));
+  if (Math.abs(s - 1) < 0.005) return "";
+  const stages: string[] = [];
+  let rem = s;
+  while (rem > 2.0) {
+    stages.push("atempo=2.0");
+    rem /= 2.0;
+  }
+  while (rem < 0.5) {
+    stages.push("atempo=0.5");
+    rem /= 0.5;
+  }
+  stages.push(`atempo=${rem.toFixed(4)}`);
+  return `,${stages.join(",")}`;
+}
+
+function escapeDrawtext(text: string): string {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'")
+    .replace(/%/g, "\\%")
+    .replace(/\r?\n/g, " ");
+}
+
+function resolveDrawtextFontOption(): string {
+  const winFonts = [
+    "C:\\Windows\\Fonts\\arialbd.ttf",
+    "C:\\Windows\\Fonts\\arial.ttf",
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+  ];
+  for (const f of winFonts) {
+    if (existsSync(f)) {
+      const escaped = f.replace(/\\/g, "/").replace(/:/g, "\\:");
+      return `:fontfile='${escaped}'`;
+    }
+  }
+  return "";
+}
+
+export interface TimelineBuildResult {
+  args: string[];
+  totalDurationSeconds: number;
+}
+
 /**
- * Render a timeline to MP4 using FFmpeg concat demuxer (spec §11.3).
+ * Pure FFmpeg multi-track argument builder supporting V1 video/still clips,
+ * speed control, aspect contain/cover, color eq, transitions, AUDIO song mixing,
+ * and TEXT overlay burn-in via filter_complex.
+ */
+export function buildTimelineFfmpegArgs(
+  timeline: Timeline,
+  opts: RenderOptions,
+  audioPresenceByVideoIndex: boolean[],
+): TimelineBuildResult {
+  const videoTrack = timeline.tracks.find((t) => t.type === "VIDEO");
+  const audioTracks = timeline.tracks.filter((t) => t.type === "AUDIO");
+  const textTracks = timeline.tracks.filter((t) => t.type === "TEXT");
+
+  const videoItems = videoTrack?.items ?? [];
+  const audioItems = audioTracks.flatMap((t) => t.items).filter((a) => Boolean(a.storagePath) && (a.volume ?? 1) > 0);
+  const textItems = textTracks.flatMap((t) => t.items).filter((t) => Boolean(t.textContent?.trim()));
+
+  const fps = opts.fps ?? timeline.frameRate;
+  const w = opts.width ?? timeline.width;
+  const h = opts.height ?? timeline.height;
+
+  const args: string[] = ["-y"];
+  const filterParts: string[] = [];
+
+  // 1. Add video / still inputs
+  const clipDurations: number[] = [];
+  for (let i = 0; i < videoItems.length; i++) {
+    const item = videoItems[i]!;
+    const outDur = itemDurationSeconds(item, fps);
+    clipDurations.push(outDur);
+
+    const isImg = item.mediaKind === "image" || isImagePath(item.storagePath);
+    if (isImg) {
+      args.push("-loop", "1", "-t", outDur.toFixed(3), "-i", item.storagePath);
+    } else {
+      args.push("-i", item.storagePath);
+    }
+  }
+
+  const totalVideoSec = clipDurations.reduce((sum, d) => sum + d, 0);
+
+  // 2. Add audio track inputs (songs / BGM / voiceover)
+  for (const aItem of audioItems) {
+    if (aItem.loop) {
+      args.push("-stream_loop", "-1");
+    }
+    args.push("-i", aItem.storagePath);
+  }
+
+  // 3. Build normalized video + video-audio streams for each V1 item
+  const concatPairs: string[] = [];
+  for (let i = 0; i < videoItems.length; i++) {
+    const item = videoItems[i]!;
+    const inSec = framesToSeconds(item.sourceInFrames, fps);
+    const outSec = framesToSeconds(item.sourceOutFrames, fps);
+    const spd = Math.max(0.25, Math.min(4.0, item.speed ?? 1));
+    const outDur = clipDurations[i]!;
+    const isImg = item.mediaKind === "image" || isImagePath(item.storagePath);
+
+    const fitFilter =
+      item.fitMode === "cover"
+        ? `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`
+        : `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black`;
+
+    const eqParts: string[] = [];
+    const br = item.brightness ?? 0;
+    const ct = item.contrast ?? 1;
+    const sat = item.saturation ?? 1;
+    if (Math.abs(br) > 0.01 || Math.abs(ct - 1) > 0.01 || Math.abs(sat - 1) > 0.01) {
+      eqParts.push(`eq=brightness=${br.toFixed(2)}:contrast=${ct.toFixed(2)}:saturation=${sat.toFixed(2)}`);
+    }
+
+    const fadeParts: string[] = [];
+    const fInFrames = item.fadeInFrames || (item.transitionIn === "fade" || item.transitionIn === "dissolve" ? (item.transitionDurationFrames || Math.round(fps * 0.5)) : 0);
+    const fOutFrames = item.fadeOutFrames || (item.transitionOut === "fade" || item.transitionOut === "dissolve" ? (item.transitionDurationFrames || Math.round(fps * 0.5)) : 0);
+    const fInSec = Math.min(outDur * 0.45, framesToSeconds(fInFrames, fps));
+    const fOutSec = Math.min(outDur * 0.45, framesToSeconds(fOutFrames, fps));
+    if (fInSec > 0.04) fadeParts.push(`fade=t=in:st=0:d=${fInSec.toFixed(3)}`);
+    if (fOutSec > 0.04) fadeParts.push(`fade=t=out:st=${Math.max(0, outDur - fOutSec).toFixed(3)}:d=${fOutSec.toFixed(3)}`);
+
+    const vBase = isImg
+      ? `[${i}:v]trim=duration=${outDur.toFixed(3)},setpts=PTS-STARTPTS`
+      : `[${i}:v]trim=start=${inSec.toFixed(3)}:end=${outSec.toFixed(3)},setpts=(PTS-STARTPTS)/${spd.toFixed(4)}`;
+
+    const vChain = [vBase, fitFilter, `fps=${fps}`, "setsar=1", "format=yuv420p", ...eqParts, ...fadeParts].join(",");
+    filterParts.push(`${vChain}[v${i}]`);
+
+    const hasAudio = !isImg && Boolean(audioPresenceByVideoIndex[i]);
+    const vol = item.volume ?? 1;
+    if (hasAudio && vol > 0.005) {
+      const aFadeParts: string[] = [];
+      if (fInSec > 0.04) aFadeParts.push(`afade=t=in:st=0:d=${fInSec.toFixed(3)}`);
+      if (fOutSec > 0.04) aFadeParts.push(`afade=t=out:st=${Math.max(0, outDur - fOutSec).toFixed(3)}:d=${fOutSec.toFixed(3)}`);
+      const aTempo = buildAtempoChain(spd);
+      const aChain =
+        `[${i}:a]atrim=start=${inSec.toFixed(3)}:end=${outSec.toFixed(3)},asetpts=PTS-STARTPTS${aTempo},` +
+        `volume=${vol.toFixed(2)}${aFadeParts.length ? "," + aFadeParts.join(",") : ""},` +
+        `aformat=sample_rates=44100:channel_layouts=stereo[va${i}]`;
+      filterParts.push(aChain);
+    } else {
+      filterParts.push(`anullsrc=channel_layout=stereo:sample_rate=44100,atrim=duration=${outDur.toFixed(3)}[va${i}]`);
+    }
+
+    concatPairs.push(`[v${i}][va${i}]`);
+  }
+
+  filterParts.push(`${concatPairs.join("")}concat=n=${videoItems.length}:v=1:a=1[vcat][acat]`);
+
+  // 4. Burn TEXT overlays cleanly onto [vcat] -> [vout]
+  let videoOutLabel = "[vcat]";
+  if (textItems.length > 0) {
+    const fontOpt = resolveDrawtextFontOption();
+    const dtChain: string[] = [];
+    for (const tItem of textItems) {
+      const st = tItem.textStyle ?? { fontSize: 52, color: "#FFFFFF", bgColor: "#000000", bgOpacity: 0.55, position: "bottom" as const };
+      const tStart = Math.max(0, framesToSeconds(tItem.timelineStartFrames, fps));
+      const tEnd = Math.min(Math.max(tStart + 0.1, tStart + itemDurationSeconds(tItem, fps)), totalVideoSec + 0.05);
+      const yExpr =
+        st.position === "top"
+          ? "h*0.10"
+          : st.position === "center"
+          ? "(h-text_h)/2"
+          : "h*0.80-text_h";
+      const safeText = escapeDrawtext(tItem.textContent ?? "");
+      const boxStr = st.bgOpacity > 0.02 ? `:box=1:boxcolor=${st.bgColor}@${st.bgOpacity.toFixed(2)}:boxborderw=16` : "";
+      const scaledFont = Math.max(18, Math.round(st.fontSize * (w / 1080)));
+      dtChain.push(
+        `drawtext=text='${safeText}'${fontOpt}:fontsize=${scaledFont}:fontcolor=${st.color}:borderw=2:bordercolor=black@0.65${boxStr}:x=(w-text_w)/2:y=${yExpr}:enable='between(t,${tStart.toFixed(3)},${tEnd.toFixed(3)})'`,
+      );
+    }
+    filterParts.push(`[vcat]${dtChain.join(",")}[vout]`);
+    videoOutLabel = "[vout]";
+  }
+
+  // 5. Mix optional AUDIO song/music tracks cleanly with [acat] -> [aout]
+  const anyActiveVideoAudio = videoItems.some((it, i) => !(it.mediaKind === "image" || isImagePath(it.storagePath)) && audioPresenceByVideoIndex[i] && (it.volume ?? 1) > 0.005);
+  const asmrEq =
+    opts.enhanceAsmrAudio && anyActiveVideoAudio
+      ? ",highpass=f=45,acompressor=threshold=-20dB:ratio=2.8:attack=4:release=70,treble=g=5:f=6000:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-15:TP=-0.3:LRA=11"
+      : "";
+
+  let audioOutLabel = "[acat]";
+  if (audioItems.length > 0) {
+    const mixInputs: string[] = ["[acat]"];
+    for (let k = 0; k < audioItems.length; k++) {
+      const aItem = audioItems[k]!;
+      const inIdx = videoItems.length + k;
+      const aStartSec = Math.max(0, framesToSeconds(aItem.timelineStartFrames, fps));
+      const aInSec = framesToSeconds(aItem.sourceInFrames, fps);
+      const aOutSec = framesToSeconds(aItem.sourceOutFrames, fps);
+      const spd = Math.max(0.25, Math.min(4.0, aItem.speed ?? 1));
+      const maxRemaining = Math.max(0.1, totalVideoSec - aStartSec);
+      const rawClipDur = Math.max(0.1, (aOutSec - aInSec) / spd);
+      const effectiveDur = aItem.loop ? maxRemaining : Math.min(rawClipDur, maxRemaining);
+
+      const fInSec = Math.min(effectiveDur * 0.45, framesToSeconds(aItem.fadeInFrames ?? 0, fps));
+      const fOutSec = Math.min(effectiveDur * 0.45, framesToSeconds(aItem.fadeOutFrames ?? 0, fps));
+      const aFade: string[] = [];
+      if (fInSec > 0.04) aFade.push(`afade=t=in:st=0:d=${fInSec.toFixed(3)}`);
+      if (fOutSec > 0.04) aFade.push(`afade=t=out:st=${Math.max(0, effectiveDur - fOutSec).toFixed(3)}:d=${fOutSec.toFixed(3)}`);
+
+      const delayMs = Math.round(aStartSec * 1000);
+      const delayFilter = delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : "";
+      const trimStep = aItem.loop
+        ? `atrim=duration=${effectiveDur.toFixed(3)},asetpts=PTS-STARTPTS`
+        : `atrim=start=${aInSec.toFixed(3)}:end=${aOutSec.toFixed(3)},asetpts=PTS-STARTPTS${buildAtempoChain(spd)}`;
+
+      filterParts.push(
+        `[${inIdx}:a]${trimStep},volume=${(aItem.volume ?? 0.85).toFixed(2)}${aFade.length ? "," + aFade.join(",") : ""}${delayFilter},apad=whole_dur=${totalVideoSec.toFixed(3)},aformat=sample_rates=44100:channel_layouts=stereo[bgm${k}]`,
+      );
+      mixInputs.push(`[bgm${k}]`);
+    }
+    filterParts.push(
+      `${mixInputs.join("")}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0${asmrEq},alimiter=limit=0.95[aout]`,
+    );
+    audioOutLabel = "[aout]";
+  } else if (asmrEq) {
+    filterParts.push(`[acat]${asmrEq.slice(1)}[aout]`);
+    audioOutLabel = "[aout]";
+  }
+
+  args.push(
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    videoOutLabel,
+    "-map",
+    audioOutLabel,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "fast",
+    "-crf",
+    "20",
+    "-b:v",
+    opts.videoBitrate ?? "5M",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-b:a",
+    opts.audioBitrate ?? "192k",
+    "-t",
+    totalVideoSec.toFixed(3),
+    "-movflags",
+    "+faststart",
+    "-progress",
+    "pipe:2",
+    opts.outputPath,
+  );
+
+  return { args, totalDurationSeconds: totalVideoSec };
+}
+
+/**
+ * Render a multi-track timeline to MP4 using FFmpeg filter_complex.
  * Validates output with FFprobe after render.
  */
 export async function renderTimeline(
@@ -97,77 +367,24 @@ export async function renderTimeline(
   const bin = findFfmpeg();
   if (!bin) return { success: false, outputPath: "", error: "FFmpeg not found. Install FFmpeg and add it to PATH or set FFMPEG_PATH in .env" };
 
-  const videoTrack = timeline.tracks.find(t => t.type === "VIDEO");
+  const videoTrack = timeline.tracks.find((t) => t.type === "VIDEO");
   if (!videoTrack || videoTrack.items.length === 0) {
     return { success: false, outputPath: "", error: "No video clips in timeline" };
   }
 
   await mkdir(path.dirname(opts.outputPath), { recursive: true });
 
-  const fps = opts.fps ?? timeline.frameRate;
-  const w   = opts.width  ?? timeline.width;
-  const h   = opts.height ?? timeline.height;
+  const audioFlags = await Promise.all(
+    videoTrack.items.map((it) => (isImagePath(it.storagePath) ? Promise.resolve(false) : hasAudioStream(it.storagePath))),
+  );
 
-  // Build concat-demuxer input list
-  const concatLines: string[] = [];
-  for (const item of videoTrack.items) {
-    // If volume is 0 or clip was unselected, skip it from the concatenated master film
-    if (item.volume === 0) continue;
-    const inSec  = framesToSeconds(item.sourceInFrames, fps);
-    const outSec = framesToSeconds(item.sourceOutFrames, fps);
-    const dur    = outSec - inSec;
-    concatLines.push(
-      `file '${item.storagePath.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`,
-      `inpoint ${inSec.toFixed(3)}`,
-      `outpoint ${outSec.toFixed(3)}`,
-      `duration ${dur.toFixed(3)}`,
-    );
-  }
-
-  if (concatLines.length === 0) {
-    return { success: false, outputPath: "", error: "No active clips selected for rendering. Please enable at least one scene/clip in your timeline." };
-  }
-
-  // Write concat file to a temp path beside output
-  const { writeFile, unlink } = await import("node:fs/promises");
-  const concatFile = opts.outputPath + ".concat.txt";
-  await writeFile(concatFile, concatLines.join("\n"), "utf8");
-
-  const activeItems = videoTrack.items.filter((item) => item.volume !== 0);
-  const firstAudioCheck = opts.enhanceAsmrAudio && activeItems[0]
-    ? await hasAudioStream(activeItems[0].storagePath)
-    : false;
-
-  // For ASMR projects with audio tracks, apply crisp close-mic presence EQ + wide quiet-to-snap ASMR dynamic contrast (-15 LUFS / -0.3 dBTP peak)
-  const asmrAudioFilterArgs =
-    opts.enhanceAsmrAudio && firstAudioCheck
-      ? ["-af", "highpass=f=45,acompressor=threshold=-20dB:ratio=2.8:attack=4:release=70,treble=g=5:f=6000:w=1.2,bass=g=2.5:f=110:w=0.8,loudnorm=I=-15:TP=-0.3:LRA=11"]
-      : [];
-
-  // FFmpeg args (never concatenate user strings — always array)
-  const args = [
-    "-y",
-    "-f", "concat", "-safe", "0", "-i", concatFile,
-    "-vf", `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`,
-    "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-    "-b:v", opts.videoBitrate ?? "4M",
-    ...asmrAudioFilterArgs,
-    "-c:a", "aac", "-b:a", opts.audioBitrate ?? "192k",
-    "-movflags", "+faststart",
-    "-progress", "pipe:2",
-    opts.outputPath,
-  ];
-
+  const { args } = buildTimelineFfmpegArgs(timeline, opts, audioFlags);
   const result = await runProcess(bin, args);
 
-  // Clean temp file
-  await unlink(concatFile).catch(() => {});
-
   if (result.code !== 0) {
-    return { success: false, outputPath: opts.outputPath, error: result.stderr.slice(-500) };
+    return { success: false, outputPath: opts.outputPath, error: result.stderr.slice(-600) };
   }
 
-  // Validate output
   const probe = await probeMedia(opts.outputPath);
   if (!probe) return { success: false, outputPath: opts.outputPath, error: "Output validation failed (ffprobe)" };
 

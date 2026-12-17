@@ -50,7 +50,14 @@ export async function exportHandler(job: GenerationJob): Promise<{ ok: true; out
   const outputDir = path.join(projectDir, "exports");
   await mkdir(outputDir, { recursive: true });
 
-  const settings = JSON.parse(exportJob.exportSettings || "{}") as { filename?: string };
+  const settings = JSON.parse(exportJob.exportSettings || "{}") as {
+    filename?: string;
+    width?: number;
+    height?: number;
+    frameRate?: number;
+    videoBitrate?: string;
+    audioBitrate?: string;
+  };
   const filename = settings.filename ?? `export-${Date.now()}.mp4`;
   const outputPath = path.join(outputDir, filename);
 
@@ -63,6 +70,11 @@ export async function exportHandler(job: GenerationJob): Promise<{ ok: true; out
 
   const renderResult = await renderTimeline(parsed.data, {
     outputPath,
+    width: settings.width ?? parsed.data.width,
+    height: settings.height ?? parsed.data.height,
+    fps: settings.frameRate ?? parsed.data.frameRate,
+    videoBitrate: settings.videoBitrate,
+    audioBitrate: settings.audioBitrate,
     enhanceAsmrAudio: isAsmrProject,
   });
 

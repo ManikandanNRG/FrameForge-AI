@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AppShell } from "@/components/nav/AppShell";
 import {
   PenTool,
@@ -17,6 +18,7 @@ import {
   Eye,
   Minus,
   Plus,
+  Scissors,
 } from "lucide-react";
 
 interface SketchMedia {
@@ -1123,14 +1125,24 @@ export default function SketchStudioPage() {
                   {aspect} Output Preview
                 </h2>
                 {activeVideo && (
-                  <a
-                    href={fileUrl(activeVideo.storagePath, activeVideo.id)}
-                    download={activeVideo.filename}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download MP4
-                  </a>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Link
+                      href={`/editor?importPath=${encodeURIComponent(activeVideo.storagePath)}&importTitle=${encodeURIComponent(projects.find((p) => p.id === activeProjectId)?.title || activeVideo.filename)}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition"
+                      title="Open this MP4 in the Video Editor to add songs, speed, text overlays, and export"
+                    >
+                      <Scissors className="h-3.5 w-3.5" />
+                      Send to Video Editor
+                    </Link>
+                    <a
+                      href={fileUrl(activeVideo.storagePath, activeVideo.id)}
+                      download={activeVideo.filename}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download MP4
+                    </a>
+                  </div>
                 )}
               </div>
 
@@ -1231,14 +1243,29 @@ export default function SketchStudioPage() {
                             {hasVid ? "✅ Rendered MP4 Ready" : "⏳ Trace Ready"} · {p.targetRuntime}s
                           </p>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteProject(p.id)}
-                          title="Delete sketch project"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {hasVid && (() => {
+                            const vidMedia = shot?.mediaVersions?.find((m) => m.kind === "VIDEO_CLIP");
+                            if (!vidMedia) return null;
+                            return (
+                              <Link
+                                href={`/editor?importPath=${encodeURIComponent(vidMedia.storagePath)}&importTitle=${encodeURIComponent(p.title)}`}
+                                title="Open in Video Editor & Merge Song"
+                                className="p-1.5 rounded-lg text-cyan-600 hover:text-cyan-700 hover:bg-cyan-50 transition"
+                              >
+                                <Scissors className="h-3.5 w-3.5" />
+                              </Link>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => void deleteProject(p.id)}
+                            title="Delete sketch project"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

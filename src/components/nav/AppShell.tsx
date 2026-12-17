@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
+  Scissors,
 } from "lucide-react";
 import {
   AiDirectorChatDrawer,
@@ -22,6 +23,7 @@ import {
 const navItems = [
   { href: "/projects", label: "Projects", icon: FolderOpen },
   { href: "/sketch-studio", label: "Cinema Sketch", icon: PenTool },
+  { href: "/editor", label: "Video Editor", icon: Scissors },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

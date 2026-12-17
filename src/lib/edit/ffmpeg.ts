@@ -305,9 +305,10 @@ export function buildTimelineFfmpegArgs(
 
       const delayMs = Math.round(aStartSec * 1000);
       const delayFilter = delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : "";
+      const effectiveOutSec = Math.max(aInSec + 0.04, Math.min(aOutSec, aInSec + maxRemaining * spd));
       const trimStep = aItem.loop
         ? `atrim=duration=${effectiveDur.toFixed(3)},asetpts=PTS-STARTPTS`
-        : `atrim=start=${aInSec.toFixed(3)}:end=${aOutSec.toFixed(3)},asetpts=PTS-STARTPTS${buildAtempoChain(spd)}`;
+        : `atrim=start=${aInSec.toFixed(3)}:end=${effectiveOutSec.toFixed(3)},asetpts=PTS-STARTPTS${buildAtempoChain(spd)}`;
 
       filterParts.push(
         `[${inIdx}:a]${trimStep},volume=${(aItem.volume ?? 0.85).toFixed(2)}${aFade.length ? "," + aFade.join(",") : ""}${delayFilter},apad=whole_dur=${totalVideoSec.toFixed(3)},aformat=sample_rates=44100:channel_layouts=stereo[bgm${k}]`,

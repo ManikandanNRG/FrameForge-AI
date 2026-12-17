@@ -34,6 +34,7 @@ export const TimelineItemSchema = z.object({
   contrast:            z.number().min(0.5).max(2).default(1),
   saturation:          z.number().min(0).max(2.5).default(1),
   loop:                z.boolean().default(false),
+  sourceDurationFrames: z.number().int().positive().optional(),
   mediaKind:           z.enum(["video", "image", "audio", "text"]).optional(),
   textContent:         z.string().optional(),
   textStyle:           TextStyleSchema.optional(),

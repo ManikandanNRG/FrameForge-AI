@@ -2,7 +2,7 @@ import { apiHandler } from "@/lib/api/handler";
 import { forbidden, notFound, badRequest } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
-import { emptyTimeline, secondsToFrames } from "@/lib/edit/timeline";
+import { emptyTimeline, secondsToFrames, TimelineItemSchema } from "@/lib/edit/timeline";
 import type { TimelineItem } from "@/lib/edit/timeline";
 import { resolveProjectCreativeProfile } from "@/lib/workflows";
 import { getExportPreflightStatus } from "@/lib/edit/preflight";
@@ -86,41 +86,45 @@ export const POST = apiHandler(async (_req, ctx) => {
     const durationSecs = clip.durationSeconds ?? shot.targetDurationSeconds ?? 5;
     const durationFrames = secondsToFrames(durationSecs, fps);
 
-    videoItems.push({
+    videoItems.push(TimelineItemSchema.parse({
       id: nanoid(),
       mediaId: clip.id,
       storagePath: clip.storagePath,
       timelineStartFrames: cursorFrames,
       sourceInFrames: 0,
       sourceOutFrames: durationFrames,
+      sourceDurationFrames: durationFrames,
       layer: 0,
       transitionIn: null,
       transitionOut: null,
       transitionDurationFrames: 0,
       volume: videoTrackVolume,
+      mediaKind: "video",
       label: `Scene ${scene.sceneNumber} · Shot ${shot.shotNumber}`,
-    });
+    }));
 
     if (allowNarrationTrack && audioClip) {
       const audioDurSecs = audioClip.durationSeconds ?? durationSecs;
       const audioFrames = Math.min(durationFrames, secondsToFrames(audioDurSecs, fps));
-      audioItems.push({
+      audioItems.push(TimelineItemSchema.parse({
         id: nanoid(),
         mediaId: audioClip.id,
         storagePath: audioClip.storagePath,
         timelineStartFrames: cursorFrames,
         sourceInFrames: 0,
         sourceOutFrames: audioFrames,
+        sourceDurationFrames: audioFrames,
         layer: 0,
         transitionIn: null,
         transitionOut: null,
         transitionDurationFrames: 0,
         volume: 1,
+        mediaKind: "audio",
         label:
           audioMode === "HYBRID"
             ? `S${scene.sceneNumber}.${shot.shotNumber} Hybrid VO/Dialogue`
             : `S${scene.sceneNumber}.${shot.shotNumber} Narration VO`,
-      });
+      }));
     }
 
     cursorFrames += durationFrames;

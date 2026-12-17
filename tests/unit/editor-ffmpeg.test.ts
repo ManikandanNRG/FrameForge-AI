@@ -168,4 +168,91 @@ describe("CapCut Multi-Track Editor Schema & FFmpeg Filter Builder", () => {
     expect(fc).toContain("anullsrc=channel_layout=stereo");
     expect(fc).toContain("amix=inputs=2:duration=first");
   });
+
+  it("clamps long unlooped audio tracks to remaining video duration and mixes extra A2 tracks", () => {
+    const tl = emptyTimeline(30, 1080, 1920);
+    tl.tracks[0]!.items.push({
+      id: "v1",
+      mediaId: "mv1",
+      storagePath: "D:/media/sketch.mp4",
+      timelineStartFrames: 0,
+      sourceInFrames: 0,
+      sourceOutFrames: 1500, // 50s
+      layer: 0,
+      transitionIn: null,
+      transitionOut: null,
+      transitionDurationFrames: 0,
+      volume: 0,
+      speed: 1,
+      fitMode: "contain",
+      fadeInFrames: 0,
+      fadeOutFrames: 0,
+      brightness: 0,
+      contrast: 1,
+      saturation: 1,
+      loop: false,
+      mediaKind: "video",
+    });
+    // Long 326s MP3 trimmed from 18s onward on A1
+    tl.tracks[1]!.items.push({
+      id: "a1",
+      mediaId: "ma1",
+      storagePath: "D:/media/long-song.mp3",
+      timelineStartFrames: 0,
+      sourceInFrames: 540, // 18s
+      sourceOutFrames: 9780, // 326s
+      sourceDurationFrames: 9780,
+      layer: 0,
+      transitionIn: null,
+      transitionOut: null,
+      transitionDurationFrames: 0,
+      volume: 0.85,
+      speed: 1,
+      fitMode: "contain",
+      fadeInFrames: 0,
+      fadeOutFrames: 30,
+      brightness: 0,
+      contrast: 1,
+      saturation: 1,
+      loop: false,
+      mediaKind: "audio",
+    });
+    // Extra A2 SFX track dropped at bottom
+    tl.tracks.push({
+      id: "track-audio-2",
+      type: "AUDIO",
+      items: [
+        {
+          id: "a2",
+          mediaId: "ma2",
+          storagePath: "D:/media/sfx.wav",
+          timelineStartFrames: 300, // 10s
+          sourceInFrames: 0,
+          sourceOutFrames: 150, // 5s
+          layer: 0,
+          transitionIn: null,
+          transitionOut: null,
+          transitionDurationFrames: 0,
+          volume: 0.6,
+          speed: 1,
+          fitMode: "contain",
+          fadeInFrames: 0,
+          fadeOutFrames: 0,
+          brightness: 0,
+          contrast: 1,
+          saturation: 1,
+          loop: false,
+          mediaKind: "audio",
+        },
+      ],
+    });
+
+    const parsed = TimelineSchema.parse(tl);
+    const { args, totalDurationSeconds } = buildTimelineFfmpegArgs(parsed, { outputPath: "D:/media/out.mp4" }, [false]);
+    expect(totalDurationSeconds).toBeCloseTo(50.0, 2);
+    const fc = args[args.indexOf("-filter_complex") + 1]!;
+    expect(fc).toContain("atrim=start=18.000:end=68.000"); // 18s + 50s video span!
+    expect(fc).toContain("adelay=10000|10000");
+    expect(fc).toContain("amix=inputs=3:duration=first");
+  });
 });

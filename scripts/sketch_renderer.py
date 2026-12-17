@@ -1240,12 +1240,24 @@ def render_viral_thumbnail(
         )
         # Keep faces & outfits crisp while attenuating flat outer train-window boxes
         hero_fg = anat_env * frame_trim * np.clip(0.42 + 0.58 * subject_map, 0.0, 1.0)
+    elif thumb_style == "hero_color_bloom":
+        # Option 4 maximizes canvas coverage cleanly — keep full hair, ears, flowers, collar & shoulders cleanly framed without edge border bars!
+        anat_env = np.ones((height, width), dtype=np.float32)
+        bottom_fade = np.clip((y0 + th * 0.96 - yy) / max(44.0, th * 0.11), 0.0, 1.0)
+        frame_trim = (
+            np.clip((yy - (y0 + 12.0)) / 18.0, 0.0, 1.0)
+            * np.clip((xx - (x0 + 14.0)) / 22.0, 0.0, 1.0)
+            * np.clip((x0 + tw - 14.0 - xx) / 22.0, 0.0, 1.0)
+        )
+        hero_fg = anat_env * bottom_fade * frame_trim * np.clip(0.76 + 0.24 * subject_map, 0.0, 1.0)
     else:
-        # Tighter Head Crown + Neck + Shoulders foreground envelope (rejects camera pillars & arches cleanly!)
-        head_d = np.hypot((xx - fcx) / max(64.0, tw * 0.205), (yy - (fcy - th * 0.04)) / max(86.0, th * 0.265))
+        # Tighter Head Crown + Neck + Shoulders foreground envelope (rejects camera pillars & arches cleanly; widens for full-subject Hero Bloom!)
+        head_rx = max(64.0, tw * (0.31 if thumb_style == "hero_color_bloom" else 0.205))
+        head_d = np.hypot((xx - fcx) / head_rx, (yy - (fcy - th * 0.02)) / max(86.0, th * 0.285))
         head_env = np.clip((1.08 - head_d) / 0.20, 0.0, 1.0)
         # Torso / folded-arms silhouette below face (broad enough for lower pose B&W outlines, excludes side pillars)
-        shoulder_w = np.where(yy > fcy + th * 0.12, tw * (0.25 + 0.17 * np.clip((yy - (fcy + th * 0.12)) / max(1.0, th * 0.24), 0.0, 1.0)), tw * 0.21)
+        sw_base = 0.31 if thumb_style == "hero_color_bloom" else 0.25
+        shoulder_w = np.where(yy > fcy + th * 0.12, tw * (sw_base + 0.17 * np.clip((yy - (fcy + th * 0.12)) / max(1.0, th * 0.24), 0.0, 1.0)), tw * (sw_base - 0.02))
         torso_d = np.abs(xx - fcx) / np.maximum(56.0, shoulder_w)
         torso_env = np.clip((1.02 - torso_d) / 0.22, 0.0, 1.0) * np.clip((yy - (fcy + th * 0.06)) / 36.0, 0.0, 1.0)
         anat_env = np.maximum(head_env, torso_env)
@@ -1272,13 +1284,38 @@ def render_viral_thumbnail(
     c_fine = np.asarray(gray_pil.filter(ImageFilter.GaussianBlur(radius=0.7)), dtype=np.float32)
     c_broad = np.asarray(gray_pil.filter(ImageFilter.GaussianBlur(radius=2.6)), dtype=np.float32)
     fine_lines = np.clip((c_broad - c_fine - 2.2) / 5.5, 0.0, 1.0)
-    pencil_tone = np.clip((dodge / 255.0) ** 1.55, 0.08, 1.0) * (1.0 - fine_lines * 0.42)
+    if thumb_style == "hero_color_bloom":
+        # Pre-clean paper-tooth micro-speckles cleanly so lines extract only REAL anatomy contours (hair, eyes, mustache, folds), never pixel dots!
+        clean_gray_pil = gray_pil.filter(ImageFilter.MedianFilter(size=5))
+        clean_gray_arr = np.asarray(clean_gray_pil, dtype=np.float32)
+        cf_lo = np.asarray(clean_gray_pil.filter(ImageFilter.GaussianBlur(radius=0.8)), dtype=np.float32)
+        cf_hi = np.asarray(clean_gray_pil.filter(ImageFilter.GaussianBlur(radius=3.0)), dtype=np.float32)
+        clean_lines = np.clip((cf_hi - cf_lo - 3.8) / 7.5, 0.0, 1.0)
+
+        # Clean artistic S-curve: deep crisp darks (hair/mustache/lashes <95), bright ivory-paper midtones/highlights (>155 -> near-paper)
+        g_norm = np.clip((clean_gray_arr - 14.0) / 224.0, 0.0, 1.0)
+        # Push skin/shirt lights cleanly upward while keeping shadows deep charcoal!
+        tonal_curve = np.where(
+            g_norm < 0.42,
+            np.power(np.maximum(0.0, g_norm / 0.42), 1.15) * 0.36,
+            0.36 + np.power(np.maximum(0.0, (g_norm - 0.42) / 0.58), 0.58) * 0.64,
+        )
+        pencil_body = np.clip(tonal_curve, 0.06, 1.0)
+        # Crisp ~42-deg diagonal graphite pencil strokes strictly in medium shadow regions (clean light cheeks & shoulder!)
+        hatch_stroke = np.sin((xx * 0.74 + yy * 0.67) * 1.12) * 0.026
+        mid_weight = np.clip(1.0 - np.abs(pencil_body - 0.56) * 2.2, 0.0, 1.0)
+        pencil_tone = np.clip(pencil_body * (1.0 - clean_lines * 0.52) + hatch_stroke * mid_weight, 0.05, 1.0)
+        # Preserve clean fine_lines for mild lower contour outlines too
+        fine_lines = clean_lines
+    else:
+        pencil_tone = np.clip((dodge / 255.0) ** 1.55, 0.08, 1.0) * (1.0 - fine_lines * 0.42)
 
     # Diagonal paper-pencil hatching grain
     rng = np.random.default_rng(19)
     hatch_noise = rng.normal(0.0, 1.0, (height, width)).astype(np.float32)
-    hatch_diag = (np.sin((xx * 0.75 - yy * 0.66) * 0.95) * 0.025 + hatch_noise * 0.018)
-    pencil_tone = np.clip(pencil_tone + hatch_diag * (1.0 - pencil_tone * 0.5), 0.06, 1.0)
+    if thumb_style != "hero_color_bloom":
+        hatch_diag = (np.sin((xx * 0.75 - yy * 0.66) * 0.95) * 0.025 + hatch_noise * 0.018)
+        pencil_tone = np.clip(pencil_tone + hatch_diag * (1.0 - pencil_tone * 0.5), 0.06, 1.0)
 
     if is_dark:
         chalk_ink = np.clip((1.0 - pencil_tone) * 235.0, 0.0, 245.0)[:, :, None]
@@ -1288,17 +1325,26 @@ def render_viral_thumbnail(
         graphite_sketch_f = board_f * (1.0 - hero_fg[:, :, None]) + graphite_rgb * hero_fg[:, :, None]
 
     # 3. Stylize Color Patch -> Painterly Colored-Pencil / Brush Art (NEVER smooth camera skin!)
-    painterly_pil = c_pil_rgb.filter(ImageFilter.MedianFilter(size=5))
-    p_arr = np.asarray(painterly_pil, dtype=np.float32)
-    # Boost warm artist pigment vibrancy + colored-pencil stroke texture
-    p_mean = p_arr.mean(axis=2, keepdims=True)
-    p_vivid = np.clip(p_mean + (p_arr - p_mean) * 1.32, 0, 255)
-    p_vivid = np.clip((p_vivid - 128.0) * 1.06 + 128.0, 0, 255)
-    pencil_grain = (np.sin((xx * 0.72 - yy * 0.69) * 1.1) * 9.0 + hatch_noise * 8.0)[:, :, None]
-    p_textured = np.clip(p_vivid + pencil_grain, 0, 255)
-    # Multiply charcoal sketch contours back cleanly OVER painted color so hand-drawn line art shows through!
-    contour_mul = np.clip((dodge / 255.0) ** 0.55, 0.25, 1.0)[:, :, None] * (1.0 - fine_lines[:, :, None] * 0.38)
-    painted_color_f = p_textured * contour_mul
+    if thumb_style == "hero_color_bloom":
+        smooth_med = np.asarray(c_pil_rgb.filter(ImageFilter.MedianFilter(size=5)), dtype=np.float32)
+        p_arr = smooth_med * 0.68 + c_arr_f * 0.32
+        p_mean = p_arr.mean(axis=2, keepdims=True)
+        p_vivid = np.clip(p_mean + (p_arr - p_mean) * 1.28, 0, 255)
+        # Silky 42-deg colored-pencil strokes with ZERO pixel dot speckle
+        cp_hatch = (np.sin((xx * 0.74 + yy * 0.67) * 1.18) * 5.2)[:, :, None]
+        p_textured = np.clip(p_vivid + cp_hatch * mid_weight[:, :, None], 0, 255)
+        contour_mul = np.clip((1.0 - fine_lines[:, :, None] * 0.35), 0.38, 1.0)
+        painted_color_f = p_textured * contour_mul
+    else:
+        painterly_pil = c_pil_rgb.filter(ImageFilter.MedianFilter(size=5))
+        p_arr = np.asarray(painterly_pil, dtype=np.float32)
+        p_mean = p_arr.mean(axis=2, keepdims=True)
+        p_vivid = np.clip(p_mean + (p_arr - p_mean) * 1.32, 0, 255)
+        p_vivid = np.clip((p_vivid - 128.0) * 1.06 + 128.0, 0, 255)
+        pencil_grain = (np.sin((xx * 0.72 - yy * 0.69) * 1.1) * 9.0 + hatch_noise * 8.0)[:, :, None]
+        p_textured = np.clip(p_vivid + pencil_grain, 0, 255)
+        contour_mul = np.clip((dodge / 255.0) ** 0.55, 0.25, 1.0)[:, :, None] * (1.0 - fine_lines[:, :, None] * 0.38)
+        painted_color_f = p_textured * contour_mul
     # Mask colored artwork strictly to hero foreground (clean cream paper behind head!)
     painted_hero_f = board_f * (1.0 - hero_fg[:, :, None]) + painted_color_f * hero_fg[:, :, None]
 
@@ -1337,6 +1383,13 @@ def render_viral_thumbnail(
         bot_mild = np.clip((y0 + th * 0.90 - yy) / max(24.0, th * 0.10), 0.0, 1.0)
         shaded_mask = np.clip(np.maximum(part1_left, part2_right) * bot_mild, 0.0, 1.0)
         contour_only = bw_contour * np.clip(anat_env * frame_trim, 0.0, 1.0)
+    elif thumb_style == "hero_color_bloom":
+        # Keep rich tonal graphite shading across left hero hair/face/shirt & upper right torso, softly dissolving ONLY near bottom edge (~86%)
+        y_cut = (y0 + th * 0.86) - (xx - fcx) * 0.08 + bristle_field * max(20.0, th * 0.025)
+        fade_span = max(48.0, th * 0.075)
+        shaded_mask = np.clip((y_cut + fade_span - yy) / (fade_span * 1.85), 0.0, 1.0)
+        lower_reach = np.clip((y0 + th * 0.99 - yy) / max(32.0, th * 0.07), 0.0, 1.0)
+        contour_only = bw_contour * np.clip(frame_trim * lower_reach, 0.0, 1.0)
     else:
         # Cut shading right across neck / upper collar so face & eyes stay rich (Part 2) while lower body reads as Mild Pencil (Part 3)
         y_cut_anchor = min(float(y0 + th * 0.54), float(fcy + th * 0.145))
@@ -1354,9 +1407,11 @@ def render_viral_thumbnail(
 
     wip_sketch_f = sparse_outline_f * (1.0 - shaded_mask[:, :, None]) + graphite_sketch_f * shaded_mask[:, :, None]
 
-    def finalize_thumbnail(color_mask: np.ndarray, nib_x: float, nib_y: float, add_ear_flare: bool = False) -> Image.Image:
+    def finalize_thumbnail(color_mask: np.ndarray, nib_x: float, nib_y: float, add_ear_flare: bool = False, clamp_to_shaded: bool = True) -> Image.Image:
         # Never allow background bokeh or lower undrawn region into color swatch — keep only drawn hero focal region!
-        cm = np.clip(color_mask, 0.0, 1.0) * shaded_mask
+        cm = np.clip(color_mask, 0.0, 1.0)
+        if clamp_to_shaded:
+            cm = cm * shaded_mask
         if not is_three_panel:
             cm = cm * np.clip(hero_fg * 1.15, 0.0, 1.0)
         cm3 = cm[:, :, None]
@@ -1374,6 +1429,56 @@ def render_viral_thumbnail(
                 dr.line([(ox, oy + 45), (ox + 55, oy - 35)], fill=col, width=10)
 
         return draw_pointer_tool(pil, nib_x, nib_y, pointer, width, height, surface)
+
+    if thumb_style == "hero_color_bloom":
+        # Option 4: Full right-side focal hero face + neck/collarbone colored-pencil hatch bloom while left side/partner stays 100% B&W graphite, nib poised on lower neck seam!
+        if dual_peaks is not None:
+            lx_n, vx_n, rx_n = dual_peaks
+            cx_split = x0 + tw * ((lx_n + rx_n) * 0.50)
+            y_neck = y0 + th * 0.63 - (xx - cx_split) * 0.25 + bristle_field * max(20.0, tw * 0.04)
+            right_bloom = np.clip((xx - (cx_split - tw * 0.04) + bristle_field * max(18.0, tw * 0.03)) / max(22.0, tw * 0.04), 0.0, 1.0)
+            neck_cut = np.clip((y_neck - yy) / max(24.0, th * 0.04), 0.0, 1.0)
+            seam_diag = (yy - (y0 + th * 0.69)) - (xx - (x0 + tw * 0.58)) * 0.55
+            sari_streak = np.clip(1.0 - np.abs(seam_diag) / max(22.0, th * 0.045), 0.0, 1.0) * np.clip((xx - (cx_split + tw * 0.04)) / 24.0, 0.0, 1.0)
+            color_mask = np.clip(np.maximum(right_bloom * neck_cut, sari_streak), 0.0, 1.0)
+            # Keep Left partner rich B&W graphite + lower shoulder Mild Pencil
+            shaded_mask = np.clip((y0 + th * 0.72 - yy) / max(36.0, th * 0.08), 0.0, 1.0)
+            wip_sketch_f = sparse_outline_f * (1.0 - shaded_mask[:, :, None]) + graphite_sketch_f * shaded_mask[:, :, None]
+            nib_x = min(float(x0 + tw - 25), float(x0 + tw * 0.66))
+            nib_y = min(float(y0 + th - 25), float(y0 + th * 0.62))
+            finalize_thumbnail(color_mask, nib_x, nib_y, add_ear_flare=False, clamp_to_shaded=False).save(output_path, format="PNG")
+            return
+        if is_three_panel:
+            mid_y0 = y0 + th * 0.28
+            mid_y1 = y0 + th * 0.68
+            in_mid = np.clip((yy - mid_y0) / 22.0, 0.0, 1.0) * np.clip((mid_y1 - yy) / 22.0, 0.0, 1.0)
+            cx_split = x0 + tw * 0.48
+            right_bloom = np.clip((xx - cx_split + bristle_field * max(20.0, tw * 0.045)) / max(24.0, tw * 0.045), 0.0, 1.0)
+            color_mask = in_mid * right_bloom
+            nib_x, nib_y = x0 + tw * 0.66, y0 + th * 0.60
+            finalize_thumbnail(color_mask, nib_x, nib_y, clamp_to_shaded=False).save(output_path, format="PNG")
+            return
+        # Single/couple focal frame: keep left hero/side 100% rich tonal B&W graphite, bloom full right face/jewelry/neck cleanly down to throat diagonal seam + crimson garment hatch streak
+        cx_split = max(float(x0 + tw * 0.525), float(fcx + tw * 0.075)) - (yy - fcy) * 0.025
+        right_half = np.clip((xx - cx_split + bristle_field * max(12.0, tw * 0.022)) / max(16.0, tw * 0.026), 0.0, 1.0)
+        # Keep neck hatch seam angled cleanly right across throat/clavicle without bleeding orange onto bare left shoulder
+        y_neck = y0 + th * 0.59 + (xx - (x0 + tw * 0.65)) * 0.35 + bristle_field * max(18.0, tw * 0.032)
+        neck_cut = np.clip((y_neck - yy) / max(18.0, th * 0.030), 0.0, 1.0)
+        shoulder_guard = np.clip((xx - (x0 + tw * 0.58) - (yy - y0 - th * 0.54) * 0.45) / 22.0, 0.0, 1.0)
+        head_area = np.clip((y0 + th * 0.52 - yy) / 24.0, 0.0, 1.0)
+        upper_bloom = right_half * neck_cut * np.maximum(head_area, shoulder_guard)
+        # Bold angled crimson/accent hatch streak strictly along lower-right sari fold below plotter carriage
+        sari_diag = (yy - (y0 + th * 0.73)) + (xx - (x0 + tw * 0.78)) * 0.62
+        sari_streak = (
+            np.clip(1.0 - np.abs(sari_diag) / max(24.0, th * 0.045), 0.0, 1.0)
+            * np.clip((xx - (x0 + tw * 0.56) + bristle_field * 26.0) / 24.0, 0.0, 1.0)
+            * np.clip((yy - (y0 + th * 0.65)) / 18.0, 0.0, 1.0)
+        )
+        color_mask = np.clip(np.maximum(upper_bloom, sari_streak), 0.0, 1.0)
+        nib_x = min(float(x0 + tw - 25), float(x0 + tw * 0.67))
+        nib_y = min(float(y0 + th - 25), float(y0 + th * 0.58))
+        finalize_thumbnail(color_mask, nib_x, nib_y, add_ear_flare=False, clamp_to_shaded=False).save(output_path, format="PNG")
+        return
 
     if dual_peaks is not None:
         # Two-person 3-Part Layout: Part 1 Left Color Painting | Part 3 Center Mild Pencil | Part 2 Right Solid Pencil
@@ -1557,8 +1662,13 @@ def render_sketch_video(
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
 
+    thumb_fit_mode = fit_mode
+    if thumbnail_only and thumb_style == "hero_color_bloom" and fit_mode != "cover":
+        # Fill maximum vertical & horizontal area cleanly for Option 4 thumbnails without leaving huge empty top/bottom bands
+        thumb_fit_mode = "cover"
+
     board_arr, full_ink_mask, ink_arr, color_arr, subject_map, bbox, is_dark_board = load_fitted_layers(
-        input_path=input_path, width=width, height=height, fit_mode=fit_mode, surface=surface, pen_hold=pen_hold,
+        input_path=input_path, width=width, height=height, fit_mode=thumb_fit_mode, surface=surface, pen_hold=pen_hold,
     )
     if thumbnail_only:
         num_bands_thumb = detect_num_bands(full_ink_mask, bbox, aspect)
@@ -1568,7 +1678,7 @@ def render_sketch_video(
                 input_path=input_path,
                 width=width,
                 height=height,
-                fit_mode=fit_mode,
+                fit_mode=thumb_fit_mode,
                 surface=surface,
                 pen_hold=pen_hold,
                 raw_override=hero_crop,
@@ -1866,7 +1976,7 @@ def main() -> None:
     parser.add_argument("--audio-style", choices=["plotter", "marker", "chalk", "mute"], default=None)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--thumbnail-only", action="store_true")
-    parser.add_argument("--thumb-style", choices=["eyes_wip", "diagonal_split", "color_spotlight"], default="eyes_wip")
+    parser.add_argument("--thumb-style", choices=["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"], default="eyes_wip")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
 

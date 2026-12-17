@@ -52,7 +52,7 @@ interface SketchProject {
 }
 
 interface ThumbnailPromptItem {
-  id: "eyes_wip" | "diagonal_split" | "color_spotlight";
+  id: "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom";
   label: string;
   hookAngle: string;
   prompt: string;
@@ -175,7 +175,7 @@ export default function SketchStudioPage() {
   const [panelLayout, setPanelLayout] = useState<"single_scene" | "portrait" | "3panel">("single_scene");
   const [artStyle, setArtStyle] = useState<"color_pencil" | "graphite" | "anime_ink" | "photo_to_sketch">("color_pencil");
   const [promptPack, setPromptPack] = useState<PromptPack | null>(null);
-  const [activeThumbPromptTab, setActiveThumbPromptTab] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight">("eyes_wip");
+  const [activeThumbPromptTab, setActiveThumbPromptTab] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom">("eyes_wip");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // SpeedPaint & WhiteboardAnimation Controls
@@ -183,7 +183,7 @@ export default function SketchStudioPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [traceSheetPath, setTraceSheetPath] = useState<string | null>(null);
-  const [thumbStyle, setThumbStyle] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight">("eyes_wip");
+  const [thumbStyle, setThumbStyle] = useState<"eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom">("eyes_wip");
   const [generatedThumb, setGeneratedThumb] = useState<{ path: string; filename: string } | null>(null);
   const [thumbLoading, setThumbLoading] = useState(false);
   const [pointer, setPointer] = useState<PointerVariant>("plotter");
@@ -686,7 +686,13 @@ export default function SketchStudioPage() {
                                   : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
                               }`}
                             >
-                              {tp.id === "eyes_wip" ? "Eyes WIP" : tp.id === "diagonal_split" ? "45° Split" : "Color Pop"}
+                              {tp.id === "eyes_wip"
+                                ? "1. Eyes WIP"
+                                : tp.id === "diagonal_split"
+                                ? "2. 45° Split"
+                                : tp.id === "color_spotlight"
+                                ? "3. Color Pop"
+                                : "4. Hero Bloom"}
                             </button>
                           ))}
                         </div>
@@ -1052,9 +1058,10 @@ export default function SketchStudioPage() {
                   </span>
                   {(
                     [
-                      { id: "eyes_wip", label: "👁️ Eyes WIP" },
-                      { id: "diagonal_split", label: "⚡ 45° Diagonal" },
-                      { id: "color_spotlight", label: "🎯 Color Pop" },
+                      { id: "eyes_wip", label: "👁️ 1. Eyes WIP" },
+                      { id: "diagonal_split", label: "⚡ 2. 45° Diagonal" },
+                      { id: "color_spotlight", label: "🎯 3. Color Pop" },
+                      { id: "hero_color_bloom", label: "🌺 4. Hero Bloom" },
                     ] as const
                   ).map((ts) => (
                     <button

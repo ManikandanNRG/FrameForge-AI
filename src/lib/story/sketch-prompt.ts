@@ -1,6 +1,6 @@
 export type SketchPromptLayout = "single_scene" | "portrait" | "3panel";
 export type SketchPromptArtStyle = "color_pencil" | "graphite" | "anime_ink" | "photo_to_sketch";
-export type SketchThumbnailOption = "eyes_wip" | "diagonal_split" | "color_spotlight";
+export type SketchThumbnailOption = "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom";
 
 export interface ThumbnailPromptItem {
   id: SketchThumbnailOption;
@@ -117,6 +117,12 @@ export function buildCinemaSketchPromptPack(params: {
           ? "keep TOP and BOTTOM panels as light unfinished monochrome pencil outlines, and paint ONLY a partial ~45% hand-brushed watercolor & colored-pencil swath over the hero couple inside the CENTER panel"
           : "draw the entire portrait as a crisp monochrome graphite pencil sketch and paint ONLY one focused ~30% streaky brush color splash over one eye and upper cheek"
       } with visible pencil crosshatching underneath. Place ${toolDesc} at the edge of the paint stroke. Strictly ZERO camera look, ZERO background walls, ZERO text overlays.`,
+    },
+    {
+      id: "hero_color_bloom",
+      label: "4. Hero Half-Subject Color Bloom & Neck/Drapery Seam",
+      hookAngle: "Compared to Options 1-3's small eye splash: keeps the left figure/side 100% monochrome B&W graphite while blooming the entire focal right face, jewelry, neck, and bold lower garment streak in textured colored-pencil hatch with the nib working at the neck seam.",
+      prompt: `Create an iconic ${aspectLabel} hand-drawn artist WIP thumbnail of "${subject}" (${focus}) strictly ${surfaceClause} with ZERO photographic background (spotless blank cream sketchbook paper framing the composition, softly dissolving into faint loose pencil strokes at the bottom): keep the LEFT character / left half 100% pure black-and-white fine graphite pencil shading (crisp hair waves, closed/expressive eyes, clothing folds), while bringing the ENTIRE FOCAL RIGHT SUBJECT (full face, eyes, bindis, vibrant cheeks, lips, gold jewelry, hair flowers, and down onto the throat) to life in warm textured diagonal colored-pencil hatching with visible pencil contours underneath; stop the color abruptly along a jagged diagonal raw-paper hatch gap at the lower neck & shoulder, adding a bold contrasting diagonal crimson/accent colored-pencil streak along the top drapery fold while leaving the foreground arm/shoulder as light unshaded pencil linework. Position ${toolDesc} poised right on the throat/clavicle transition seam actively laying down a fresh pigment stroke. Strictly ZERO photo look, ZERO full-frame coloring, ZERO background clutter, ZERO text overlays.`,
     },
   ];
 

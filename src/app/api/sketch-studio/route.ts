@@ -41,7 +41,7 @@ const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
 const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
 const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
-const VALID_THUMB_STYLES = new Set<SketchThumbnailStyle>(["eyes_wip", "diagonal_split", "color_spotlight"]);
+const VALID_THUMB_STYLES = new Set<SketchThumbnailStyle>(["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"]);
 
 function toDbAspectRatio(aspect: SketchAspectRatio) {
   if (aspect === "16:9") return "LANDSCAPE_16_9" as const;

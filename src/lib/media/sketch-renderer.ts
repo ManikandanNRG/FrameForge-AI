@@ -21,7 +21,7 @@ export type SketchDrawMode = "lines_color" | "lines_only";
 export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
 export type SketchPenHold = "light" | "medium" | "strong";
 export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute";
-export type SketchThumbnailStyle = "eyes_wip" | "diagonal_split" | "color_spotlight";
+export type SketchThumbnailStyle = "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom";
 
 export const SKETCH_ASPECT_DIMENSIONS: Record<SketchAspectRatio, { width: number; height: number }> = {
   "9:16": { width: 1080, height: 1920 },

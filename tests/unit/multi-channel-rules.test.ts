@@ -211,11 +211,12 @@ describe("Multi-Channel Rulebooks & Project Creation Inheritance", () => {
     expect(photoTransform.imagePrompt).toContain("Convert the image I attach");
     expect(photoTransform.imagePrompt).toContain("widescreen 16:9");
     expect(photoTransform.imagePrompt).toContain("dark-slate chalkboard");
-    expect(photoTransform.thumbnailPrompts).toHaveLength(3);
+    expect(photoTransform.thumbnailPrompts).toHaveLength(4);
     expect(photoTransform.thumbnailPrompts.map((t) => t.id)).toEqual([
       "eyes_wip",
       "diagonal_split",
       "color_spotlight",
+      "hero_color_bloom",
     ]);
     expect(photoTransform.thumbnailPrompts[0].prompt).toContain("pen plotter carriage");
   });

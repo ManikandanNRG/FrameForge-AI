@@ -156,7 +156,6 @@ export function buildTimelineFfmpegArgs(
   const textTracks = timeline.tracks.filter((t) => t.type === "TEXT");
 
   const videoItems = videoTrack?.items ?? [];
-  const audioItems = audioTracks.flatMap((t) => t.items).filter((a) => Boolean(a.storagePath) && (a.volume ?? 1) > 0);
   const textItems = textTracks.flatMap((t) => t.items).filter((t) => Boolean(t.textContent?.trim()));
 
   const fps = opts.fps ?? timeline.frameRate;
@@ -182,6 +181,9 @@ export function buildTimelineFfmpegArgs(
   }
 
   const totalVideoSec = clipDurations.reduce((sum, d) => sum + d, 0);
+  const audioItems = audioTracks
+    .flatMap((t) => t.items)
+    .filter((a) => Boolean(a.storagePath) && (a.volume ?? 1) > 0 && framesToSeconds(a.timelineStartFrames, fps) < totalVideoSec - 0.02);
 
   // 2. Add audio track inputs (songs / BGM / voiceover)
   for (const aItem of audioItems) {

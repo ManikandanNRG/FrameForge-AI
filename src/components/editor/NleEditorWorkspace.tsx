@@ -201,6 +201,9 @@ export function NleEditorWorkspace({
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const timelineSectionRef = useRef<HTMLElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const trackLaneRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const newAudioTrackLaneRef = useRef<HTMLDivElement | null>(null);
+  const dragHoverTrackRef = useRef<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrubbingRef = useRef(false);
   const dragTrimRef = useRef<DragTrimState | null>(null);
@@ -214,6 +217,11 @@ export function NleEditorWorkspace({
   const videoClips = useMemo(() => videoTrack?.items || [], [videoTrack]);
   const audioTracks = useMemo(() => tracks.filter((t) => t.type === "AUDIO"), [tracks]);
   const textTracks = useMemo(() => tracks.filter((t) => t.type === "TEXT"), [tracks]);
+  // Display Video -> Text -> Audio tracks grouped together above the bottom "+ New Audio Track" drop zone
+  const orderedTracks = useMemo(
+    () => [...tracks.filter((t) => t.type === "VIDEO"), ...tracks.filter((t) => t.type === "TEXT"), ...tracks.filter((t) => t.type === "AUDIO")],
+    [tracks],
+  );
   const allAudioClips = useMemo(() => audioTracks.flatMap((t) => t.items), [audioTracks]);
   const allTextClips = useMemo(() => textTracks.flatMap((t) => t.items), [textTracks]);
 
@@ -765,7 +773,7 @@ export function NleEditorWorkspace({
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePlay, selectedItem, handleUndo, handleRedo, handleSplitAtPlayhead, handleTrimEdgeAtPlayhead, handleDeleteItem]);
 
-  // Global pointer drag listeners (scrubber + direct clip edge-trim & horizontal drag)
+  // Global pointer drag listeners (scrubber + direct clip edge-trim + 2D horizontal/vertical multi-track drag)
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       if (scrubbingRef.current && rulerRef.current) {
@@ -781,6 +789,28 @@ export function NleEditorWorkspace({
       const deltaTimelineFrames = Math.round(deltaSec * fps);
       const deltaSourceFrames = Math.round(deltaSec * fps * d.speed);
 
+      // Detect vertical target track when dragging an AUDIO clip between tracks (A1 <-> A2 <-> New Track at bottom)
+      if (d.mode === "move" && d.trackType === "AUDIO") {
+        let hoverId: string | null = null;
+        for (const tr of curTl.tracks) {
+          if (tr.type !== "AUDIO") continue;
+          const r = trackLaneRefs.current[tr.id]?.getBoundingClientRect();
+          if (r && e.clientY >= r.top && e.clientY <= r.bottom) {
+            hoverId = tr.id;
+            break;
+          }
+        }
+        if (!hoverId) {
+          const nr = newAudioTrackLaneRef.current?.getBoundingClientRect();
+          if (nr && e.clientY >= nr.top) {
+            hoverId = "__NEW_AUDIO_TRACK__";
+          }
+        }
+        dragHoverTrackRef.current = hoverId;
+        setDropHighlightTarget(hoverId && hoverId !== d.trackId ? hoverId : null);
+      }
+
+      const snapToleranceSec = clamp(14 / pixelsPerSecond, 0.2, 6);
       const nextTracks = curTl.tracks.map((tr) => {
         if (tr.id !== d.trackId) return tr;
         const mapped = tr.items.map((it) => {
@@ -788,12 +818,12 @@ export function NleEditorWorkspace({
           const minSpanFrames = Math.max(Math.round(fps * 0.25), 5);
           if (d.mode === "move") {
             let newStart = Math.max(0, d.origTimelineStartFrames + deltaTimelineFrames);
-            const snapZero = Math.abs(newStart) < secondsToFrames(0.25, fps);
+            const snapZeroFrames = secondsToFrames(snapToleranceSec, fps);
             const playheadFrames = secondsToFrames(currentTime, fps);
             const vidEndFrames = secondsToFrames(totalVideoSeconds, fps);
-            if (snapZero) newStart = 0;
-            else if (Math.abs(newStart - playheadFrames) < secondsToFrames(0.2, fps)) newStart = playheadFrames;
-            else if (Math.abs(newStart - vidEndFrames) < secondsToFrames(0.2, fps)) newStart = vidEndFrames;
+            if (newStart <= snapZeroFrames) newStart = 0;
+            else if (Math.abs(newStart - playheadFrames) <= snapZeroFrames * 0.65) newStart = playheadFrames;
+            else if (vidEndFrames > 0 && Math.abs(newStart - vidEndFrames) <= snapZeroFrames * 0.65) newStart = vidEndFrames;
             return { ...it, timelineStartFrames: newStart };
           }
           if (d.mode === "trim-left") {
@@ -810,7 +840,6 @@ export function NleEditorWorkspace({
               timelineStartFrames: tr.type === "VIDEO" ? it.timelineStartFrames : Math.max(0, d.origTimelineStartFrames + tlDelta),
             };
           }
-          // trim-right
           const newSourceOut = clamp(
             d.origSourceOutFrames + deltaSourceFrames,
             d.origSourceInFrames + minSpanFrames,
@@ -829,9 +858,39 @@ export function NleEditorWorkspace({
 
     const onPointerUp = () => {
       if (scrubbingRef.current) scrubbingRef.current = false;
-      if (dragTrimRef.current && timelineRef.current) {
+      const d = dragTrimRef.current;
+      const curTl = timelineRef.current;
+      const hoverTarget = dragHoverTrackRef.current;
+      dragHoverTrackRef.current = null;
+      setDropHighlightTarget(null);
+
+      if (d && curTl) {
         dragTrimRef.current = null;
-        persistTimeline(timelineRef.current, true, false);
+        if (d.mode === "move" && d.trackType === "AUDIO" && hoverTarget && hoverTarget !== d.trackId) {
+          const srcTrack = curTl.tracks.find((t) => t.id === d.trackId);
+          const movedClip = srcTrack?.items.find((i) => i.id === d.itemId);
+          if (movedClip) {
+            if (hoverTarget === "__NEW_AUDIO_TRACK__") {
+              const newTrackId = makeId("track-audio");
+              const nextTracks = curTl.tracks
+                .map((t) => (t.id === d.trackId ? { ...t, items: t.items.filter((i) => i.id !== d.itemId) } : t))
+                .concat({ id: newTrackId, type: "AUDIO", items: [movedClip] });
+              persistTimeline({ ...curTl, tracks: nextTracks }, true);
+              setSelectedItem({ trackId: newTrackId, trackType: "AUDIO", id: movedClip.id });
+              setSuccessMsg(`Moved "${movedClip.label || "Audio"}" onto new audio track at bottom!`);
+              return;
+            }
+            const nextTracks = curTl.tracks.map((t) => {
+              if (t.id === d.trackId) return { ...t, items: t.items.filter((i) => i.id !== d.itemId) };
+              if (t.id === hoverTarget) return { ...t, items: [...t.items, movedClip] };
+              return t;
+            });
+            persistTimeline({ ...curTl, tracks: nextTracks }, true);
+            setSelectedItem({ trackId: hoverTarget, trackType: "AUDIO", id: movedClip.id });
+            return;
+          }
+        }
+        persistTimeline(curTl, true, false);
       }
     };
 
@@ -1113,6 +1172,23 @@ export function NleEditorWorkspace({
     setSuccessMsg(`Trimmed song to match video end (${totalVideoSeconds.toFixed(1)}s).`);
   }
 
+  function moveAudioClipToNewTrack(sourceTrackId: string, item: TimelineItem, startAtZero = true) {
+    if (!timeline) return;
+    const nextStart = startAtZero ? 0 : item.timelineStartFrames;
+    const moved: TimelineItem = { ...item, timelineStartFrames: nextStart };
+    const newTrackId = makeId("track-audio");
+    const nextTracks = timeline.tracks
+      .map((t) => (t.id === sourceTrackId ? { ...t, items: t.items.filter((i) => i.id !== item.id) } : t))
+      .concat({ id: newTrackId, type: "AUDIO", items: [moved] });
+    persistTimeline({ ...timeline, tracks: nextTracks }, true);
+    setSelectedItem({ trackId: newTrackId, trackType: "AUDIO", id: moved.id });
+    setSuccessMsg(
+      startAtZero
+        ? `Moved "${item.label || "Audio"}" onto Track A${audioTracks.length + 1} starting at 0.0s!`
+        : `Moved "${item.label || "Audio"}" onto Track A${audioTracks.length + 1}!`,
+    );
+  }
+
   function handleMoveVideoClip(dir: -1 | 1) {
     if (!timeline || !selectedItem || selectedItem.trackType !== "VIDEO" || !videoTrack) return;
     const idx = videoClips.findIndex((i) => i.id === selectedItem.id);
@@ -1386,6 +1462,13 @@ export function NleEditorWorkspace({
               ref={(el) => { audioRefs.current[tr.id] = el; }}
               src={mediaUrl(clip.storagePath)}
               preload="auto"
+              onLoadedMetadata={(e) => {
+                const aud = e.currentTarget;
+                const startSec = clip.timelineStartFrames / fps;
+                const spd = clamp(clip.speed ?? 1, 0.25, 4);
+                const rel = Math.max(0, currentTime - startSec);
+                aud.currentTime = clip.sourceInFrames / fps + rel * spd;
+              }}
             />
           );
         })}
@@ -1873,6 +1956,28 @@ export function NleEditorWorkspace({
                   </button>
                 )}
 
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateItem(selectedItem!.trackId, "AUDIO", inspectorClip.id, { timelineStartFrames: 0 });
+                      setSuccessMsg(`Moved "${inspectorClip.label || "Audio"}" to 0.0s.`);
+                    }}
+                    className="py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[10px] font-bold text-cyan-200"
+                    title="Snap clip start to 0.0s (timeline start)"
+                  >
+                    ⏮ Start at 0s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveAudioClipToNewTrack(selectedItem!.trackId, inspectorClip, true)}
+                    className="py-1.5 rounded bg-purple-900/50 hover:bg-purple-800 border border-purple-700 text-[10px] font-bold text-purple-200"
+                    title="Move down to a new audio track starting at 0s"
+                  >
+                    ⬇ New Track @ 0s
+                  </button>
+                </div>
+
                 <div>
                   <label className="block text-[10px] text-zinc-400 uppercase mb-1">
                     Song Volume ({Math.round((inspectorClip.volume ?? 0.85) * 100)}%)
@@ -2237,10 +2342,10 @@ export function NleEditorWorkspace({
           </aside>
         </div>
 
-        {/* BOTTOM: CapCut Multi-Track Timeline (V1, A1, A2+, T1) */}
+        {/* BOTTOM: CapCut Multi-Track Timeline (V1, T1, A1, A2+ grouped at bottom) */}
         <section
           ref={timelineSectionRef}
-          className="h-64 bg-[#121318] border-t border-zinc-800 flex flex-col shrink-0"
+          className="h-72 bg-[#121318] border-t border-zinc-800 flex flex-col shrink-0"
         >
           {/* CapCut Edit Action Toolbar */}
           <div className="h-9 bg-[#17181f] border-b border-zinc-800 px-3 flex items-center justify-between text-xs shrink-0 gap-2">
@@ -2300,18 +2405,42 @@ export function NleEditorWorkspace({
                 <Trash2 className="h-3 w-3" /> Delete
               </button>
 
-              {selectedItem?.trackType === "AUDIO" && inspectorClip && totalVideoSeconds > 0 && (
-                <button
-                  type="button"
-                  onClick={() => fitAudioClipToVideoEnd(selectedItem.trackId, inspectorClip)}
-                  className="px-2 py-1 rounded bg-purple-900/50 hover:bg-purple-800 text-purple-200 border border-purple-700 text-[11px] font-bold shrink-0"
-                >
-                  Fit Song → {totalVideoSeconds.toFixed(1)}s
-                </button>
+              {selectedItem?.trackType === "AUDIO" && inspectorClip && (
+                <>
+                  {inspectorClip.timelineStartFrames > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateItem(selectedItem.trackId, "AUDIO", inspectorClip.id, { timelineStartFrames: 0 });
+                        setSuccessMsg(`Moved "${inspectorClip.label || "Audio"}" to 0.0s.`);
+                      }}
+                      className="px-2 py-1 rounded bg-cyan-950/70 hover:bg-cyan-900 text-cyan-200 border border-cyan-700 text-[11px] font-bold shrink-0"
+                    >
+                      ⏮ Start 0s
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => moveAudioClipToNewTrack(selectedItem.trackId, inspectorClip, true)}
+                    className="px-2 py-1 rounded bg-purple-950/70 hover:bg-purple-900 text-purple-200 border border-purple-700 text-[11px] font-bold shrink-0"
+                    title="Move audio clip down onto a new track at 0s"
+                  >
+                    ⬇ New Track @ 0s
+                  </button>
+                  {totalVideoSeconds > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => fitAudioClipToVideoEnd(selectedItem.trackId, inspectorClip)}
+                      className="px-2 py-1 rounded bg-purple-900/50 hover:bg-purple-800 text-purple-200 border border-purple-700 text-[11px] font-bold shrink-0"
+                    >
+                      Fit → {totalVideoSeconds.toFixed(1)}s
+                    </button>
+                  )}
+                </>
               )}
 
               <span className="text-[11px] text-zinc-500 hidden xl:inline ml-1">
-                V1: {totalVideoSeconds.toFixed(1)}s · Drag edges to trim · Ctrl+Scroll zooms timeline
+                V1: {totalVideoSeconds.toFixed(1)}s · Drag audio down to A2/+New Track · Ctrl+Scroll zooms
               </span>
             </div>
 
@@ -2371,7 +2500,7 @@ export function NleEditorWorkspace({
                 </button>
               </div>
 
-              {tracks.map((tr) => {
+              {orderedTracks.map((tr) => {
                 const isMuted = Boolean(mutedTracks[tr.id]);
                 const audioIndex = audioTracks.findIndex((a) => a.id === tr.id) + 1;
                 const textIndex = textTracks.findIndex((t) => t.id === tr.id) + 1;
@@ -2379,7 +2508,7 @@ export function NleEditorWorkspace({
                 return (
                   <div
                     key={tr.id}
-                    className={`${tr.type === "TEXT" ? "h-10" : "h-14"} border-b border-zinc-800 px-2 flex items-center justify-between gap-1 shrink-0`}
+                    className={`${tr.type === "TEXT" ? "h-10" : tr.type === "AUDIO" ? "h-12" : "h-14"} border-b border-zinc-800 px-2 flex items-center justify-between gap-1 shrink-0`}
                   >
                     <span
                       className={`font-bold flex items-center gap-1 truncate ${
@@ -2466,13 +2595,14 @@ export function NleEditorWorkspace({
                   <div className="w-3 h-3 -ml-[5px] -mt-1.5 bg-cyan-400 rotate-45 rounded-[2px] shadow" />
                 </div>
 
-                {tracks.map((track) => {
-                  const rowHeightClass = track.type === "TEXT" ? "h-10" : "h-14";
+                {orderedTracks.map((track) => {
+                  const rowHeightClass = track.type === "TEXT" ? "h-10" : track.type === "AUDIO" ? "h-12" : "h-14";
                   const isHighlighted = dropHighlightTarget === track.id;
 
                   return (
                     <div
                       key={track.id}
+                      ref={(el) => { trackLaneRefs.current[track.id] = el; }}
                       onDragOver={(e) => {
                         e.preventDefault();
                         setDropHighlightTarget(track.id);
@@ -2486,7 +2616,7 @@ export function NleEditorWorkspace({
                         }
                       }}
                       className={`${rowHeightClass} border-b border-zinc-800/70 relative transition-colors ${
-                        isHighlighted ? "bg-cyan-950/30 ring-1 ring-inset ring-cyan-400/50" : track.type === "AUDIO" ? "bg-[#101015]" : ""
+                        isHighlighted ? "bg-purple-950/40 ring-1 ring-inset ring-purple-400/70" : track.type === "AUDIO" ? "bg-[#101015]" : ""
                       }`}
                     >
                       {track.items.map((item) => {
@@ -2604,19 +2734,20 @@ export function NleEditorWorkspace({
 
                 {/* Bottom Drop Zone to Add New Track cleanly */}
                 <div
+                  ref={newAudioTrackLaneRef}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    setDropHighlightTarget("__NEW_TRACK__");
+                    setDropHighlightTarget("__NEW_AUDIO_TRACK__");
                   }}
-                  onDragLeave={() => setDropHighlightTarget((cur) => (cur === "__NEW_TRACK__" ? null : cur))}
+                  onDragLeave={() => setDropHighlightTarget((cur) => (cur === "__NEW_AUDIO_TRACK__" ? null : cur))}
                   onDrop={(e) => handleDropOnLane(e, { createNewTrack: true })}
                   className={`h-9 flex items-center px-3 text-[10px] border-b border-dashed transition-colors ${
-                    dropHighlightTarget === "__NEW_TRACK__"
-                      ? "bg-purple-950/40 border-purple-400 text-purple-200 font-bold"
+                    dropHighlightTarget === "__NEW_AUDIO_TRACK__" || dropHighlightTarget === "__NEW_TRACK__"
+                      ? "bg-purple-950/50 border-purple-400 text-purple-200 font-bold"
                       : "border-zinc-800/70 text-zinc-500"
                   }`}
                 >
-                  Drop song/clip here to add a new track at bottom
+                  Drop song/clip here (or drag any A1 clip straight down) to create A{audioTracks.length + 1} at bottom
                 </div>
               </div>
             </div>

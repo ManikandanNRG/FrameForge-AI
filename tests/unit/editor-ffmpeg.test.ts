@@ -254,5 +254,31 @@ describe("CapCut Multi-Track Editor Schema & FFmpeg Filter Builder", () => {
     expect(fc).toContain("atrim=start=18.000:end=68.000"); // 18s + 50s video span!
     expect(fc).toContain("adelay=10000|10000");
     expect(fc).toContain("amix=inputs=3:duration=first");
+
+    // Verify stray split audio clip sitting past video end (e.g. 145s on 50s video) is safely skipped
+    parsed.tracks[1]!.items.push({
+      id: "a-stray",
+      mediaId: "ma3",
+      storagePath: "D:/media/stray-part.mp3",
+      timelineStartFrames: 4350, // 145s > 50s video end
+      sourceInFrames: 4350,
+      sourceOutFrames: 9780,
+      layer: 0,
+      transitionIn: null,
+      transitionOut: null,
+      transitionDurationFrames: 0,
+      volume: 0.85,
+      speed: 1,
+      fitMode: "contain",
+      fadeInFrames: 0,
+      fadeOutFrames: 0,
+      brightness: 0,
+      contrast: 1,
+      saturation: 1,
+      loop: false,
+      mediaKind: "audio",
+    });
+    const res2 = buildTimelineFfmpegArgs(parsed, { outputPath: "D:/media/out2.mp4" }, [false]);
+    expect(res2.args).not.toContain("D:/media/stray-part.mp3");
   });
 });

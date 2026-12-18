@@ -21,6 +21,7 @@ import {
   Scissors,
   Film,
   Layers,
+  BookOpen,
 } from "lucide-react";
 
 interface SketchMedia {
@@ -211,12 +212,34 @@ export default function SketchStudioPage() {
   const [showVideoBuilder, setShowVideoBuilder] = useState(false);
   const [extractingVideo, setExtractingVideo] = useState(false);
   const [extractedVideo, setExtractedVideo] = useState<{
+    sourceVideoPath?: string;
     durationSeconds: number;
     width: number;
     height: number;
     audioPath: string | null;
     frames: Array<{ index: number; timestampSec: number; path: string; filename: string }>;
   } | null>(null);
+
+  // Feature 1: Flipbook & Desk-Card Stop-Motion Studio state
+  const [showFlipbookStudio, setShowFlipbookStudio] = useState(false);
+  const [flipSourceType, setFlipSourceType] = useState<"video" | "grid">("video");
+  const [flipVideoFile, setFlipVideoFile] = useState<File | null>(null);
+  const [flipGridFile, setFlipGridFile] = useState<File | null>(null);
+  const [flipGridCols, setFlipGridCols] = useState<number>(3);
+  const [flipGridRows, setFlipGridRows] = useState<number>(2);
+  const [flipStartSec, setFlipStartSec] = useState<number>(0);
+  const [flipEndSec, setFlipEndSec] = useState<number>(8);
+  const [flipFps, setFlipFps] = useState<number>(8);
+  const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip">("desk_cards");
+  const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
+  const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
+  const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
+  const [flipAudioMode, setFlipAudioMode] = useState<
+    "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
+  >("song_and_flip");
+  const [flipPreviewPath, setFlipPreviewPath] = useState<string | null>(null);
+  const [flipPreviewing, setFlipPreviewing] = useState<boolean>(false);
+  const [flipRendering, setFlipRendering] = useState<boolean>(false);
   const [selectedFramePaths, setSelectedFramePaths] = useState<string[]>([]);
   const [collageStylize, setCollageStylize] = useState<"oil_paint" | "doodle_ink" | "clean_photo">("oil_paint");
   const [cropBottomPercent, setCropBottomPercent] = useState<number>(11);
@@ -483,6 +506,77 @@ export default function SketchStudioPage() {
     setAudioStyle("custom_audio");
   }
 
+  async function runFlipbook(previewOnly: boolean) {
+    const reuseVideoPath =
+      flipSourceType === "video" && !flipVideoFile ? extractedVideo?.sourceVideoPath : undefined;
+
+    if (flipSourceType === "video" && !flipVideoFile && !reuseVideoPath) {
+      setError("Upload a short dance/action MP4 clip (or extract a video in Step 0 first).");
+      return;
+    }
+    if (flipSourceType === "grid" && !flipGridFile) {
+      setError("Upload a multi-pose action grid image first.");
+      return;
+    }
+
+    if (previewOnly) setFlipPreviewing(true);
+    else setFlipRendering(true);
+    setError(null);
+
+    try {
+      const form = new FormData();
+      form.append("sourceType", flipSourceType);
+      if (flipSourceType === "video") {
+        if (flipVideoFile) form.append("video", flipVideoFile);
+        else if (reuseVideoPath) form.append("existingVideoPath", reuseVideoPath);
+      } else if (flipGridFile) {
+        form.append("gridImage", flipGridFile);
+        form.append("gridCols", String(flipGridCols));
+        form.append("gridRows", String(flipGridRows));
+      }
+      form.append(
+        "title",
+        songOrMovie.trim() ||
+          flipVideoFile?.name.replace(/\.[^.]+$/, "") ||
+          "Cinema Flipbook"
+      );
+      form.append("flipStyle", flipStyle);
+      form.append("artStyle", flipArtStyle);
+      form.append("aspect", aspect);
+      form.append("startSec", String(flipStartSec));
+      form.append("endSec", String(flipEndSec));
+      form.append("flipFps", String(flipFps));
+      form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
+      form.append("includeIntro", flipIncludeIntro ? "1" : "0");
+      form.append("audioMode", flipAudioMode);
+      if (flipAudioMode === "custom_audio") {
+        if (customAudioFile) form.append("customAudioFile", customAudioFile);
+        else if (customAudioPathInput) form.append("customAudioPath", customAudioPathInput);
+      }
+      if (previewOnly) form.append("previewOnly", "1");
+
+      const r = await fetch("/api/sketch-studio/flipbook", {
+        method: "POST",
+        body: form,
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Flipbook rendering failed");
+
+      if (previewOnly) {
+        if (d.data?.previewPath) setFlipPreviewPath(d.data.previewPath);
+      } else {
+        if (d.data?.media) setActiveVideo(d.data.media);
+        if (d.data?.projectId) setActiveProjectId(d.data.projectId);
+        await loadProjects();
+      }
+    } catch (err: any) {
+      setError(err?.message || "Flipbook error");
+    } finally {
+      setFlipPreviewing(false);
+      setFlipRendering(false);
+    }
+  }
+
   function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string) {
     const form = new FormData();
     if (selectedFile) form.append("file", selectedFile);
@@ -742,7 +836,7 @@ export default function SketchStudioPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left Column: Video Collage Builder + Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
           <div className="lg:col-span-7 space-y-5">
-            {/* 0. Song Video -> Keyframe Picker + 4-Frame Oil-Paint / Doodle Collage Builder */}
+            {/* Step 0: Song Video -> Keyframe Picker + 4-Frame Oil-Paint / Doodle Collage Builder */}
             <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -986,6 +1080,310 @@ export default function SketchStudioPage() {
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Feature 1: Flipbook & Desk-Card Stop-Motion Studio */}
+            <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 text-amber-600" />
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Flipbook &amp; Desk-Card Animator (Dance / Walk on Paper)
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFlipbookStudio((v) => !v)}
+                  className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 transition"
+                >
+                  {showFlipbookStudio ? "Hide Flipbook" : "Open Flipbook Animator"}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Convert a dance / action clip (Chammak Challo Desk-Cards or Handheld Flipbook Pad) OR a ChatGPT multi-pose sheet into animated hand-drawn paper pages with MediaPipe subject isolation.
+              </p>
+
+              {showFlipbookStudio && (
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  {/* Source Type Tabs */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFlipSourceType("video")}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                        flipSourceType === "video"
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      🎬 From Video Clip (Auto Cards)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlipSourceType("grid")}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                        flipSourceType === "grid"
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      🧩 From Multi-Pose Action Grid (3×2 / 4×2)
+                    </button>
+                  </div>
+
+                  {flipSourceType === "video" ? (
+                    <div className="space-y-2.5 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
+                      <label className="cursor-pointer flex items-center gap-2.5">
+                        <input
+                          type="file"
+                          accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setFlipVideoFile(f);
+                            setFlipPreviewPath(null);
+                          }}
+                        />
+                        <div className="h-9 w-9 rounded-lg bg-white border border-amber-200 flex items-center justify-center shrink-0">
+                          <Upload className="h-4 w-4 text-amber-600" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {flipVideoFile
+                              ? `Selected Video: ${flipVideoFile.name}`
+                              : extractedVideo?.sourceVideoPath
+                              ? "Ready: Using Step 0 Video (or click to pick another MP4)"
+                              : "Click to Upload Dance / Action Clip (MP4 / MOV / WEBM)"}
+                          </p>
+                          <p className="text-[10px] text-slate-500">
+                            Tip: 5–12 second dance or walking sections flip smoothest cleanly synced to song audio.
+                          </p>
+                        </div>
+                      </label>
+
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                            Trim Start (sec)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            value={flipStartSec}
+                            onChange={(e) => setFlipStartSec(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                            Trim End (sec)
+                          </label>
+                          <input
+                            type="number"
+                            min={2}
+                            step={0.5}
+                            value={flipEndSec}
+                            onChange={(e) => setFlipEndSec(Math.max(flipStartSec + 2, Number(e.target.value) || 8))}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                            Flip Speed ({flipFps} fps)
+                          </label>
+                          <input
+                            type="range"
+                            min={4}
+                            max={14}
+                            value={flipFps}
+                            onChange={(e) => setFlipFps(Number(e.target.value))}
+                            className="w-full accent-amber-600 mt-1.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
+                      <label className="cursor-pointer flex items-center gap-2.5">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setFlipGridFile(f);
+                            setFlipPreviewPath(null);
+                          }}
+                        />
+                        <div className="h-9 w-9 rounded-lg bg-white border border-amber-200 flex items-center justify-center shrink-0">
+                          <ImageIcon className="h-4 w-4 text-amber-600" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {flipGridFile
+                              ? `Selected Action Grid: ${flipGridFile.name}`
+                              : "Click to Upload ChatGPT / AI Pose Sheet (e.g. 3×2 or 4×2)"}
+                          </p>
+                          <p className="text-[10px] text-slate-500">
+                            Slices sequential poses onto numbered paper cards &amp; loops smoothly!
+                          </p>
+                        </div>
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Columns</label>
+                          <input
+                            type="number"
+                            min={2}
+                            max={6}
+                            value={flipGridCols}
+                            onChange={(e) => setFlipGridCols(Math.max(2, Math.min(6, Number(e.target.value) || 3)))}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Rows</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={6}
+                            value={flipGridRows}
+                            onChange={(e) => setFlipGridRows(Math.max(1, Math.min(6, Number(e.target.value) || 2)))}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Flip ({flipFps} fps)</label>
+                          <input
+                            type="range"
+                            min={4}
+                            max={12}
+                            value={flipFps}
+                            onChange={(e) => setFlipFps(Number(e.target.value))}
+                            className="w-full accent-amber-600 mt-1.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Flipbook Styling & Audio Controls */}
+                  <div className="grid gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">Flipbook Staging</label>
+                      <select
+                        value={flipStyle}
+                        onChange={(e) => setFlipStyle(e.target.value as "desk_cards" | "thumb_flip")}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                      >
+                        <option value="desk_cards">🃏 Desk Cards (Chammak Challo)</option>
+                        <option value="thumb_flip">👍 Thumb-Flip Pad (Notebook)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">Sketch Look</label>
+                      <select
+                        value={flipArtStyle}
+                        onChange={(e) => setFlipArtStyle(e.target.value as "flat_comic" | "pencil_ink" | "color_pencil")}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                      >
+                        <option value="flat_comic">🎨 Flat Comic Markers</option>
+                        <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
+                        <option value="color_pencil">🖍️ Colored Pencil</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1">Flipbook Audio</label>
+                      <select
+                        value={flipAudioMode}
+                        onChange={(e) =>
+                          setFlipAudioMode(
+                            e.target.value as "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                      >
+                        <option value="song_and_flip">🎵 Song + Paper Flip ASMR</option>
+                        <option value="song_only">🎶 Song Audio Only</option>
+                        <option value="paper_asmr">📄 Paper Flip ASMR Only</option>
+                        <option value="custom_audio" disabled={!customAudioFile && !customAudioPathInput}>
+                          🎧 Selected Custom MP3
+                        </option>
+                        <option value="mute">🔇 Silent</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-4 text-[11px] font-semibold text-slate-700">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={flipIsolateSubject}
+                          onChange={(e) => setFlipIsolateSubject(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                        />
+                        Isolate Person onto Paper (AI Cutout)
+                      </label>
+                      {flipStyle === "desk_cards" && (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={flipIncludeIntro}
+                            onChange={(e) => setFlipIncludeIntro(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                          />
+                          Card #1 Draw + Desk Grid Intro (3.8s)
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={flipPreviewing || flipRendering}
+                        onClick={() => void runFlipbook(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 transition disabled:opacity-50"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-slate-600" />
+                        {flipPreviewing ? "Previewing..." : "Preview 4 Cards"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={flipRendering || flipPreviewing}
+                        onClick={() => void runFlipbook(false)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                      >
+                        {flipRendering ? (
+                          <>
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                            Rendering Flipbook...
+                          </>
+                        ) : (
+                          <>
+                            <BookOpen className="h-3.5 w-3.5" />
+                            Create Flipbook MP4 ({exportResLabel})
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {flipPreviewPath && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-1.5">
+                      <p className="text-[10px] font-bold text-amber-900">
+                        4-Card Flipbook Style Preview (Before Full Render)
+                      </p>
+                      <img
+                        src={fileUrl(flipPreviewPath, flipPreviewPath)}
+                        alt="Flipbook 4-card preview"
+                        className="w-full rounded-lg border border-slate-200 bg-white"
+                      />
                     </div>
                   )}
                 </div>

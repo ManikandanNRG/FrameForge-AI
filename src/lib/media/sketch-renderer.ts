@@ -209,3 +209,150 @@ export async function renderProgressiveSketchVideo(
     durationSeconds: Number.isFinite(probedDur) && probedDur > 0 ? Math.round(probedDur * 100) / 100 : duration,
   };
 }
+
+export type FlipbookStyle = "desk_cards" | "thumb_flip";
+export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil";
+export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
+
+export interface RenderFlipbookOptions {
+  outputPath: string;
+  inputVideoPath?: string;
+  inputGridPath?: string;
+  gridCols?: number;
+  gridRows?: number;
+  startSec?: number;
+  endSec?: number;
+  flipFps?: number;
+  flipStyle?: FlipbookStyle;
+  artStyle?: FlipbookArtStyle;
+  aspect?: SketchAspectRatio;
+  isolateSubject?: boolean;
+  includeIntro?: boolean;
+  audioMode?: FlipbookAudioMode;
+  customAudioPath?: string;
+  previewOnly?: boolean;
+}
+
+/**
+ * Spawns `scripts/sketch_flipbook.py` to convert an uploaded song/dance video slice
+ * OR AI multi-pose action sheet into a numbered Desk Card / Thumb-Flip stop-motion MP4 (or 4-card PNG preview).
+ */
+export async function renderFlipbookVideo(
+  opts: RenderFlipbookOptions,
+): Promise<RenderProgressiveSketchResult> {
+  const aspect: SketchAspectRatio = opts.aspect ?? "9:16";
+  const dims = SKETCH_ASPECT_DIMENSIONS[aspect] ?? SKETCH_ASPECT_DIMENSIONS["9:16"];
+
+  const pythonBin = findPython();
+  if (!pythonBin) {
+    return {
+      success: false,
+      outputPath: opts.outputPath,
+      width: dims.width,
+      height: dims.height,
+      error: "Python 3 executable not found on system PATH.",
+    };
+  }
+
+  const ffmpegBin = findFfmpeg();
+  if (!ffmpegBin) {
+    return {
+      success: false,
+      outputPath: opts.outputPath,
+      width: dims.width,
+      height: dims.height,
+      error: "FFmpeg binary not found on system.",
+    };
+  }
+
+  const scriptPath = path.resolve(process.cwd(), "scripts", "sketch_flipbook.py");
+  if (!existsSync(scriptPath)) {
+    return {
+      success: false,
+      outputPath: opts.outputPath,
+      width: dims.width,
+      height: dims.height,
+      error: `Missing flipbook script at ${scriptPath}`,
+    };
+  }
+
+  await mkdir(path.dirname(opts.outputPath), { recursive: true });
+
+  const startSec = Math.max(0, opts.startSec ?? 0);
+  const endSec = Math.max(startSec + 2, opts.endSec ?? 12);
+  const flipFps = Math.max(3, Math.min(15, opts.flipFps ?? 8));
+  const flipStyle: FlipbookStyle = opts.flipStyle ?? "desk_cards";
+  const artStyle: FlipbookArtStyle = opts.artStyle ?? "flat_comic";
+  const audioMode: FlipbookAudioMode = opts.audioMode ?? "song_and_flip";
+
+  const pyArgs = [
+    ...(pythonBin === "py" ? ["-3"] : []),
+    scriptPath,
+    ...(opts.inputVideoPath ? ["--input-video", opts.inputVideoPath] : []),
+    ...(opts.inputGridPath
+      ? [
+          "--input-grid",
+          opts.inputGridPath,
+          "--grid-cols",
+          String(opts.gridCols ?? 3),
+          "--grid-rows",
+          String(opts.gridRows ?? 2),
+        ]
+      : []),
+    "--output", opts.outputPath,
+    "--start-sec", String(startSec),
+    "--end-sec", String(endSec),
+    "--flip-fps", String(flipFps),
+    "--flip-style", flipStyle,
+    "--art-style", artStyle,
+    "--aspect", aspect,
+    "--isolate-subject", opts.isolateSubject === false ? "0" : "1",
+    "--include-intro", opts.includeIntro === false ? "0" : "1",
+    "--audio-mode", audioMode,
+    ...(audioMode === "custom_audio" && opts.customAudioPath
+      ? ["--custom-audio", opts.customAudioPath]
+      : []),
+    "--ffmpeg", ffmpegBin,
+    ...(opts.previewOnly ? ["--preview-only"] : []),
+  ];
+
+  const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
+    const child = spawn(pythonBin, pyArgs, { windowsHide: true });
+    let stderr = "";
+    child.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+    child.on("error", (err) => resolve({ code: 1, stderr: err.message }));
+  });
+
+  if (result.code !== 0 || !existsSync(opts.outputPath)) {
+    return {
+      success: false,
+      outputPath: opts.outputPath,
+      width: dims.width,
+      height: dims.height,
+      error: result.stderr.slice(-600) || "Flipbook render failed.",
+    };
+  }
+
+  if (opts.previewOnly) {
+    return {
+      success: true,
+      outputPath: opts.outputPath,
+      width: dims.width,
+      height: dims.height,
+    };
+  }
+
+  const probe = (await probeMedia(opts.outputPath)) as Record<string, Record<string, unknown>> | null;
+  const probedDur = probe?.format ? Number(probe.format.duration) : endSec - startSec;
+
+  return {
+    success: true,
+    outputPath: opts.outputPath,
+    width: dims.width,
+    height: dims.height,
+    durationSeconds: Number.isFinite(probedDur) && probedDur > 0 ? Math.round(probedDur * 100) / 100 : endSec - startSec,
+  };
+}

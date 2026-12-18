@@ -32,10 +32,10 @@ function buildCollagePromptSet(songLabel: string, frameCount: number) {
 
   const doodlePrompt = [
     `Using the attached numbered #1 to #${frameCount} reference frames from "${subject}",`,
-    `turn those exact ${frameCount} moments into ONE clean 9:16 "Story Doodling Sticker Collage" poster on a rich solid dark terracotta / warm charcoal background:`,
-    `- Draw each moment as a sharp, clean flat-color digital doodle illustration with crisp bold black ink outlines and a thick white die-cut sticker border around the clustered poses.`,
-    `- Arrange #1 through #${frameCount} vertically in storytelling progression, keeping faces and outfits true to the reference frames.`,
-    `- STRICT CLEANUP: Remove all blur, pixelation, and watermarks completely. Leave clean blank space around stickers so a drawing pen/plotter can animate them one by one.`,
+    `turn those exact ${frameCount} moments into ONE clean 9:16 "Story Doodling Sticker Collage" poster on a PURE CLEAN WHITE / LIGHT IVORY sketchbook paper background:`,
+    `- Draw each moment as a sharp, clean flat-color digital doodle illustration with crisp bold black ink outlines and subtle thin soft-gray drop shadows around white sticker edges so it blends cleanly onto whiteboard paper.`,
+    `- Arrange #1 through #${frameCount} staggered vertically (top-left -> upper-right -> lower-left -> bottom-right) with clean white space between stickers so a drawing pen/plotter can sketch and color them one by one.`,
+    `- STRICT CLEANUP: Keep pure white background (NO dark maroon/brown background), remove all blur, pixelation, and watermarks completely.`,
   ].join("\n");
 
   return { oilPaintPrompt, doodlePrompt };

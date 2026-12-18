@@ -83,7 +83,7 @@ type DrawSequenceOption = "full_bw_then_color" | "vignette_by_vignette";
 type ColorOrderOption = "subject_first" | "background_first" | "sweep";
 type PenHoldOption = "light" | "medium" | "strong";
 type FitModeOption = "contain" | "cover";
-type AudioStyleOption = "plotter" | "marker" | "chalk" | "mute";
+type AudioStyleOption = "plotter" | "marker" | "chalk" | "mute" | "custom_audio";
 type OpeningHookOption = "none" | "reverse_erase" | "robotic_angles" | "confetti_crunch" | "compare_wipe";
 
 const TEMPLATES: Array<{
@@ -202,6 +202,9 @@ export default function SketchStudioPage() {
   const [linesRatio, setLinesRatio] = useState<number>(0.6);
   const [durationSeconds, setDurationSeconds] = useState<number>(50);
   const [audioStyle, setAudioStyle] = useState<AudioStyleOption>("plotter");
+  const [customAudioFile, setCustomAudioFile] = useState<File | null>(null);
+  const [customAudioPathInput, setCustomAudioPathInput] = useState<string | null>(null);
+  const [customAudioLabel, setCustomAudioLabel] = useState<string | null>(null);
   const [openingHook, setOpeningHook] = useState<OpeningHookOption>("none");
 
   // Song Video -> Keyframe Extractor & 4-Frame Doodle Collage Builder
@@ -358,6 +361,12 @@ export default function SketchStudioPage() {
       if (!r.ok) throw new Error(d.error?.message || "Failed to extract frames from video");
       const payload = d.data;
       setExtractedVideo(payload);
+      if (payload?.audioPath) {
+        setCustomAudioFile(null);
+        setCustomAudioPathInput(payload.audioPath);
+        setCustomAudioLabel(`Extracted Song MP3 (${payload.durationSeconds}s)`);
+        setAudioStyle("custom_audio");
+      }
       // Pre-select 4 evenly spaced moments cleanly
       if (Array.isArray(payload?.frames) && payload.frames.length >= 4) {
         const len = payload.frames.length;
@@ -429,12 +438,49 @@ export default function SketchStudioPage() {
     setPreviewSrc(fileUrl(collagePath, `collage-${Date.now()}`));
     setDrawSequence("vignette_by_vignette");
     setOpeningHook("reverse_erase");
-    if (extractedVideo?.durationSeconds && extractedVideo.durationSeconds >= 10 && extractedVideo.durationSeconds <= 60) {
-      setDurationSeconds(Math.round(extractedVideo.durationSeconds));
+    if (extractedVideo?.durationSeconds && extractedVideo.durationSeconds >= 11 && extractedVideo.durationSeconds <= 65) {
+      // Reserve 3s for reverse_erase hook so Total Video matches extracted song duration
+      setDurationSeconds(Math.max(8, Math.round(extractedVideo.durationSeconds) - 3));
+    }
+    if (extractedVideo?.audioPath) {
+      setCustomAudioFile(null);
+      setCustomAudioPathInput(extractedVideo.audioPath);
+      setCustomAudioLabel(`Extracted Song MP3 (${extractedVideo.durationSeconds}s)`);
+      setAudioStyle("custom_audio");
     }
     setTraceSheetPath(null);
     setGeneratedThumb(null);
     setError(null);
+  }
+
+  function handlePointerSelect(nextPointer: PointerVariant) {
+    setPointer(nextPointer);
+    if (audioStyle !== "custom_audio" && audioStyle !== "mute") {
+      if (surface === "chalkboard") {
+        setAudioStyle("chalk");
+      } else {
+        setAudioStyle(nextPointer === "plotter" ? "plotter" : "marker");
+      }
+    }
+  }
+
+  function handleSurfaceSelect(nextSurface: SurfaceOption) {
+    setSurface(nextSurface);
+    if (audioStyle !== "custom_audio" && audioStyle !== "mute") {
+      if (nextSurface === "chalkboard") {
+        setAudioStyle("chalk");
+      } else {
+        setAudioStyle(pointer === "plotter" ? "plotter" : "marker");
+      }
+    }
+  }
+
+  function handleCustomAudioUpload(file: File | null) {
+    if (!file) return;
+    setCustomAudioFile(file);
+    setCustomAudioPathInput(null);
+    setCustomAudioLabel(file.name);
+    setAudioStyle("custom_audio");
   }
 
   function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string) {
@@ -458,6 +504,13 @@ export default function SketchStudioPage() {
     form.append("linesRatio", String(linesRatio));
     form.append("durationSeconds", String(durationSeconds));
     form.append("audioStyle", audioStyle);
+    if (audioStyle === "custom_audio" && mode === "video") {
+      if (customAudioFile) {
+        form.append("customAudioFile", customAudioFile);
+      } else if (customAudioPathInput) {
+        form.append("customAudioPath", customAudioPathInput);
+      }
+    }
     form.append("openingHook", mode === "video" ? openingHook : "none");
     if (mode === "preview") form.append("previewOnly", "1");
     if (mode === "thumbnail") {
@@ -596,6 +649,11 @@ export default function SketchStudioPage() {
   }
 
   // Timeline split calculations for the interactive Lines | Colour bar
+  const hookExtraSec =
+    openingHook === "reverse_erase" || openingHook === "confetti_crunch" || openingHook === "compare_wipe"
+      ? 3
+      : 0;
+  const totalOutputSec = durationSeconds + hookExtraSec;
   const activeDrawSec = Math.round(durationSeconds * 0.88);
   const linesSec = drawMode === "lines_only" ? activeDrawSec : Math.round(activeDrawSec * linesRatio);
   const colourSec = drawMode === "lines_only" ? 0 : Math.max(1, activeDrawSec - linesSec);
@@ -737,12 +795,31 @@ export default function SketchStudioPage() {
                     </label>
 
                     {extractedVideo?.audioPath && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <audio
                           controls
                           src={fileUrl(extractedVideo.audioPath, `aud-${extractedVideo.durationSeconds}`)}
-                          className="h-8 w-44"
+                          className="h-8 w-40"
                         />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomAudioFile(null);
+                            setCustomAudioPathInput(extractedVideo.audioPath);
+                            setCustomAudioLabel(`Extracted Song MP3 (${extractedVideo.durationSeconds}s)`);
+                            setAudioStyle("custom_audio");
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                            audioStyle === "custom_audio" && customAudioPathInput === extractedVideo.audioPath
+                              ? "border-emerald-600 bg-emerald-600 text-white"
+                              : "border-indigo-300 bg-white text-indigo-700 hover:bg-indigo-50"
+                          }`}
+                        >
+                          <Music className="h-3 w-3" />
+                          {audioStyle === "custom_audio" && customAudioPathInput === extractedVideo.audioPath
+                            ? "Using in Sound Style ✓"
+                            : "Use MP3 in Video"}
+                        </button>
                         <a
                           href={fileUrl(extractedVideo.audioPath, `aud-dl-${extractedVideo.durationSeconds}`)}
                           download="extracted-song-audio.mp3"
@@ -1252,7 +1329,7 @@ export default function SketchStudioPage() {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setPointer(opt.id)}
+                      onClick={() => handlePointerSelect(opt.id)}
                       className={`rounded-xl border px-2.5 py-2 text-center transition ${
                         pointer === opt.id
                           ? "border-rose-600 bg-rose-50 ring-1 ring-rose-500/30 text-rose-950 font-bold"
@@ -1266,8 +1343,8 @@ export default function SketchStudioPage() {
                 </div>
               </div>
 
-              {/* Format, Surface, Pen Hold, Fit, Opening Hook, Draw Sequence */}
-              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {/* Format, Surface, Pen Hold, Fit, Opening Hook, Draw Sequence (3x2 grid so full option text never truncates) */}
+              <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">Format</label>
                   <div className="grid grid-cols-3 gap-1">
@@ -1292,8 +1369,8 @@ export default function SketchStudioPage() {
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">Surface</label>
                   <select
                     value={surface}
-                    onChange={(e) => setSurface(e.target.value as SurfaceOption)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                    onChange={(e) => handleSurfaceSelect(e.target.value as SurfaceOption)}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                   >
                     <option value="paper">Cream Sketchpad</option>
                     <option value="whiteboard">Whiteboard</option>
@@ -1306,7 +1383,7 @@ export default function SketchStudioPage() {
                   <select
                     value={penHold}
                     onChange={(e) => setPenHold(e.target.value as PenHoldOption)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                   >
                     <option value="light">Light Lines</option>
                     <option value="medium">Balanced</option>
@@ -1319,7 +1396,7 @@ export default function SketchStudioPage() {
                   <select
                     value={fitMode}
                     onChange={(e) => setFitMode(e.target.value as FitModeOption)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                   >
                     <option value="contain">Full Image</option>
                     <option value="cover">Fill Frame</option>
@@ -1331,7 +1408,7 @@ export default function SketchStudioPage() {
                   <select
                     value={openingHook}
                     onChange={(e) => setOpeningHook(e.target.value as OpeningHookOption)}
-                    className="w-full rounded-lg border border-rose-200 bg-rose-50/70 px-2 py-1.5 text-[11px] font-bold text-rose-950"
+                    className="w-full rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-bold text-rose-950"
                   >
                     <option value="none">None (Standard)</option>
                     <option value="reverse_erase">1. Option-4 Reverse (3s)</option>
@@ -1346,7 +1423,7 @@ export default function SketchStudioPage() {
                   <select
                     value={drawSequence}
                     onChange={(e) => setDrawSequence(e.target.value as DrawSequenceOption)}
-                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-1.5 text-[11px] font-bold text-indigo-950"
+                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-bold text-indigo-950"
                   >
                     <option value="full_bw_then_color">Full B&amp;W → Color</option>
                     <option value="vignette_by_vignette">Scene by Scene (Doodle)</option>
@@ -1356,10 +1433,27 @@ export default function SketchStudioPage() {
 
               {/* Duration Stepper/Slider + Lines/Colour Phase Split + Sound */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
-                <div className="grid gap-3 sm:grid-cols-2 items-center">
+                <div className="grid gap-3 sm:grid-cols-2 items-start">
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[11px] font-bold text-slate-700">Length</span>
+                    <div className="flex items-center justify-between mb-1 gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-700">Length</span>
+                        <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                          Total MP4: {totalOutputSec}s{hookExtraSec > 0 ? ` (${durationSeconds}s + ${hookExtraSec}s hook)` : ""}
+                        </span>
+                        {extractedVideo && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDurationSeconds(Math.max(8, Math.min(120, Math.round(extractedVideo.durationSeconds) - hookExtraSec)))
+                            }
+                            className="rounded-full bg-indigo-100 hover:bg-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-800 transition"
+                            title="Match draw duration so Total MP4 matches your extracted song clip"
+                          >
+                            Match Song ({Math.round(extractedVideo.durationSeconds)}s)
+                          </button>
+                        )}
+                      </div>
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
@@ -1390,11 +1484,22 @@ export default function SketchStudioPage() {
                     />
                   </div>
 
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1 mb-1">
-                      <Music className="h-3 w-3 text-rose-600" />
-                      Sound Style
-                    </label>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                        <Music className="h-3 w-3 text-rose-600" />
+                        Sound Style
+                      </label>
+                      <label className="cursor-pointer inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:text-indigo-900">
+                        <input
+                          type="file"
+                          accept="audio/mpeg,audio/wav,audio/mp4,audio/aac,.mp3,.wav,.m4a"
+                          className="hidden"
+                          onChange={(e) => handleCustomAudioUpload(e.target.files?.[0] || null)}
+                        />
+                        + Pick Custom MP3
+                      </label>
+                    </div>
                     <select
                       value={audioStyle}
                       onChange={(e) => setAudioStyle(e.target.value as AudioStyleOption)}
@@ -1404,6 +1509,14 @@ export default function SketchStudioPage() {
                       <option value="marker">Artist Pen / Marker Glide</option>
                       <option value="chalk">Chalkboard Grit Sound</option>
                       <option value="mute">Silent (Use Shorts Audio Library)</option>
+                      <option
+                        value="custom_audio"
+                        disabled={!customAudioFile && !customAudioPathInput}
+                      >
+                        {customAudioLabel
+                          ? `🎵 ${customAudioLabel}`
+                          : "🎵 Extracted / Custom Song MP3 (Extract video or Pick MP3 first)"}
+                      </option>
                     </select>
                   </div>
                 </div>

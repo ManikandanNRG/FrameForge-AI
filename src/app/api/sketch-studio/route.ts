@@ -26,6 +26,7 @@ import {
 import { buildCinemaSketchPromptPack } from "@/lib/story/sketch-prompt";
 
 const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
+const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 const VALID_POINTERS = new Set<SketchPointerVariant>([
   "plotter",
   "hand",
@@ -43,7 +44,7 @@ const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
 const VALID_DRAW_SEQUENCES = new Set<SketchDrawSequence>(["full_bw_then_color", "vignette_by_vignette"]);
 const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
-const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute"]);
+const VALID_AUDIO_STYLES = new Set<SketchAudioStyle>(["plotter", "marker", "chalk", "mute", "custom_audio"]);
 const VALID_THUMB_STYLES = new Set<SketchThumbnailStyle>(["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"]);
 const VALID_OPENING_HOOKS = new Set<SketchOpeningHook>(["none", "reverse_erase", "robotic_angles", "confetti_crunch", "compare_wipe"]);
 
@@ -174,6 +175,8 @@ export const POST = apiHandler(async (req) => {
   const thumbStyle: SketchThumbnailStyle = VALID_THUMB_STYLES.has(rawThumbStyle) ? rawThumbStyle : "eyes_wip";
   const rawOpeningHook = String(formData.get("openingHook") || "none").trim() as SketchOpeningHook;
   const openingHook: SketchOpeningHook = VALID_OPENING_HOOKS.has(rawOpeningHook) ? rawOpeningHook : "none";
+  const customAudioFile = formData.get("customAudioFile") as File | null;
+  const customAudioPathInput = String(formData.get("customAudioPath") || "").trim();
   const existingProjectId = String(formData.get("projectId") || "").trim();
 
   const pointer: SketchPointerVariant = VALID_POINTERS.has(rawPointer) ? rawPointer : "plotter";
@@ -450,6 +453,37 @@ export const POST = apiHandler(async (req) => {
     };
   }
 
+  let resolvedCustomAudioPath: string | undefined;
+  if (audioStyle === "custom_audio" && !previewOnly && !thumbnailOnly) {
+    if (customAudioFile && customAudioFile.size > 0) {
+      const aExtRaw = (customAudioFile.name.split(".").pop() || "mp3").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!ALLOWED_AUDIO_EXT.has(aExtRaw)) {
+        throw badRequest(`Unsupported audio format ".${aExtRaw}". Use MP3, WAV, M4A, AAC, or OGG.`);
+      }
+      const audioDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "audio"));
+      await mkdir(audioDir, { recursive: true });
+      const audioFilename = `sketch-song-v${Date.now()}.${aExtRaw}`;
+      const audioDest = resolveSafe(audioDir, audioFilename);
+      await writeFile(audioDest, Buffer.from(await customAudioFile.arrayBuffer()));
+      resolvedCustomAudioPath = audioDest;
+    } else if (customAudioPathInput) {
+      const userRoots = await prisma.mediaRoot.findMany({ where: { ownerId } });
+      const defaultMediaRoot = normalizeRoot(process.env.MEDIA_ROOT || "./media");
+      const legacyRoot = path.resolve("./media");
+      const allowedRoots = [normalizedRoot, defaultMediaRoot, legacyRoot, ...userRoots.map((r) => r.path)];
+      const candidate = path.normalize(customAudioPathInput);
+      if (!allowedRoots.some((r) => isWithinRoot(r, candidate))) {
+        throw forbidden("Custom audio path escapes registered media roots.");
+      }
+      if (!existsSync(candidate)) {
+        throw badRequest("Selected song audio file no longer exists on disk.");
+      }
+      resolvedCustomAudioPath = candidate;
+    } else {
+      throw badRequest("Please extract a song MP3 or upload a custom MP3/WAV audio file for Custom Song Audio.");
+    }
+  }
+
   const videoDir = resolveSafe(normalizedRoot, path.join("projects", project!.id, "shots", shotId, "videos"));
   await mkdir(videoDir, { recursive: true });
   const videoFilename = `cinema-sketch-${pointer}-${surface}-v${Date.now()}.mp4`;
@@ -470,6 +504,7 @@ export const POST = apiHandler(async (req) => {
     durationSeconds,
     fps: 30,
     audioStyle,
+    customAudioPath: resolvedCustomAudioPath,
     openingHook,
   });
 

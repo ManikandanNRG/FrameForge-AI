@@ -74,4 +74,20 @@ describe("Cinema Sketch — Video Extractor, Collage Builder & Vignette Doodle M
     );
     expect(escapeRes.status).toBe(403);
   });
+
+  it("enforces custom_audio requires valid audio inside registered media roots", async () => {
+    const { POST } = await import("@/app/api/sketch-studio/route");
+    const form = new FormData();
+    form.append("file", new File([Buffer.from("png-bytes")], "sketch.png", { type: "image/png" }));
+    form.append("audioStyle", "custom_audio");
+    form.append("customAudioPath", "C:/Windows/System32/evil.mp3");
+    const res = await POST(
+      new NextRequest("http://localhost:3000/api/sketch-studio", {
+        method: "POST",
+        body: form,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    expect(res.status).toBe(403);
+  });
 });

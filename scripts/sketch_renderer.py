@@ -17,6 +17,7 @@ import os
 import subprocess
 import tempfile
 import wave
+from collections import deque
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -704,6 +705,77 @@ def build_color_brush_ops(
     return brush_ops, region_crops
 
 
+def _strip_solid_studio_backdrop(resized_rgb: Image.Image, target_bg_arr: np.ndarray) -> Tuple[Image.Image, Optional[np.ndarray]]:
+    """Detects uniform solid studio/sticker backdrops (e.g. terracotta/dark maroon on white boards)
+    via border flood-fill and replaces them cleanly with paper/whiteboard while keeping characters untouched.
+    Returns (cleaned_rgb_image, foreground_mask_or_None).
+    """
+    arr = np.asarray(resized_rgb, dtype=np.float32)
+    h, w, _ = arr.shape
+    if h < 48 or w < 48:
+        return resized_rgb, None
+
+    border_px = np.concatenate(
+        [arr[0:3, :, :].reshape(-1, 3), arr[-3:, :, :].reshape(-1, 3), arr[:, 0:3, :].reshape(-1, 3), arr[:, -3:, :].reshape(-1, 3)],
+        axis=0,
+    )
+    bg_rgb = np.median(border_px, axis=0)
+    bg_luma = float(0.299 * bg_rgb[0] + 0.587 * bg_rgb[1] + 0.114 * bg_rgb[2])
+    bg_chroma = float(bg_rgb.max() - bg_rgb.min())
+    # Skip if the border is already clean light white/ivory paper
+    if bg_luma >= 224.0 and bg_chroma < 26.0:
+        return resized_rgb, None
+
+    border_dist = np.linalg.norm(border_px - bg_rgb[None, :], axis=1)
+    if float((border_dist < 28.0).mean()) < 0.55:
+        return resized_rgb, None
+
+    # Fast 4-connected BFS on 0.35x scaled grid
+    sh, sw = max(32, int(round(h * 0.35))), max(32, int(round(w * 0.35)))
+    small = np.asarray(resized_rgb.resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.float32)
+    match = np.linalg.norm(small - bg_rgb[None, None, :], axis=2) < 30.0
+    bg_small = np.zeros((sh, sw), dtype=np.uint8)
+    q: deque[Tuple[int, int]] = deque()
+    for sx in range(sw):
+        if match[0, sx]:
+            bg_small[0, sx] = 1
+            q.append((0, sx))
+        if match[sh - 1, sx] and not bg_small[sh - 1, sx]:
+            bg_small[sh - 1, sx] = 1
+            q.append((sh - 1, sx))
+    for sy in range(sh):
+        if match[sy, 0] and not bg_small[sy, 0]:
+            bg_small[sy, 0] = 1
+            q.append((sy, 0))
+        if match[sy, sw - 1] and not bg_small[sy, sw - 1]:
+            bg_small[sy, sw - 1] = 1
+            q.append((sy, sw - 1))
+
+    while q:
+        cy, cx = q.popleft()
+        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+            if 0 <= ny < sh and 0 <= nx < sw and not bg_small[ny, nx] and match[ny, nx]:
+                bg_small[ny, nx] = 1
+                q.append((ny, nx))
+
+    bg_ratio = float(bg_small.mean())
+    if bg_ratio < 0.14 or bg_ratio > 0.92:
+        return resized_rgb, None
+
+    fg_small = Image.fromarray(((1 - bg_small) * 255).astype(np.uint8), mode="L")
+    fg_full = fg_small.resize((w, h), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=1.1))
+    fg_alpha = np.clip(np.asarray(fg_full, dtype=np.float32) / 255.0, 0.0, 1.0)
+    # Subtle soft drop edge around white die-cut sticker outlines on white boards so sticker borders remain crisp
+    outer_ring = np.asarray(fg_full.filter(ImageFilter.MaxFilter(size=5)), dtype=np.float32) / 255.0
+    rim = np.clip(outer_ring - fg_alpha, 0.0, 1.0)
+
+    cleaned = target_bg_arr.astype(np.float32) * (1.0 - fg_alpha[:, :, None]) + arr * fg_alpha[:, :, None]
+    # Add very faint warm graphite rim around white sticker borders so sticker shapes read clearly on white paper
+    cleaned = cleaned * (1.0 - rim[:, :, None] * 0.14) + np.array([150.0, 146.0, 140.0]) * (rim[:, :, None] * 0.14)
+    out_im = Image.fromarray(np.clip(cleaned, 0, 255).astype(np.uint8), mode="RGB")
+    return out_im, fg_alpha > 0.15
+
+
 def load_fitted_layers(
     input_path: str,
     width: int,
@@ -736,6 +808,7 @@ def load_fitted_layers(
         x0 = (width - target_w) // 2
         y0 = (height - target_h) // 2
 
+    fg_keep_mask: Optional[np.ndarray] = None
     if is_dark_board:
         src_arr = np.asarray(resized, dtype=np.float32)
         src_luma = (0.299 * src_arr[:, :, 0] + 0.587 * src_arr[:, :, 1] + 0.114 * src_arr[:, :, 2]) / 255.0
@@ -748,6 +821,8 @@ def load_fitted_layers(
         color_arr = board_arr.copy()
         color_arr[y0 : y0 + target_h, x0 : x0 + target_w] = np.clip(chalk_content, 16, 252).astype(np.uint8)
     else:
+        board_patch = board_arr[y0 : y0 + target_h, x0 : x0 + target_w]
+        resized, fg_keep_mask = _strip_solid_studio_backdrop(resized, board_patch)
         color_img = Image.fromarray(board_arr, mode="RGB")
         color_img.paste(resized, (x0, y0))
         color_arr = np.asarray(color_img, dtype=np.uint8)
@@ -763,6 +838,8 @@ def load_fitted_layers(
     dog = g_broad - g_fine
     dark_valley = local_mean - gray
     ink_small = (dog > hp["dog_thresh"]) | (dark_valley > hp["local_diff"]) | (gray < hp["dark_cut"])
+    if fg_keep_mask is not None:
+        ink_small = ink_small & fg_keep_mask
 
     # If raw density > 8.5%, the input is a pre-textured colored-pencil/hatching illustration rather than a smooth photo:
     # apply edge-preserving Median + soft blur BEFORE line extraction so paper tooth on skin vanishes while keeping true outlines crisp!
@@ -779,6 +856,8 @@ def load_fitted_layers(
             | (dark_valley > hp["local_diff"] * 1.45)
             | (gray < hp["dark_cut"] * 0.85)
         )
+        if fg_keep_mask is not None:
+            ink_small = ink_small & fg_keep_mask
 
     # Drop isolated 1-pixel film speckles so traced curves stay clean and continuous
     nbr_count = np.zeros_like(ink_small, dtype=np.uint8)
@@ -1936,7 +2015,7 @@ def _polylines_to_curve_ops(
 def _build_vignette_stages(
     polylines: List[List[Tuple[float, float]]],
     brush_ops: List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]],
-    region_crops: List[Optional[Tuple[int, int, int, int, np.ndarray]]],
+    region_crops: List[Optional[Tuple[int, int, np.ndarray]]],
     full_ink_mask: np.ndarray,
     color_arr: np.ndarray,
     board_arr: np.ndarray,
@@ -1945,67 +2024,144 @@ def _build_vignette_stages(
     aspect: str,
     num_bands: int,
 ) -> List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float], bool]], List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]], np.ndarray]]:
-    """Groups lines and color ops into Top->Bottom (or Left->Right on 16:9) story vignettes
-    so each scene sketches in B&W and immediately pops with color before jumping to the next vignette.
+    """Groups lines and color ops into distinct 2D story vignettes / sticker islands
+    ordered Top->Bottom (diagonal Left->Right tiebreak) so overlapping portraits and
+    sticker cutouts each sketch in B&W and immediately bloom with color cleanly one by one.
     """
     horizontal = aspect == "16:9"
-    axis_len = width if horizontal else height
     painted = (full_ink_mask > 0) | (np.abs(color_arr.astype(np.float32) - board_arr.astype(np.float32)).max(axis=2) > 14.0)
-    axis_density = painted.mean(axis=0 if horizontal else 1).astype(np.float32)
 
-    active_Span_frac = float((axis_density > 0.02).mean())
-    target_v = 3 if (num_bands == 3 or horizontal or active_Span_frac < 0.58) else 4
+    # Work on crisp 0.25x spatial grid to discover disconnected sticker islands or cluster touching diagonal vignettes
+    sw = max(48, int(round(width * 0.25)))
+    sh = max(48, int(round(height * 0.25)))
+    p_small_im = Image.fromarray((painted.astype(np.uint8) * 255), mode="L").resize((sw, sh), Image.Resampling.BILINEAR)
+    # 1px close on quarter-scale binds detached hair/eyebrows to their own face without bridging separate stickers
+    p_small = np.asarray(p_small_im.filter(ImageFilter.MaxFilter(size=3)), dtype=np.uint8) > 35
 
-    cum = np.cumsum(np.maximum(axis_density, 1e-4))
-    total_mass = float(cum[-1]) if len(cum) > 0 else 1.0
-    cuts: List[int] = [0]
-    win = max(12, int(axis_len * 0.055))
-    for k in range(1, target_v):
-        ideal = int(np.searchsorted(cum, total_mass * (k / target_v)))
-        lo = max(cuts[-1] + int(axis_len * 0.12), ideal - win)
-        hi = min(axis_len - int(axis_len * 0.12), ideal + win)
-        if hi <= lo:
-            cut = min(axis_len - 1, max(cuts[-1] + 20, ideal))
+    comp_map = np.full((sh, sw), -1, dtype=np.int32)
+    islands: List[Tuple[int, float, float, float]] = []  # (cid, area, cx, cy)
+    cid = 0
+    for sy in range(sh):
+        for sx in range(sw):
+            if p_small[sy, sx] and comp_map[sy, sx] == -1:
+                q: deque[Tuple[int, int]] = deque([(sy, sx)])
+                comp_map[sy, sx] = cid
+                pts_x, pts_y, min_y = [], [], sy
+                while q:
+                    cy, cx = q.popleft()
+                    pts_x.append(cx)
+                    pts_y.append(cy)
+                    if cy < min_y:
+                        min_y = cy
+                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                        if 0 <= ny < sh and 0 <= nx < sw and p_small[ny, nx] and comp_map[ny, nx] == -1:
+                            comp_map[ny, nx] = cid
+                            q.append((ny, nx))
+                area = len(pts_x)
+                if area >= max(24, int(sw * sh * 0.015)):
+                    islands.append((cid, float(area), float(np.mean(pts_x)), float(np.mean(pts_y))))
+                cid += 1
+
+    # Filter significant islands (>= 4% of foreground area, max 5)
+    total_fg_area = max(1.0, sum(isl[1] for isl in islands))
+    major_islands = [isl for isl in islands if isl[1] >= total_fg_area * 0.05]
+
+    stage_grid: Optional[np.ndarray] = None  # sh x sw integer stage label
+    target_v = 4
+
+    if 2 <= len(major_islands) <= 5 and num_bands != 3:
+        # Sort islands cleanly Top -> Bottom (with gentle Left->Right ordering for same-row overlaps)
+        major_islands.sort(key=lambda isl: (round(isl[3] / max(1.0, sh * 0.14)), isl[2]))
+        old_to_new = {isl[0]: idx for idx, isl in enumerate(major_islands)}
+        target_v = len(major_islands)
+        stage_grid = np.full((sh, sw), -1, dtype=np.int32)
+        for old_id, new_id in old_to_new.items():
+            stage_grid[comp_map == old_id] = new_id
+        centroids = [(isl[2] / sw * width, isl[3] / sh * height) for isl in major_islands]
+    else:
+        # Continuous or touching 3/4 vignettes: use seeded 2D weighted spatial clustering (diagonal-aware)
+        ys_fg, xs_fg = np.where(p_small)
+        axis_density = p_small.mean(axis=0 if horizontal else 1).astype(np.float32)
+        active_span = float((axis_density > 0.02).mean())
+        target_v = 3 if (num_bands == 3 or horizontal or active_span < 0.58) else 4
+
+        if len(ys_fg) >= target_v * 4:
+            pts_n = np.stack([xs_fg / float(sw), ys_fg / float(sh)], axis=1).astype(np.float32)
+            if horizontal:
+                c_init = np.array([[(k + 0.5) / target_v, 0.5] for k in range(target_v)], dtype=np.float32)
+                weights_xy = np.array([1.25, 0.45], dtype=np.float32)
+            elif num_bands == 3:
+                c_init = np.array([[0.5, 0.18], [0.5, 0.50], [0.5, 0.82]], dtype=np.float32)
+                weights_xy = np.array([0.15, 1.35], dtype=np.float32)
+            elif target_v == 3:
+                c_init = np.array([[0.38, 0.18], [0.64, 0.50], [0.42, 0.82]], dtype=np.float32)
+                weights_xy = np.array([0.55, 1.25], dtype=np.float32)
+            else:
+                # 4 diagonal overlapping story vignettes (matches Top-Left -> Upper-Right -> Mid-Left -> Bottom)
+                c_init = np.array([[0.30, 0.16], [0.72, 0.34], [0.30, 0.58], [0.66, 0.84]], dtype=np.float32)
+                weights_xy = np.array([0.65, 1.20], dtype=np.float32)
+
+            centers = c_init.copy()
+            for _ in range(4):
+                dists = ((pts_n[:, None, :] - centers[None, :, :]) ** 2 * weights_xy[None, None, :]).sum(axis=2)
+                lbls = np.argmin(dists, axis=1)
+                for k in range(target_v):
+                    mk = lbls == k
+                    if np.any(mk):
+                        centers[k] = pts_n[mk].mean(axis=0)
+
+            order = sorted(range(target_v), key=lambda k: (float(centers[k, 1]), float(centers[k, 0])))
+            centers = centers[order]
+            centroids = [(float(c[0]) * width, float(c[1]) * height) for c in centers]
+
+            gy, gx = np.mgrid[0:sh, 0:sw]
+            grid_pts = np.stack([gx / float(sw), gy / float(sh)], axis=2)
+            grid_d = ((grid_pts[:, :, None, :] - centers[None, None, :, :]) ** 2 * weights_xy[None, None, None, :]).sum(axis=3)
+            stage_grid = np.argmin(grid_d, axis=2).astype(np.int32)
         else:
-            cut = lo + int(np.argmin(axis_density[lo:hi]))
-        cuts.append(cut)
-    cuts.append(axis_len)
+            centroids = [(width * 0.5, height * (k + 0.5) / target_v) for k in range(target_v)]
 
-    def coord_to_stage(coord: float) -> int:
-        for s_idx in range(target_v):
-            if coord <= cuts[s_idx + 1]:
-                return s_idx
-        return target_v - 1
+    def point_to_stage(px: float, py: float) -> int:
+        if stage_grid is not None:
+            sx = max(0, min(sw - 1, int(px / max(1.0, width) * sw)))
+            sy = max(0, min(sh - 1, int(py / max(1.0, height) * sh)))
+            lbl = int(stage_grid[sy, sx])
+            if 0 <= lbl < target_v:
+                return lbl
+        best_i = 0
+        best_d = float("inf")
+        for idx, (cx, cy) in enumerate(centroids):
+            d = (px - cx) ** 2 + (py - cy) ** 2
+            if d < best_d:
+                best_d = d
+                best_i = idx
+        return best_i
 
     stage_polys: List[List[List[Tuple[float, float]]]] = [[] for _ in range(target_v)]
     for poly in polylines:
         if not poly:
             continue
-        mid = poly[len(poly) // 2]
-        coord = mid[0] if horizontal else mid[1]
-        stage_polys[coord_to_stage(coord)].append(poly)
+        pts_arr = np.asarray(poly, dtype=np.float32)
+        mx = float(np.median(pts_arr[:, 0]))
+        my = float(np.median(pts_arr[:, 1]))
+        stage_polys[point_to_stage(mx, my)].append(poly)
 
     stage_brushes: List[List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]]] = [[] for _ in range(target_v)]
-    # Determine compact regions so local facial strokes stay cleanly together in one vignette
     region_stage: Dict[int, int] = {}
     for r_i, rc in enumerate(region_crops):
         if rc is None:
             continue
         ox, oy, r_mask = rc
         rh, rw = r_mask.shape[:2]
-        rx0, ry0, rx1, ry1 = ox, oy, ox + rw, oy + rh
-        span = (rx1 - rx0) if horizontal else (ry1 - ry0)
-        if span <= (axis_len / max(2, target_v)) * 1.15:
-            center_c = (rx0 + rx1) * 0.5 if horizontal else (ry0 + ry1) * 0.5
-            region_stage[r_i] = coord_to_stage(center_c)
+        if rw <= width * 0.72 and rh <= (height / max(2, target_v)) * 1.15:
+            region_stage[r_i] = point_to_stage(ox + rw * 0.5, oy + rh * 0.5)
 
     for op in brush_ops:
         p0, p1, _down, _br, r_idx = op
         if r_idx in region_stage:
             s_idx = region_stage[r_idx]
         else:
-            coord = (p0[0] + p1[0]) * 0.5 if horizontal else (p0[1] + p1[1]) * 0.5
-            s_idx = coord_to_stage(coord)
+            s_idx = point_to_stage((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5)
         stage_brushes[s_idx].append(op)
 
     stages: List[Tuple[List[Tuple[Tuple[float, float], Tuple[float, float], bool]], List[Tuple[Tuple[float, float], Tuple[float, float], bool, int, int]], np.ndarray]] = []
@@ -2015,11 +2171,12 @@ def _build_vignette_stages(
         if not c_ops and not b_ops:
             continue
         band_mask = np.zeros((height, width), dtype=np.float32)
-        c0, c1 = cuts[s_idx], cuts[s_idx + 1]
-        if horizontal:
-            band_mask[:, c0:c1] = 1.0
+        if stage_grid is not None:
+            m_small = ((stage_grid == s_idx).astype(np.uint8)) * 255
+            m_full = Image.fromarray(m_small, mode="L").resize((width, height), Image.Resampling.BILINEAR)
+            band_mask = np.clip(np.asarray(m_full, dtype=np.float32) / 255.0, 0.0, 1.0)
         else:
-            band_mask[c0:c1, :] = 1.0
+            band_mask[:, :] = 1.0
         stages.append((c_ops, b_ops, band_mask))
 
     if not stages:
@@ -2043,6 +2200,7 @@ def render_sketch_video(
     duration: float = 50.0,
     fps: int = 30,
     audio_style: str = "plotter",
+    custom_audio: Optional[str] = None,
     preview_only: bool = False,
     thumbnail_only: bool = False,
     thumb_style: str = "eyes_wip",
@@ -2248,10 +2406,12 @@ def render_sketch_video(
     lift_end_f = int(total_frames * 0.92)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    include_audio = audio_style != "mute"
+    has_custom_audio = bool(audio_style == "custom_audio" and custom_audio and os.path.exists(custom_audio))
+    include_audio = audio_style != "mute" and audio_style != "custom_audio"
+    needs_mux = include_audio or has_custom_audio
     tmp_wav = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name if include_audio else None
-    tmp_vid = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False).name if include_audio else None
-    pipe_target = tmp_vid if include_audio else output_path
+    tmp_vid = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False).name if needs_mux else None
+    pipe_target = tmp_vid if needs_mux else output_path
 
     encode_cmd = [
         ffmpeg_bin, "-y",
@@ -2527,7 +2687,27 @@ def render_sketch_video(
             raise RuntimeError(f"FFmpeg video encode failed ({ret}): {stderr_out[-600:]}")
 
         actual_dur = len(speeds) / float(fps)
-        if include_audio and tmp_wav and tmp_vid:
+        if has_custom_audio and custom_audio and tmp_vid:
+            fade_st = max(0.0, actual_dur - 1.0)
+            mux_cmd = [
+                ffmpeg_bin, "-y",
+                "-i", tmp_vid,
+                "-stream_loop", "-1",
+                "-i", custom_audio,
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-af", f"atrim=0:{actual_dur:.3f},afade=t=in:st=0:d=0.25,afade=t=out:st={fade_st:.3f}:d=1.0",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-shortest",
+                "-movflags", "+faststart",
+                output_path,
+            ]
+            mux_res = subprocess.run(mux_cmd, capture_output=True, text=True)
+            if mux_res.returncode != 0:
+                raise RuntimeError(f"FFmpeg custom audio mux failed: {mux_res.stderr[-500:]}")
+        elif include_audio and tmp_wav and tmp_vid:
             synth_pencil_audio_wav(
                 tmp_wav,
                 actual_dur,
@@ -2570,7 +2750,8 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=50.0)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--audio", choices=["0", "1"], default="1")
-    parser.add_argument("--audio-style", choices=["plotter", "marker", "chalk", "mute"], default=None)
+    parser.add_argument("--audio-style", choices=["plotter", "marker", "chalk", "mute", "custom_audio"], default=None)
+    parser.add_argument("--custom-audio", default=None)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--thumbnail-only", action="store_true")
     parser.add_argument("--thumb-style", choices=["eyes_wip", "diagonal_split", "color_spotlight", "hero_color_bloom"], default="eyes_wip")
@@ -2592,7 +2773,7 @@ def main() -> None:
         draw_sequence=args.draw_sequence,
         color_order=args.color_order, pen_hold=args.pen_hold, lines_ratio=args.lines_ratio,
         duration=max(8.0, min(120.0, args.duration)), fps=max(15, min(60, args.fps)),
-        audio_style=resolved_audio, preview_only=args.preview_only,
+        audio_style=resolved_audio, custom_audio=args.custom_audio, preview_only=args.preview_only,
         thumbnail_only=args.thumbnail_only, thumb_style=args.thumb_style,
         opening_hook=args.opening_hook, ffmpeg_bin=args.ffmpeg,
     )

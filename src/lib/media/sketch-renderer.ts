@@ -21,7 +21,7 @@ export type SketchDrawMode = "lines_color" | "lines_only";
 export type SketchDrawSequence = "full_bw_then_color" | "vignette_by_vignette";
 export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
 export type SketchPenHold = "light" | "medium" | "strong";
-export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute";
+export type SketchAudioStyle = "plotter" | "marker" | "chalk" | "mute" | "custom_audio";
 export type SketchThumbnailStyle = "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom";
 export type SketchOpeningHook = "none" | "reverse_erase" | "robotic_angles" | "confetti_crunch" | "compare_wipe";
 
@@ -48,6 +48,7 @@ export interface RenderProgressiveSketchOptions {
   fps?: number;
   includeAudio?: boolean;
   audioStyle?: SketchAudioStyle;
+  customAudioPath?: string;
   previewOnly?: boolean;
   thumbnailOnly?: boolean;
   thumbStyle?: SketchThumbnailStyle;
@@ -159,6 +160,9 @@ export async function renderProgressiveSketchVideo(
     "--duration", String(duration),
     "--fps", String(fps),
     "--audio-style", audioStyle,
+    ...(audioStyle === "custom_audio" && opts.customAudioPath
+      ? ["--custom-audio", opts.customAudioPath]
+      : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),
     ...(opts.thumbnailOnly ? ["--thumbnail-only", "--thumb-style", opts.thumbStyle ?? "eyes_wip"] : []),

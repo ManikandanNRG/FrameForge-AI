@@ -27,12 +27,18 @@ def _stylize_frame(im: Image.Image, mode: str, crop_bottom_pct: float) -> Image.
     w, h = im.size
     if crop_bottom_pct > 0.0:
         keep_h = max(32, int(round(h * (1.0 - min(0.28, crop_bottom_pct)))))
-        # Trim tiny left/right black bars as well if present
         im = im.crop((0, 0, w, keep_h))
+
+    # Gentle shadow lift only for genuinely dark frames so sunlit/warm faces never clip
+    stat_arr = np.asarray(im, dtype=np.float32)
+    mean_luma = float((0.299 * stat_arr[:, :, 0] + 0.587 * stat_arr[:, :, 1] + 0.114 * stat_arr[:, :, 2]).mean())
+    if mean_luma < 85.0:
+        lifted = np.power(np.clip(stat_arr / 255.0, 0.0, 1.0), 0.82) * 255.0
+        im = Image.fromarray(np.clip(lifted, 0, 255).astype(np.uint8), mode="RGB")
 
     if mode == "clean_photo":
         out = ImageEnhance.Contrast(im).enhance(1.06)
-        out = ImageEnhance.Color(out).enhance(1.08)
+        out = ImageEnhance.Color(out).enhance(1.12)
         return out.filter(ImageFilter.UnsharpMask(radius=1.4, percent=115, threshold=2))
 
     # Work at high normalized scale so filters smooth compression blocks instead of losing facial features
@@ -42,29 +48,29 @@ def _stylize_frame(im: Image.Image, mode: str, crop_bottom_pct: float) -> Image.
 
     if mode == "doodle_ink":
         # Smooth color blocks + crisp dark ink contours for clean cartoon/sticker doodle feel
-        smooth = hi.filter(ImageFilter.MedianFilter(size=5)).filter(ImageFilter.SMOOTH_MORE)
-        flat = smooth.quantize(colors=18, method=Image.Quantize.MEDIANCUT).convert("RGB")
-        flat = ImageEnhance.Color(flat).enhance(1.30)
-        flat = ImageEnhance.Contrast(flat).enhance(1.12)
+        smooth = hi.filter(ImageFilter.MedianFilter(size=3)).filter(ImageFilter.SMOOTH_MORE)
+        flat = smooth.quantize(colors=24, method=Image.Quantize.MEDIANCUT).convert("RGB")
+        flat = ImageEnhance.Color(flat).enhance(1.26)
+        flat = ImageEnhance.Brightness(flat).enhance(1.06)
 
-        gray = np.asarray(ImageOps.grayscale(hi.filter(ImageFilter.GaussianBlur(radius=1.0))), dtype=np.float32)
+        gray = np.asarray(ImageOps.grayscale(hi.filter(ImageFilter.GaussianBlur(radius=0.9))), dtype=np.float32)
         gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
         gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
         edge = np.hypot(gx, gy)
-        ink = np.clip((edge - 12.0) / 14.0, 0.0, 1.0)
+        ink = np.clip((edge - 14.0) / 16.0, 0.0, 1.0)
         arr = np.asarray(flat, dtype=np.float32)
         ink_col = np.array([26.0, 22.0, 24.0], dtype=np.float32)
-        blended = arr * (1.0 - ink[:, :, None] * 0.78) + ink_col * (ink[:, :, None] * 0.78)
+        blended = arr * (1.0 - ink[:, :, None] * 0.72) + ink_col * (ink[:, :, None] * 0.72)
         return Image.fromarray(np.clip(blended, 0, 255).astype(np.uint8), mode="RGB")
 
-    # Default: "oil_paint" — smooths video compression into rich painterly Cinema Illustration
-    painterly = hi.filter(ImageFilter.MedianFilter(size=5))
-    detail_soft = hi.filter(ImageFilter.GaussianBlur(radius=0.8))
-    p_arr = np.asarray(painterly, dtype=np.float32) * 0.70 + np.asarray(detail_soft, dtype=np.float32) * 0.30
+    # Default: "oil_paint" — luminous painterly illustration keeping clean facial highlights (zero muddy posterize)
+    painterly = hi.filter(ImageFilter.MedianFilter(size=3)).filter(ImageFilter.SMOOTH)
+    p_arr = np.asarray(painterly, dtype=np.float32) * 0.62 + np.asarray(hi, dtype=np.float32) * 0.38
     out = Image.fromarray(np.clip(p_arr, 0, 255).astype(np.uint8), mode="RGB")
+    out = ImageEnhance.Brightness(out).enhance(1.05)
     out = ImageEnhance.Color(out).enhance(1.22)
-    out = ImageEnhance.Contrast(out).enhance(1.10)
-    out = out.filter(ImageFilter.UnsharpMask(radius=1.6, percent=95, threshold=3))
+    out = ImageEnhance.Contrast(out).enhance(1.06)
+    out = out.filter(ImageFilter.UnsharpMask(radius=1.5, percent=105, threshold=2))
     return out
 
 
@@ -91,40 +97,39 @@ def _make_diagonal_bristle_mask(
     soften_left: bool = True,
     soften_right: bool = True,
 ) -> np.ndarray:
-    """Generates a soft feathered diagonal artist-brush mask (smooth parallel streaks, zero sawtooth spikes)."""
+    """Generates a dreamy soft rounded-vignette watercolor wash mask (zero harsh sawtooth edges)."""
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     rad = math.radians(tilt_deg)
     ca, sa = math.cos(rad), math.sin(rad)
-    # Orthogonal coord across bristles vs along bristles
-    cross = -xx * sa + yy * ca
-    # Multi-frequency smooth parallel brush-hair modulation across bristles + tiny hand tremor
-    streaks = (
-        np.sin(cross * 0.14 + rng.uniform(0, 6.28)) * 0.42
-        + np.sin(cross * 0.31 + rng.uniform(0, 6.28)) * 0.33
-        + np.sin(cross * 0.045 + rng.uniform(0, 6.28)) * 0.25
+    # Softly tilted super-ellipse distance so edges wrap naturally around faces without slicing eyes
+    nx = (xx - w * 0.5) / max(1.0, w * 0.44)
+    ny = (yy - h * 0.48) / max(1.0, h * 0.43)
+    rx = nx * ca + ny * sa * 0.25
+    ry = -nx * sa * 0.25 + ny * ca
+    ellip = np.sqrt((np.abs(rx) ** 2.4) + (np.abs(ry) ** 2.4))
+
+    # Gentle organic edge variation blurred smoothly instead of sharp zig-zags
+    organic = (
+        np.sin((xx * sa - yy * ca) * 0.025 + rng.uniform(0, 6.28)) * 0.055
+        + np.sin((xx * ca + yy * sa) * 0.04 + rng.uniform(0, 6.28)) * 0.035
     )
+    alpha = np.clip((1.05 - (ellip + organic)) / 0.24, 0.0, 1.0)
 
-    alpha = np.ones((h, w), dtype=np.float32)
-    edge_soft = max(26.0, min(w, h) * 0.095)
-    slope = math.tan(math.radians(-18.0 if (seed % 2 == 0) else 15.0))
-    y_slope = (xx - w * 0.5) * slope
-    x_slope = (yy - h * 0.5) * 0.14
+    if not soften_top:
+        alpha = np.where(yy < h * 0.35, np.maximum(alpha, np.clip((1.04 - np.abs(nx)) / 0.16, 0.0, 1.0)), alpha)
+    if not soften_bot:
+        alpha = np.where(yy > h * 0.65, np.maximum(alpha, np.clip((1.04 - np.abs(nx)) / 0.16, 0.0, 1.0)), alpha)
+    if not soften_left:
+        alpha = np.where(xx < w * 0.25, np.maximum(alpha, 0.9), alpha)
+    if not soften_right:
+        alpha = np.where(xx > w * 0.75, np.maximum(alpha, 0.9), alpha)
 
-    if soften_left:
-        lc = 28.0 + x_slope + streaks * (edge_soft * 0.28)
-        alpha *= np.clip((xx - lc) / max(32.0, w * 0.10), 0.0, 1.0)
-    if soften_right:
-        rc = (w - 28.0) + x_slope + streaks * (edge_soft * 0.28)
-        alpha *= np.clip((rc - xx) / max(32.0, w * 0.10), 0.0, 1.0)
-    if soften_top:
-        tc = h * 0.10 + y_slope * 0.35 + streaks * (edge_soft * 0.32)
-        alpha *= np.clip((yy - tc) / max(32.0, h * 0.11), 0.0, 1.0)
-    if soften_bot:
-        bc = h * 0.90 + y_slope * 0.35 + streaks * (edge_soft * 0.32)
-        alpha *= np.clip((bc - yy) / max(32.0, h * 0.11), 0.0, 1.0)
-
-    return np.clip(alpha, 0.0, 1.0)
+    blur_r = max(12.0, min(w, h) * 0.038)
+    alpha_im = Image.fromarray(np.clip(alpha * 255.0, 0, 255).astype(np.uint8), mode="L").filter(
+        ImageFilter.GaussianBlur(radius=blur_r)
+    )
+    return np.clip(np.asarray(alpha_im, dtype=np.float32) / 255.0, 0.0, 1.0)
 
 
 def build_diagonal_collage(

@@ -228,6 +228,7 @@ export interface RenderFlipbookOptions {
   aspect?: SketchAspectRatio;
   isolateSubject?: boolean;
   includeIntro?: boolean;
+  cropBottomPercent?: number;
   audioMode?: FlipbookAudioMode;
   customAudioPath?: string;
   previewOnly?: boolean;
@@ -308,6 +309,7 @@ export async function renderFlipbookVideo(
     "--aspect", aspect,
     "--isolate-subject", opts.isolateSubject === false ? "0" : "1",
     "--include-intro", opts.includeIntro === false ? "0" : "1",
+    "--crop-bottom", ((Math.max(0, Math.min(28, opts.cropBottomPercent ?? 8))) / 100).toFixed(3),
     "--audio-mode", audioMode,
     ...(audioMode === "custom_audio" && opts.customAudioPath
       ? ["--custom-audio", opts.customAudioPath]

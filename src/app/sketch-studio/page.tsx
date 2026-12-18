@@ -234,10 +234,16 @@ export default function SketchStudioPage() {
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
+  const [flipCropBottomPercent, setFlipCropBottomPercent] = useState<number>(10);
+  const [flipPosePromptSubject, setFlipPosePromptSubject] = useState<string>(
+    "Madhavan in open white shirt & blue jeans singing & dancing joyfully"
+  );
   const [flipAudioMode, setFlipAudioMode] = useState<
     "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
   >("song_and_flip");
   const [flipPreviewPath, setFlipPreviewPath] = useState<string | null>(null);
+  const [flipPreviewVersion, setFlipPreviewVersion] = useState<number>(0);
+  const [flipPreviewLabel, setFlipPreviewLabel] = useState<string>("");
   const [flipPreviewing, setFlipPreviewing] = useState<boolean>(false);
   const [flipRendering, setFlipRendering] = useState<boolean>(false);
   const [selectedFramePaths, setSelectedFramePaths] = useState<string[]>([]);
@@ -548,6 +554,7 @@ export default function SketchStudioPage() {
       form.append("flipFps", String(flipFps));
       form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
+      form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
       if (flipAudioMode === "custom_audio") {
         if (customAudioFile) form.append("customAudioFile", customAudioFile);
@@ -563,7 +570,19 @@ export default function SketchStudioPage() {
       if (!r.ok) throw new Error(d.error?.message || "Flipbook rendering failed");
 
       if (previewOnly) {
-        if (d.data?.previewPath) setFlipPreviewPath(d.data.previewPath);
+        if (d.data?.previewPath) {
+          setFlipPreviewPath(d.data.previewPath);
+          setFlipPreviewVersion(Date.now());
+          setFlipPreviewLabel(
+            `${flipStyle === "desk_cards" ? "Desk Cards" : "Thumb Pad"} · ${
+              flipArtStyle === "flat_comic"
+                ? "Flat Comic Markers"
+                : flipArtStyle === "color_pencil"
+                ? "Colored Pencil"
+                : "B&W Pencil Ink"
+            }`
+          );
+        }
       } else {
         if (d.data?.media) setActiveVideo(d.data.media);
         if (d.data?.projectId) setActiveProjectId(d.data.projectId);
@@ -1165,7 +1184,7 @@ export default function SketchStudioPage() {
                         </div>
                       </label>
 
-                      <div className="grid grid-cols-3 gap-2 pt-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                         <div>
                           <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
                             Trim Start (sec)
@@ -1205,11 +1224,79 @@ export default function SketchStudioPage() {
                             className="w-full accent-amber-600 mt-1.5"
                           />
                         </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                            Trim Watermark ({flipCropBottomPercent}%)
+                          </label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={22}
+                            value={flipCropBottomPercent}
+                            onChange={(e) => setFlipCropBottomPercent(Number(e.target.value))}
+                            className="w-full accent-amber-600 mt-1.5"
+                          />
+                        </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-2.5 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
-                      <label className="cursor-pointer flex items-center gap-2.5">
+                    <div className="space-y-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
+                      {/* Built-in ChatGPT Multi-Pose Grid Prompt Helper */}
+                      {(() => {
+                        const totalPoses = flipGridCols * flipGridRows;
+                        const subjectDesc =
+                          flipPosePromptSubject.trim() ||
+                          songOrMovie.trim() ||
+                          "Classic Tamil film hero dancing joyfully";
+                        const styleDesc =
+                          flipArtStyle === "pencil_ink"
+                            ? "clean crisp black fine-liner ink line-art with light pencil cross-hatching on pure white paper (no heavy shadows)"
+                            : flipArtStyle === "color_pencil"
+                            ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on ivory paper"
+                            : "Chammak Challo viral flipbook style: bold clean black ink outlines with bright flat cel-marker colors (no photo shading, no muddy shadows, pure clean white background)";
+                        const gridPrompt = [
+                          `Create a clean ${flipGridCols} columns × ${flipGridRows} rows (${totalPoses} sequential frames) full-body animation flipbook sprite grid in landscape 16:9 / 3:2 sheet on a PURE SOLID WHITE background (#FFFFFF).`,
+                          `Subject & Action: ${subjectDesc}. Show ${totalPoses} smooth step-by-step consecutive dance / walking motion poses flowing left-to-right from top row (#1) to bottom-right (#${totalPoses}).`,
+                          `Consistency & Framing: Keep the EXACT same character face, hairstyle, outfit, and full-body proportions (head-to-toe with generous white margin inside every cell — do NOT crop head or feet).`,
+                          `Art Style: ${styleDesc}. STRICTLY NO grid borders, NO numbers, NO text captions, NO watermark.`,
+                        ].join("\n");
+
+                        return (
+                          <div className="rounded-xl border border-amber-200 bg-white p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                                Step A: Generate a {flipGridCols}×{flipGridRows} ({totalPoses}-Pose) Sheet in ChatGPT / Gemini
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => copyText(gridPrompt, "flip_grid_prompt")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-white transition"
+                              >
+                                {copiedKey === "flip_grid_prompt" ? (
+                                  <Check className="h-3 w-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {copiedKey === "flip_grid_prompt"
+                                  ? "Copied Grid Prompt!"
+                                  : `Copy ${flipGridCols}×${flipGridRows} ChatGPT Prompt`}
+                              </button>
+                            </div>
+                            <input
+                              value={flipPosePromptSubject}
+                              onChange={(e) => setFlipPosePromptSubject(e.target.value)}
+                              placeholder="Describe character + outfit + dance/walk action (e.g. Madhavan in white shirt dancing step-by-step)"
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-amber-400 focus:bg-white focus:outline-none"
+                            />
+                            <p className="text-[10px] text-slate-500 leading-relaxed">
+                              Paste this prompt into ChatGPT (+ your character photo if needed), save the generated {flipGridCols}×{flipGridRows} sheet, then upload it below in Step B!
+                            </p>
+                          </div>
+                        );
+                      })()}
+
+                      <label className="cursor-pointer flex items-center gap-2.5 pt-1">
                         <input
                           type="file"
                           accept="image/*"
@@ -1226,11 +1313,11 @@ export default function SketchStudioPage() {
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-slate-900 truncate">
                             {flipGridFile
-                              ? `Selected Action Grid: ${flipGridFile.name}`
-                              : "Click to Upload ChatGPT / AI Pose Sheet (e.g. 3×2 or 4×2)"}
+                              ? `Step B Loaded: ${flipGridFile.name}`
+                              : `Step B: Upload Your ${flipGridCols}×${flipGridRows} ChatGPT Pose Sheet Here`}
                           </p>
                           <p className="text-[10px] text-slate-500">
-                            Slices sequential poses onto numbered paper cards &amp; loops smoothly!
+                            Automatically slices all {flipGridCols * flipGridRows} poses onto numbered desk cards &amp; loops smoothly!
                           </p>
                         </div>
                       </label>
@@ -1376,11 +1463,22 @@ export default function SketchStudioPage() {
 
                   {flipPreviewPath && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-1.5">
-                      <p className="text-[10px] font-bold text-amber-900">
-                        4-Card Flipbook Style Preview (Before Full Render)
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold text-amber-900">
+                          4-Card Preview: {flipPreviewLabel || "Ready"}
+                        </p>
+                        <span className="text-[10px] text-amber-800">
+                          {flipSourceType === "video"
+                            ? `Final MP4: ~${(
+                                Math.max(2, flipEndSec - flipStartSec) +
+                                (flipStyle === "desk_cards" && flipIncludeIntro ? 3.9 : 0) +
+                                1.0
+                              ).toFixed(1)}s`
+                            : `${flipGridCols * flipGridRows} cards looped ×3`}
+                        </span>
+                      </div>
                       <img
-                        src={fileUrl(flipPreviewPath, flipPreviewPath)}
+                        src={fileUrl(flipPreviewPath, `${flipPreviewPath}-${flipPreviewVersion}`)}
                         alt="Flipbook 4-card preview"
                         className="w-full rounded-lg border border-slate-200 bg-white"
                       />

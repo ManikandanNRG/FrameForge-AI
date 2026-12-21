@@ -21,7 +21,7 @@ const ALLOWED_VIDEO_EXT = new Set(["mp4", "mov", "webm", "mkv", "m4v"]);
 const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
 const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 
-const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip"]);
+const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip", "cutout_puppets"]);
 const VALID_ART_STYLES = new Set<FlipbookArtStyle>(["flat_comic", "pencil_ink", "color_pencil"]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_AUDIO_MODES = new Set<FlipbookAudioMode>([
@@ -162,7 +162,9 @@ export const POST = apiHandler(async (req) => {
   }
 
   let resolvedCustomAudio: string | undefined;
-  if (audioMode === "custom_audio" && !previewOnly) {
+  const wantsSongAudio =
+    audioMode === "custom_audio" || audioMode === "song_and_flip" || audioMode === "song_only";
+  if (wantsSongAudio && !previewOnly) {
     if (customAudioFile && customAudioFile.size > 0) {
       const aExt = (path.extname(customAudioFile.name).replace(".", "") || "mp3").toLowerCase();
       if (!ALLOWED_AUDIO_EXT.has(aExt)) {
@@ -176,10 +178,13 @@ export const POST = apiHandler(async (req) => {
         throw forbidden("Custom audio path is outside registered media roots.");
       }
       if (!existsSync(cand)) {
-        throw badRequest("Selected custom audio file no longer exists.");
+        if (audioMode === "custom_audio") {
+          throw badRequest("Selected custom audio file no longer exists.");
+        }
+      } else {
+        resolvedCustomAudio = cand;
       }
-      resolvedCustomAudio = cand;
-    } else {
+    } else if (audioMode === "custom_audio") {
       throw badRequest("Please select or upload an MP3/WAV file for Custom Song Audio.");
     }
   }

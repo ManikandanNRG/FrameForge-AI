@@ -58,4 +58,32 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     );
     expect(escapeRes.status).toBe(403);
   });
+
+  it("includes scripts/sketch_pose_sheet.py and validates analyze-pose-grid inputs cleanly", async () => {
+    expect(existsSync(path.resolve(process.cwd(), "scripts", "sketch_pose_sheet.py"))).toBe(true);
+    const { POST } = await import("@/app/api/sketch-studio/analyze-pose-grid/route");
+
+    const missingForm = new FormData();
+    missingForm.append("cols", "3");
+    missingForm.append("rows", "2");
+    const missingRes = await POST(
+      new NextRequest("http://localhost:3000/api/sketch-studio/analyze-pose-grid", {
+        method: "POST",
+        body: missingForm,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    expect(missingRes.status).toBe(422);
+
+    const traversalForm = new FormData();
+    traversalForm.append("existingVideoPath", "C:/Windows/System32/cmd.exe");
+    const traversalRes = await POST(
+      new NextRequest("http://localhost:3000/api/sketch-studio/analyze-pose-grid", {
+        method: "POST",
+        body: traversalForm,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    expect(traversalRes.status).toBe(403);
+  });
 });

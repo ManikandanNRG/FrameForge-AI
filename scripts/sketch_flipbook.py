@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Cinema Sketch Feature 1 — Flipbook & Desk-Card Stop-Motion Renderer.
+"""Cinema Sketch Feature 1 — Flipbook, Playing-Card Desk & Paper-Cutout Stop-Motion Renderer.
 
 Converts any uploaded video segment (or multi-pose sprite grid / frame list) into either:
-  1. `desk_cards` (Chammak Challo / #sudipto_arts style): numbered textured paper cards
-     with optional "Drawing Card #1" intro + Desk Showcase Grid glide + sequential playback.
-  2. `thumb_flip` (Classic Handheld Flipbook style): left binder-clipped stack with
-     right thumb hold + realistic upward page-flip motion sweep.
-
-Uses MediaPipe `selfie_segmenter.tflite` (when available) + OpenCV bilateral/edge filters
-to isolate the performer/subject onto clean textured drawing paper with flat comic colors,
-pencil ink, or colored-pencil look, and muxes synced song audio + procedural paper-flip ASMR.
+  1. `desk_cards` (Chammak Challo / Playing-Card & L-Bracket Desk): physical cotton paper cards
+     with independent lower deck corners, shifting paper lighting/angles, tabletop L-registration
+     corner marks, optional Card #1 contour-draw + Random Playing-Card Scatter + 3D Perspective
+     Wood Tabletop Close-Up intro, and fast stop-motion playback.
+  2. `cutout_puppets` (Kalyani Dance Paper-Cutout Stop-Motion): hand-cut white-bordered silhouette
+     puppets with bottom numbered paper tab strip, optional layered fanned stack intro, and
+     studio bokeh tabletop bounce playback.
+  3. `thumb_flip` (Classic Handheld Flipbook style): left binder-clipped stack with right thumb
+     hold + realistic upward page-flip motion sweep.
 """
 
 import argparse
@@ -45,9 +46,11 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SEG_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_segmenter.tflite")
 HANDS_DIR = os.path.join(SCRIPT_DIR, "assets", "hands")
 
+BASE_PAPER_RGB = (249, 248, 244)
+
 
 class SubjectIsolator:
-    """Lazy-loaded MediaPipe SelfieSegmenter for isolating human dancers/subjects onto blank paper."""
+    """Lazy-loaded MediaPipe SelfieSegmenter tuned to keep fast-moving hands whole & fill internal dress holes."""
 
     def __init__(self, enabled: bool = True) -> None:
         self.segmenter = None
@@ -69,36 +72,46 @@ class SubjectIsolator:
             result = self.segmenter.segment(mp_img)
             if not result.confidence_masks:
                 return None
-            # Selfie segmenter outputs [background, person] or [person]
             conf = result.confidence_masks[-1].numpy_view()
             if conf.ndim == 3:
                 conf = conf[:, :, 0]
             mask = np.clip(conf.astype(np.float32), 0.0, 1.0)
-            bin_u8 = ((mask > 0.48).astype(np.uint8)) * 255
-            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, k)
-            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
 
-            # Connected-component cleanup: keep ONLY major human bodies, drop detached noise islands (< 8% area / tiny blobs)
+            # Lower threshold (0.35) preserves fast-moving motion-blurred hands/forearms cleanly
+            bin_u8 = ((mask > 0.35).astype(np.uint8)) * 255
+            k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+            k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, k_open)
+            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_CLOSE, k_close)
+
+            # Connected-component cleanup: keep primary human figure(s), drop stray background islands
             num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(bin_u8)
             if num_c <= 1:
                 return None
             areas = [int(stats_c[i, cv2.CC_STAT_AREA]) for i in range(1, num_c)]
             max_area = max(areas)
             total_px = float(bin_u8.shape[0] * bin_u8.shape[1])
-            # If the largest person shape is < 7.5% of frame, skip cutout (avoids Rorschach blobs on wide overhead shots)
-            if max_area < total_px * 0.075:
+            if max_area < total_px * 0.065:
                 return None
             cleaned = np.zeros_like(bin_u8)
             for idx_c in range(1, num_c):
                 a = int(stats_c[idx_c, cv2.CC_STAT_AREA])
-                if a >= max(max_area * 0.28, int(total_px * 0.05)):
+                if a >= max(max_area * 0.25, int(total_px * 0.045)):
                     cleaned[lbl_c == idx_c] = 255
 
+            # Fill interior dress/body holes (< 3.5% of frame) so skirt pleats & saree folds never tear open
+            contours, hierarchy = cv2.findContours(cleaned, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+            if hierarchy is not None and len(hierarchy) > 0:
+                h_arr = hierarchy[0]
+                for c_idx, cnt in enumerate(contours):
+                    if h_arr[c_idx][3] != -1:  # Interior hole contour
+                        if cv2.contourArea(cnt) < total_px * 0.035:
+                            cv2.drawContours(cleaned, [cnt], -1, 255, thickness=-1)
+
             fg_frac = float((cleaned > 0).mean())
-            if fg_frac < 0.075 or fg_frac > 0.94:
+            if fg_frac < 0.065 or fg_frac > 0.94:
                 return None
-            soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (7, 7), 1.5)
+            soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (7, 7), 1.4)
             return np.clip(soft, 0.0, 1.0)
         except Exception:
             return None
@@ -113,6 +126,12 @@ def _load_card_font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
+def _is_dark_or_blank_frame(rgb_arr: np.ndarray) -> bool:
+    """Detects fade-in black or completely blank frames so Card #1 is never black."""
+    gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
+    return float(gray.mean()) < 22.0 or float(gray.std()) < 9.0
+
+
 def _crop_bottom_watermark(rgb_arr: np.ndarray, crop_bottom_pct: float) -> np.ndarray:
     if crop_bottom_pct <= 0.0:
         return rgb_arr
@@ -121,26 +140,82 @@ def _crop_bottom_watermark(rgb_arr: np.ndarray, crop_bottom_pct: float) -> np.nd
     return rgb_arr[:keep_h, :, :]
 
 
+def _is_clean_white_paper_card(rgb_arr: np.ndarray) -> bool:
+    """Detects whether a card already sits on clean white/ivory studio paper (e.g. ChatGPT pose sheet)."""
+    h, w, _ = rgb_arr.shape
+    bw = max(4, int(min(w, h) * 0.05))
+    border_px = np.concatenate(
+        [
+            rgb_arr[:bw, :, :].reshape(-1, 3),
+            rgb_arr[h - bw :, :, :].reshape(-1, 3),
+            rgb_arr[:, :bw, :].reshape(-1, 3),
+            rgb_arr[:, w - bw :, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    white_frac = float((border_px.min(axis=1) >= 225).mean())
+    return white_frac >= 0.72
+
+
+def _extract_subject_alpha_for_cutout(
+    rgb_arr: np.ndarray,
+    fg_mask: Optional[np.ndarray],
+    is_clean_sheet: bool,
+) -> np.ndarray:
+    """Builds clean [0..1] foreground mask for either raw video (MediaPipe) or white-paper illustration."""
+    h, w, _ = rgb_arr.shape
+    if fg_mask is not None and not is_clean_sheet:
+        return np.clip((fg_mask - 0.25) / 0.55, 0.0, 1.0)
+    # Clean white paper sheet: isolate drawn subject via non-white ink/color pixels + close gaps
+    min_ch = rgb_arr.min(axis=2)
+    fg = ((min_ch < 236).astype(np.uint8)) * 255
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+    contours, hierarchy = cv2.findContours(fg, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is not None and len(hierarchy) > 0:
+        for idx_c, cnt in enumerate(contours):
+            if hierarchy[0][idx_c][3] != -1 and cv2.contourArea(cnt) < (h * w * 0.06):
+                cv2.drawContours(fg, [cnt], -1, 255, thickness=-1)
+    if int((fg > 0).sum()) < int(h * w * 0.03):
+        return np.ones((h, w), dtype=np.float32)
+    return cv2.GaussianBlur(fg.astype(np.float32) / 255.0, (5, 5), 1.0)
+
+
 def _stylize_to_card_art(
     rgb_arr: np.ndarray,
     art_style: str,
     fg_mask: Optional[np.ndarray],
-    paper_rgb: Tuple[int, int, int] = (250, 248, 243),
+    paper_rgb: Tuple[int, int, int] = BASE_PAPER_RGB,
+    is_clean_sheet: bool = False,
 ) -> np.ndarray:
-    """Converts a video frame or grid cell into unmistakably hand-drawn Flipbook art on textured paper."""
+    """Converts a video frame or grid cell into crisp hand-drawn Flipbook art matched exactly to card paper."""
     h, w, _ = rgb_arr.shape
 
-    # Equalize harsh movie studio lighting via gentle CLAHE on luminance + warm shadow lift
+    if is_clean_sheet and art_style == "flat_comic":
+        pil_clean = Image.fromarray(rgb_arr, mode="RGB")
+        pil_clean = ImageEnhance.Color(pil_clean).enhance(1.12)
+        pil_clean = ImageEnhance.Brightness(pil_clean).enhance(1.03)
+        arr_c = np.asarray(pil_clean, dtype=np.float32)
+        paper_f = np.full((h, w, 3), np.array(paper_rgb, dtype=np.float32), dtype=np.float32)
+        min_ch = arr_c.min(axis=2)
+        bg_blend = np.clip((min_ch - 238.0) / 14.0, 0.0, 1.0)[:, :, None]
+        out = arr_c * (1.0 - bg_blend) + paper_f * bg_blend
+        return np.clip(out, 0, 255).astype(np.uint8)
+
     bgr0 = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
     lab = cv2.cvtColor(bgr0, cv2.COLOR_BGR2LAB)
     l_ch, a_ch, b_ch = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(6, 6))
     l_eq = clahe.apply(l_ch)
-    # Blend balanced 60% CLAHE + 40% brightness-lifted luma so shadows clear without washing skin out
-    l_blend = np.clip(l_eq.astype(np.float32) * 0.55 + np.power(l_ch.astype(np.float32) / 255.0, 0.72) * 255.0 * 0.45, 0, 255).astype(np.uint8)
-    rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
+    if is_clean_sheet:
+        rgb_lit = rgb_arr
+    else:
+        l_blend = np.clip(
+            l_eq.astype(np.float32) * 0.55 + np.power(l_ch.astype(np.float32) / 255.0, 0.72) * 255.0 * 0.45,
+            0,
+            255,
+        ).astype(np.uint8)
+        rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
 
-    # Crisp facial & clothing ink linework computed on RAW un-blurred grayscale (preserves eyes, brows, lips, collar!)
     raw_gray = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2GRAY)
     g_fine = cv2.GaussianBlur(raw_gray.astype(np.float32), (3, 3), 0.65)
     g_broad = cv2.GaussianBlur(raw_gray.astype(np.float32), (7, 7), 1.9)
@@ -150,7 +225,6 @@ def _stylize_to_card_art(
     dark_val = (local_mean - raw_gray.astype(np.float32)) > 6.5
     very_dark = raw_gray < 48
 
-    # Smooth edges & remove 1-4px compression specks while preserving all eyes/nose/lips strokes
     raw_ink_u8 = ((dog_pos | dark_val | very_dark).astype(np.uint8)) * 255
     num_l, lbl_l, stats_l, _ = cv2.connectedComponentsWithStats(raw_ink_u8)
     clean_lines = np.zeros_like(raw_ink_u8)
@@ -159,71 +233,68 @@ def _stylize_to_card_art(
             clean_lines[lbl_l == lid] = 255
     line_dark = cv2.GaussianBlur(clean_lines.astype(np.float32) / 255.0, (3, 3), 0.5)
 
-    # Strong bilateral filter ONLY for color fills (so color fills stay flat & clean like markers/pencil!)
     bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
     smooth = cv2.bilateralFilter(bgr_lit, d=9, sigmaColor=78, sigmaSpace=78)
     smooth = cv2.bilateralFilter(smooth, d=7, sigmaColor=62, sigmaSpace=62)
     smooth_rgb = cv2.cvtColor(smooth, cv2.COLOR_BGR2RGB)
 
-    # Restrict dark lines strictly inside silhouette & draw a crisp hand-inked outer character outline
-    if fg_mask is not None:
-        fg_bin = (fg_mask > 0.42).astype(np.uint8)
+    if fg_mask is not None and not is_clean_sheet:
+        fg_bin = (fg_mask > 0.36).astype(np.uint8)
         halo = cv2.dilate(fg_bin, np.ones((7, 7), np.uint8))
         line_dark = line_dark * halo.astype(np.float32)
         outer = cv2.dilate(fg_bin, np.ones((5, 5), np.uint8))
         inner = cv2.erode(fg_bin, np.ones((3, 3), np.uint8))
         rim = np.clip(outer.astype(np.float32) - inner.astype(np.float32), 0.0, 1.0)
-        line_dark = np.maximum(line_dark, rim * 0.92)
+        line_dark = np.maximum(line_dark, rim * 0.90)
 
     paper_arr = np.full((h, w, 3), np.array(paper_rgb, dtype=np.float32), dtype=np.float32)
 
     if art_style == "pencil_ink":
-        # Pure Classic B&W Ink + Diagonal Graphite Shading (white paper + crisp inked face/eyes/hair, zero solid grey blob!)
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         hatch = np.clip(0.5 + 0.5 * np.sin((xx * 0.78 + yy * 0.62) * 0.55), 0.0, 1.0)
-        # Only mid-dark areas receive crisp diagonal pencil hatching lines
         tone = np.clip((145.0 - g_fine) / 145.0, 0.0, 0.55) * hatch
-        if fg_mask is not None:
-            tone = tone * np.clip((fg_mask - 0.2) / 0.6, 0.0, 1.0)
+        if fg_mask is not None and not is_clean_sheet:
+            tone = tone * np.clip((fg_mask - 0.18) / 0.55, 0.0, 1.0)
         ink_col = np.array([22.0, 20.0, 22.0], dtype=np.float32)
         out = paper_arr * (1.0 - tone[:, :, None] * 0.55) + ink_col * (tone[:, :, None] * 0.55)
         out = out * (1.0 - line_dark[:, :, None] * 0.94) + ink_col * (line_dark[:, :, None] * 0.94)
         return np.clip(out, 0, 255).astype(np.uint8)
 
     if art_style == "color_pencil":
-        # True Colored-Pencil Sketch: crisp graphite outlines + vivid color laid in bold diagonal paper-tooth strokes!
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         rng_p = np.random.default_rng(13)
         tooth = rng_p.uniform(0.84, 1.16, size=(h, w)).astype(np.float32)
-        # Visible bold 38-deg & -52-deg cross-hatch pencil ridges so strokes read clearly at any resolution
         stroke1 = np.clip(0.5 + 0.5 * np.sin((xx * 0.78 + yy * 0.62) * 0.52), 0.0, 1.0)
         stroke2 = np.clip(0.5 + 0.5 * np.sin((xx * 0.62 - yy * 0.78) * 0.44), 0.0, 1.0)
         hatch_mask = np.clip((0.36 + 0.46 * stroke1 + 0.18 * stroke2) * tooth, 0.22, 1.0)
 
         pil = Image.fromarray(smooth_rgb, mode="RGB")
         pil = ImageEnhance.Color(pil).enhance(1.52)
-        pil = ImageEnhance.Brightness(pil).enhance(1.16)
+        pil = ImageEnhance.Brightness(pil).enhance(1.12 if is_clean_sheet else 1.16)
         col_f = np.asarray(pil, dtype=np.float32)
         fill_alpha = hatch_mask[:, :, None]
-        if fg_mask is not None:
-            fill_alpha = fill_alpha * np.clip((fg_mask - 0.18) / 0.65, 0.0, 1.0)[:, :, None]
+        if fg_mask is not None and not is_clean_sheet:
+            fill_alpha = fill_alpha * np.clip((fg_mask - 0.16) / 0.58, 0.0, 1.0)[:, :, None]
+        elif is_clean_sheet:
+            non_white = np.clip((246.0 - rgb_arr.min(axis=2).astype(np.float32)) / 20.0, 0.0, 1.0)
+            fill_alpha = fill_alpha * non_white[:, :, None]
         sketched_col = paper_arr * (1.0 - fill_alpha) + col_f * fill_alpha
         ink_col = np.array([28.0, 24.0, 26.0], dtype=np.float32)
         out = sketched_col * (1.0 - line_dark[:, :, None] * 0.90) + ink_col * (line_dark[:, :, None] * 0.90)
         return np.clip(out, 0, 255).astype(np.uint8)
 
-    # Default: "flat_comic" (Chammak Challo Flat Marker / Cel Animation Look: 10 bold flat tones + sharp black ink contours!)
+    # Flat Comic Markers (FASTOCTREE keeps rich blue/gold/skin chroma cleanly)
     small_rgb = Image.fromarray(smooth_rgb, mode="RGB").resize(
         (max(64, w // 2), max(64, h // 2)), Image.Resampling.BILINEAR
     )
-    flat_pal = small_rgb.quantize(colors=10, method=Image.Quantize.MEDIANCUT).convert("RGB")
+    flat_pal = small_rgb.quantize(colors=24, method=Image.Quantize.FASTOCTREE).convert("RGB")
     flat_pil = flat_pal.resize((w, h), Image.Resampling.NEAREST)
     flat_pil = ImageEnhance.Color(flat_pil).enhance(1.38)
-    flat_pil = ImageEnhance.Brightness(flat_pil).enhance(1.12)
+    flat_pil = ImageEnhance.Brightness(flat_pil).enhance(1.10)
     col_f = np.asarray(flat_pil, dtype=np.float32)
 
-    if fg_mask is not None:
-        fg_hard = np.clip((fg_mask - 0.20) / 0.60, 0.0, 1.0)
+    if fg_mask is not None and not is_clean_sheet:
+        fg_hard = np.clip((fg_mask - 0.16) / 0.54, 0.0, 1.0)
         col_f = paper_arr * (1.0 - fg_hard[:, :, None]) + col_f * fg_hard[:, :, None]
 
     ink_col = np.array([18.0, 16.0, 18.0], dtype=np.float32)
@@ -231,39 +302,143 @@ def _stylize_to_card_art(
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
-def _render_desk_backdrop(width: int, height: int) -> np.ndarray:
-    """Renders a clean warm sunlit matte artist studio table (smooth, zero periodic stripes)."""
+def _render_desk_backdrop(width: int, height: int, warm_wood: bool = False) -> np.ndarray:
+    """Renders either a matte artist drawing table or warm oak studio desk surface."""
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     nx = (xx / max(1.0, width)) - 0.5
     ny = (yy / max(1.0, height)) - 0.5
     dist = np.hypot(nx * 0.92, ny * 0.72)
-
     spot = np.clip(1.02 - dist * 0.42, 0.68, 1.04)
     rng = np.random.default_rng(17)
     fine_noise = rng.integers(-3, 4, size=(height, width), dtype=np.int16).astype(np.float32)
-    # Soft diagonal directional studio light sweep (non-repeating smooth light)
-    sweep = ((nx * 0.5 + ny * 0.35) * -10.0)
+    sweep = (nx * 0.5 + ny * 0.35) * -10.0
 
-    r = np.clip(218.0 * spot + sweep + fine_noise, 130, 232)
-    g = np.clip(206.0 * spot + sweep + fine_noise, 122, 220)
-    b = np.clip(190.0 * spot + sweep + fine_noise, 112, 205)
+    if warm_wood:
+        # Smooth organic warm oak studio tabletop (gentle plank tone + fine soft grain, zero wavy stripes)
+        plank = np.sin(xx * 0.012) * 3.0 + np.cos(xx * 0.028) * 1.8
+        plank_line = np.where((xx.astype(np.int32) % 240) < 2, -6.0, 0.0)
+        r = np.clip(212.0 * spot + sweep + plank + plank_line + fine_noise, 122, 228)
+        g = np.clip(168.0 * spot + sweep * 0.8 + plank * 0.8 + plank_line * 0.7 + fine_noise, 94, 188)
+        b = np.clip(124.0 * spot + sweep * 0.6 + plank * 0.5 + plank_line * 0.5 + fine_noise, 68, 146)
+        return np.stack([r, g, b], axis=2).astype(np.uint8)
+
+    r = np.clip(220.0 * spot + sweep + fine_noise, 134, 234)
+    g = np.clip(210.0 * spot + sweep + fine_noise, 126, 224)
+    b = np.clip(195.0 * spot + sweep + fine_noise, 116, 210)
     return np.stack([r, g, b], axis=2).astype(np.uint8)
+
+
+def _render_bokeh_shelf_backdrop(width: int, height: int) -> Image.Image:
+    """Renders warm studio shelf + dark charcoal depth-of-field bokeh backdrop for Paper-Cutout puppets."""
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    wall = np.zeros((height, width, 3), dtype=np.float32)
+    # Top dark moody studio wall transitioning to concrete/wood ledge in lower 22%
+    shelf_y = height * 0.80
+    ledge_blend = np.clip((yy - shelf_y) / 14.0, 0.0, 1.0)[:, :, None]
+    wall_col = np.array([32.0, 34.0, 38.0], dtype=np.float32) + np.clip(1.0 - np.hypot((xx / width) - 0.5, (yy / height) - 0.45), 0.0, 1.0)[:, :, None] * 18.0
+    ledge_col = np.array([218.0, 214.0, 206.0], dtype=np.float32) - ((yy - shelf_y) / max(1.0, height * 0.20))[:, :, None] * 28.0
+    comp = wall_col * (1.0 - ledge_blend) + ledge_col * ledge_blend
+
+    img = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
+    dr = ImageDraw.Draw(img)
+    # Soft out-of-focus background desk accent foliage & pot (mirrors clean studio desk depth)
+    px, py = int(width * 0.68), int(height * 0.62)
+    dr.polygon([(px - 36, int(shelf_y)), (px + 36, int(shelf_y)), (px + 50, int(shelf_y) - 96), (px - 50, int(shelf_y) - 96)], fill=(108, 62, 44, 210))
+    for ang, lx, ly in [(-0.4, -75, -135), (-0.1, -28, -165), (0.25, 32, -160), (0.5, 80, -130)]:
+        dr.ellipse((px + lx - 38, int(shelf_y) + ly - 22, px + lx + 38, int(shelf_y) + ly + 22), fill=(36, 78, 42, 185))
+    img = img.filter(ImageFilter.GaussianBlur(radius=9))
+    return img.convert("RGB")
+
+
+def _draw_table_registration_brackets(
+    canvas: Image.Image,
+    card_w: int,
+    card_h: int,
+    total_w: int,
+    total_h: int,
+) -> None:
+    """Draws fixed L-shaped pencil/tape registration corner marks right on the desk mat (Kalyani/flipbook style)."""
+    dr = ImageDraw.Draw(canvas)
+    pad = 12
+    x0 = (total_w - card_w) // 2 - pad
+    y0 = (total_h - card_h) // 2 - pad
+    x1 = x0 + card_w + pad * 2
+    y1 = y0 + card_h + pad * 2
+    arm = 32
+    col = (54, 52, 48, 200)
+    w_px = 4
+    # Top-left ┌
+    dr.line([(x0, y0 + arm), (x0, y0), (x0 + arm, y0)], fill=col, width=w_px)
+    # Top-right ┐
+    dr.line([(x1 - arm, y0), (x1, y0), (x1, y0 + arm)], fill=col, width=w_px)
+    # Bottom-left └
+    dr.line([(x0, y1 - arm), (x0, y1), (x0 + arm, y1)], fill=col, width=w_px)
+    # Bottom-right ┘
+    dr.line([(x1 - arm, y1), (x1, y1), (x1, y1 - arm)], fill=col, width=w_px)
 
 
 def _render_card_template(
     card_w: int,
     card_h: int,
-    paper_rgb: Tuple[int, int, int] = (249, 248, 244),
+    paper_rgb: Tuple[int, int, int] = BASE_PAPER_RGB,
+    seed: int = 7,
 ) -> Image.Image:
-    """Creates a realistic paper card with fine cotton grain."""
-    rng = np.random.default_rng(7)
-    grain = rng.integers(-3, 4, size=(card_h, card_w, 1), dtype=np.int16)
-    arr = np.clip(np.array(paper_rgb, dtype=np.int16)[None, None, :] + grain, 232, 255).astype(np.uint8)
+    """Creates a physical cotton paper card with per-card grain, subtle paper tone variation & directional shading."""
+    rng = np.random.default_rng(seed)
+    grain = rng.integers(-4, 5, size=(card_h, card_w, 1), dtype=np.int16).astype(np.float32)
+    yy, xx = np.mgrid[0:card_h, 0:card_w].astype(np.float32)
+    # Slight overhead desk directional lighting angle that varies subtly per physical card drop
+    lx = rng.uniform(-0.8, 0.8)
+    ly = rng.uniform(-0.6, 0.6)
+    nx = (xx / max(1.0, card_w)) - 0.5
+    ny = (yy / max(1.0, card_h)) - 0.5
+    light_grad = (nx * lx + ny * ly) * 7.5
+    tint_shift = np.array([rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0), rng.uniform(-4.0, 3.0)], dtype=np.float32)
+
+    base = np.array(paper_rgb, dtype=np.float32) + tint_shift
+    arr = np.clip(base[None, None, :] + grain + light_grad[:, :, None], 232, 255).astype(np.uint8)
     return Image.fromarray(arr, mode="RGB")
 
 
+def _compose_single_paper_card(
+    art_rgb: np.ndarray,
+    card_idx: int,
+    card_w: int,
+    card_h: int,
+    font_num: ImageFont.ImageFont,
+    seed: int,
+    num_pos: str = "top_right",
+) -> Image.Image:
+    """Builds a physical paper card with exact color-matched cotton texture, zero seam, & crisp card number."""
+    card = _render_card_template(card_w, card_h, BASE_PAPER_RGB, seed=seed)
+    raw_pil = Image.fromarray(art_rgb, mode="RGB")
+    art_pil = ImageOps.contain(raw_pil, (card_w - 44, card_h - 86), method=Image.Resampling.LANCZOS)
+    ax = (card_w - art_pil.width) // 2
+    # Anchor near bottom inner edge above small registration margin so dancer stands naturally tall on paper
+    ay = max(46, card_h - art_pil.height - 26)
+
+    # Smooth wide edge feather on top/sides so pasted region melts into cotton grain invisibly
+    aw, ah = art_pil.size
+    a_mask = Image.new("L", (aw, ah), 255)
+    mdr = ImageDraw.Draw(a_mask)
+    for b in range(14):
+        alpha_v = int(255 * ((b + 1) / 15.0))
+        mdr.rectangle((b, b, aw - 1 - b, ah - 1 - b), outline=alpha_v)
+    card.paste(art_pil, (ax, ay), a_mask)
+
+    # Crisp edge highlight/border + aligned handwritten card number (never clips 3-digit 100..300)
+    dr = ImageDraw.Draw(card)
+    dr.rectangle((0, 0, card_w - 1, card_h - 1), outline=(216, 212, 204), width=2)
+    label = str(card_idx + 1)
+    bbox = dr.textbbox((0, 0), label, font=font_num)
+    tw = bbox[2] - bbox[0]
+    tx = 20 if num_pos == "top_left" else max(18, card_w - tw - 22)
+    dr.text((tx, 18), label, fill=(68, 70, 78), font=font_num)
+    return card
+
+
 def _compose_desk_card_frame(
-    backdrop_pil: Image.Image,
+    backdrop_with_brackets: Image.Image,
     art_rgb: np.ndarray,
     card_idx: int,
     total_w: int,
@@ -271,66 +446,157 @@ def _compose_desk_card_frame(
     font_num: ImageFont.ImageFont,
     seed: int,
 ) -> Image.Image:
-    """Places numbered hand-drawn paper card cleanly onto matte studio desk with soft shadow & micro-jitter."""
+    """Places changing physical paper card inside fixed tabletop L-brackets over independent shifted lower deck."""
     rng = np.random.default_rng(seed)
-    canvas = backdrop_pil.copy().convert("RGBA")
+    canvas = backdrop_with_brackets.copy().convert("RGBA")
 
     card_w = int(round(total_w * 0.72))
     card_h = int(round(total_h * 0.76))
 
-    # Crisp paper card + subtle soft outer margin fade so tight crops never form square border boxes
-    card = _render_card_template(card_w, card_h)
-    raw_pil = Image.fromarray(art_rgb, mode="RGB")
-    art_pil = ImageOps.contain(raw_pil, (card_w - 56, card_h - 102), method=Image.Resampling.LANCZOS)
-    ax = (card_w - art_pil.width) // 2
-    ay = max(50, (card_h - art_pil.height) // 2 + 8)
-    # Gentle 6px edge feather to blend cropped card borders cleanly into cotton card paper
-    aw, ah = art_pil.size
-    a_mask = Image.new("L", (aw, ah), 255)
-    mdr = ImageDraw.Draw(a_mask)
-    for b in range(6):
-        alpha_v = int(255 * ((b + 1) / 7.0))
-        mdr.rectangle((b, b, aw - 1 - b, ah - 1 - b), outline=alpha_v)
-    card.paste(art_pil, (ax, ay), a_mask)
+    # Independent lower deck cards peeking out differently on EVERY frame (organic unevenly stacked pile)
+    pad_s = 46
+    for k in range(4, 0, -1):
+        sub_rng = np.random.default_rng(seed * 13 + k * 97)
+        sub_angle = float(sub_rng.uniform(-1.9, 1.9))
+        sub_ox = int(round(sub_rng.uniform(-10.0, 10.0))) + k * 2
+        sub_oy = int(round(sub_rng.uniform(-8.0, 8.0))) + k * 3
+        tone = 236 - k * 6
+        edge_col = 186 - k * 6
+        under_card = Image.new("RGBA", (card_w, card_h), (tone, tone - 3, tone - 7, 255))
+        ImageDraw.Draw(under_card).rectangle((0, 0, card_w - 1, card_h - 1), outline=(edge_col, edge_col - 4, edge_col - 8, 255), width=2)
+        rot_under = under_card.rotate(sub_angle, expand=True, resample=Image.Resampling.BICUBIC)
+        ux = (total_w - rot_under.width) // 2 + sub_ox
+        uy = (total_h - rot_under.height) // 2 + sub_oy
+        canvas.alpha_composite(rot_under, dest=(ux, uy))
 
-    # Crisp handwritten-style card number top-right + subtle bottom registration mark (like flipbook cards)
-    dr = ImageDraw.Draw(card)
-    label = str(card_idx + 1)
-    dr.text((card_w - 64, 20), label, fill=(75, 78, 86), font=font_num)
-    dr.line([(card_w - 30, card_h - 16), (card_w - 14, card_h - 16), (card_w - 14, card_h - 32)], fill=(120, 122, 128), width=2)
+    # Drop shadow for the active top card + per-card natural placement & rotation
+    card = _compose_single_paper_card(art_rgb, card_idx, card_w, card_h, font_num, seed=seed)
+    angle = float(rng.uniform(-1.55, 1.55))
+    jx = int(round(rng.uniform(-8.0, 8.0)))
+    jy = int(round(rng.uniform(-6.0, 6.0)))
 
-    # Very subtle micro-tilt/offset mimics photographed real hand-placed cards cleanly without dizzying shake
-    angle = float(rng.uniform(-0.45, 0.45))
-    jx = int(round(rng.uniform(-2.0, 2.0)))
-    jy = int(round(rng.uniform(-2.0, 2.0)))
-
-    # Stacked physical paper card edges underneath (4 layered card edges along bottom-right)
-    pad_s = 34
-    stack_layer = Image.new("RGBA", (card_w + pad_s * 2, card_h + pad_s * 2), (0, 0, 0, 0))
-    st_dr = ImageDraw.Draw(stack_layer)
-    for step_k in range(4, 0, -1):
-        off = step_k * 3
-        tone = 234 - step_k * 6
-        st_dr.rounded_rectangle(
-            (pad_s + off, pad_s + off, pad_s + card_w + off, pad_s + card_h + off),
-            radius=4,
-            fill=(tone, tone - 3, tone - 7, 255),
-            outline=(180, 174, 166, 255),
-            width=1,
-        )
-
-    shadow = Image.new("RGBA", (card_w + pad_s * 2, card_h + pad_s * 2), (0, 0, 0, 0))
-    sdr = ImageDraw.Draw(shadow)
-    sdr.rounded_rectangle((pad_s + 14, pad_s + 18, pad_s + card_w + 14, pad_s + card_h + 18), radius=6, fill=(32, 24, 18, 98))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=10)).rotate(angle, expand=True, resample=Image.Resampling.BILINEAR)
-
-    rot_stack = stack_layer.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
+    sh = Image.new("RGBA", (card_w + pad_s * 2, card_h + pad_s * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle(
+        (pad_s + 10, pad_s + 14, pad_s + card_w + 10, pad_s + card_h + 14),
+        radius=5,
+        fill=(28, 22, 16, 108),
+    )
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=9)).rotate(angle, expand=True, resample=Image.Resampling.BILINEAR)
     rot_card = card.convert("RGBA").rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
-    cx = (total_w - rot_card.width) // 2 + jx
-    cy = (total_h - rot_card.height) // 2 + jy
-    canvas.alpha_composite(shadow, dest=((total_w - shadow.width) // 2 + jx, (total_h - shadow.height) // 2 + jy))
-    canvas.alpha_composite(rot_stack, dest=((total_w - rot_stack.width) // 2 + jx, (total_h - rot_stack.height) // 2 + jy))
-    canvas.alpha_composite(rot_card, dest=(cx, cy))
+
+    canvas.alpha_composite(sh, dest=((total_w - sh.width) // 2 + jx, (total_h - sh.height) // 2 + jy))
+    canvas.alpha_composite(rot_card, dest=((total_w - rot_card.width) // 2 + jx, (total_h - rot_card.height) // 2 + jy))
+    return canvas.convert("RGB")
+
+
+def _build_cutout_puppet_rgba(
+    art_rgb: np.ndarray,
+    alpha_fg: np.ndarray,
+    card_idx: int,
+    target_w: int,
+    target_h: int,
+    font_num: ImageFont.ImageFont,
+    uniform_canvas: bool = True,
+) -> Image.Image:
+    """Carves a Kalyani-Dance style white-bordered die-cut paper puppet with numbered bottom tab strip."""
+    raw_h, raw_w, _ = art_rgb.shape
+    mask_u8 = ((alpha_fg > 0.42).astype(np.uint8)) * 255
+
+    pad = max(18, int(min(raw_w, raw_h) * 0.04))
+    padded_art = np.pad(art_rgb, ((pad, pad), (pad, pad), (0, 0)), mode="constant", constant_values=252)
+    padded_mask = np.pad(mask_u8, ((pad, pad), (pad, pad)), mode="constant", constant_values=0)
+    paper_cut = cv2.dilate(padded_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
+
+    # If artwork came from height-normalized uniform grid cards, preserve exact vertical/baseline framing!
+    if uniform_canvas:
+        ys, xs = np.where(paper_cut > 0)
+        if len(xs) > 10:
+            x0, x1 = int(xs.min()), int(xs.max()) + 1
+            # Keep vertical span anchored consistently across poses so wide arms don't shrink character!
+            padded_art = padded_art[pad : pad + raw_h, x0:x1]
+            padded_mask = padded_mask[pad : pad + raw_h, x0:x1]
+            paper_cut = paper_cut[pad : pad + raw_h, x0:x1]
+    else:
+        ys, xs = np.where(paper_cut > 0)
+        if len(xs) > 10 and len(ys) > 10:
+            x0, x1 = int(xs.min()), int(xs.max()) + 1
+            y0, y1 = int(ys.min()), int(ys.max()) + 1
+            padded_art = padded_art[y0:y1, x0:x1]
+            padded_mask = padded_mask[y0:y1, x0:x1]
+            paper_cut = paper_cut[y0:y1, x0:x1]
+
+    cut_rgb = np.full_like(padded_art, np.array([250, 249, 246], dtype=np.uint8), dtype=np.uint8)
+    fg_f = cv2.GaussianBlur(padded_mask.astype(np.float32) / 255.0, (3, 3), 0.6)[:, :, None]
+    comp_rgb = np.clip(cut_rgb.astype(np.float32) * (1.0 - fg_f) + padded_art.astype(np.float32) * fg_f, 0, 255).astype(np.uint8)
+
+    rgba = np.dstack([comp_rgb, paper_cut]).astype(np.uint8)
+    pup_raw = Image.fromarray(rgba, mode="RGBA")
+    if uniform_canvas:
+        # Scale STRICTLY by height so arms stretched out horizontally never shrink head/body size!
+        fig_h = max(60, target_h - 90)
+        fig_w = max(40, int(round(pup_raw.width * (fig_h / max(1, pup_raw.height)))))
+        if fig_w > target_w + 140:
+            scale_clamp = (target_w + 140) / fig_w
+            fig_w = int(round(fig_w * scale_clamp))
+            fig_h = int(round(fig_h * scale_clamp))
+        puppet_pil = pup_raw.resize((fig_w, fig_h), Image.Resampling.LANCZOS)
+    else:
+        puppet_pil = ImageOps.contain(pup_raw, (target_w - 40, target_h - 90), method=Image.Resampling.LANCZOS)
+
+    pw, ph = puppet_pil.size
+    tab_h = 54
+    tab_w = max(int(pw * 0.62), 250)
+    out = Image.new("RGBA", (max(pw, tab_w) + 20, ph + tab_h + 12), (0, 0, 0, 0))
+    tx0 = (out.width - tab_w) // 2
+    ty0 = ph - 8
+    dr = ImageDraw.Draw(out)
+    dr.rounded_rectangle((tx0, ty0, tx0 + tab_w, ty0 + tab_h), radius=4, fill=(246, 245, 240, 255), outline=(196, 192, 186, 255), width=2)
+    out.alpha_composite(puppet_pil, dest=((out.width - pw) // 2, 0))
+
+    label = str(card_idx + 1)
+    dr2 = ImageDraw.Draw(out)
+    dr2.text((tx0 + 16, ty0 + 11), label, fill=(44, 46, 54, 245), font=font_num)
+    return out
+
+
+def _compose_cutout_puppet_frame(
+    bokeh_bg: Image.Image,
+    art_rgb: np.ndarray,
+    alpha_fg: np.ndarray,
+    card_idx: int,
+    total_w: int,
+    total_h: int,
+    font_num: ImageFont.ImageFont,
+    seed: int,
+    uniform_canvas: bool = True,
+) -> Image.Image:
+    """Places white-bordered die-cut puppet onto blurred bokeh studio shelf with gentle stop-motion bounce."""
+    rng = np.random.default_rng(seed)
+    canvas = bokeh_bg.copy().convert("RGBA")
+    pup = _build_cutout_puppet_rgba(
+        art_rgb,
+        alpha_fg,
+        card_idx,
+        target_w=int(total_w * 0.72),
+        target_h=int(total_h * 0.74),
+        font_num=font_num,
+        uniform_canvas=uniform_canvas,
+    )
+    angle = float(rng.uniform(-2.0, 2.0))
+    jx = int(round(rng.uniform(-12.0, 12.0)))
+    jy = int(round(rng.uniform(-8.0, 8.0)))
+    rot_p = pup.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
+
+    # Silhouette drop shadow onto backdrop
+    alpha_ch = rot_p.split()[-1]
+    sh = Image.new("RGBA", rot_p.size, (14, 14, 18, 120))
+    sh.putalpha(alpha_ch.point(lambda p: int(p * 0.45)))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
+
+    px = (total_w - rot_p.width) // 2 + jx
+    py = int(total_h * 0.80) - rot_p.height + 34 + jy
+    canvas.alpha_composite(sh, dest=(px + 12, py + 16))
+    canvas.alpha_composite(rot_p, dest=(px, py))
     return canvas.convert("RGB")
 
 
@@ -344,7 +610,6 @@ def _compose_thumb_flip_frame(
 ) -> Image.Image:
     """Places drawing onto a left binder-clipped paper pad with layered stack edges & thumb flip blur."""
     canvas = backdrop_pil.copy().convert("RGBA")
-    # Auto-size flipbook pad cleanly to source aspect so tall/square drawings fill the sheet generously
     src_h, src_w = art_rgb.shape[:2]
     is_tall_src = src_h > src_w * 1.15
     pad_w = int(round(total_w * (0.76 if is_tall_src else 0.86)))
@@ -352,7 +617,6 @@ def _compose_thumb_flip_frame(
     px = (total_w - pad_w) // 2
     py = (total_h - pad_h) // 2
 
-    # Bottom paper stack thickness edge (10 stacked sheet ridges)
     dr_bg = ImageDraw.Draw(canvas)
     for k in range(10, 0, -1):
         shade = 205 + k * 4
@@ -362,28 +626,23 @@ def _compose_thumb_flip_frame(
             fill=(shade, shade - 2, shade - 6, 255),
         )
 
-    card = _render_card_template(pad_w, pad_h, paper_rgb=(251, 250, 246))
+    card = _render_card_template(pad_w, pad_h, BASE_PAPER_RGB, seed=9)
     art_pil = ImageOps.contain(Image.fromarray(art_rgb, mode="RGB"), (pad_w - 92, pad_h - 36), method=Image.Resampling.LANCZOS)
-    ax = max(56, (pad_w - art_pil.width) // 2)
-    ay = (pad_h - art_pil.height) // 2
-    card.paste(art_pil, (ax, ay))
+    card.paste(art_pil, (max(56, (pad_w - art_pil.width) // 2), (pad_h - art_pil.height) // 2))
 
     if is_flipping and next_art_rgb is not None:
-        # Realistic curved upward page-flip motion blur sweep
-        next_card = _render_card_template(pad_w, pad_h, paper_rgb=(251, 250, 246))
+        next_card = _render_card_template(pad_w, pad_h, BASE_PAPER_RGB, seed=11)
         np_im = ImageOps.contain(Image.fromarray(next_art_rgb, mode="RGB"), (pad_w - 92, pad_h - 36), method=Image.Resampling.LANCZOS)
         next_card.paste(np_im, (max(56, (pad_w - np_im.width) // 2), (pad_h - np_im.height) // 2))
         blended = Image.blend(card, next_card, 0.52)
         card = blended.filter(ImageFilter.BoxBlur(radius=2.2))
 
-    # Drop shadow + pad paste
     sh = Image.new("RGBA", (pad_w + 30, pad_h + 44), (0, 0, 0, 0))
     ImageDraw.Draw(sh).rounded_rectangle((14, 18, 14 + pad_w, 28 + pad_h), radius=6, fill=(20, 22, 28, 95))
     sh = sh.filter(ImageFilter.GaussianBlur(radius=8))
     canvas.alpha_composite(sh, dest=(px - 10, py - 10))
     canvas.alpha_composite(card.convert("RGBA"), dest=(px, py))
 
-    # Left metal binder clip + realistic soft-shaded right thumb grip holding the stack
     ov = ImageDraw.Draw(canvas)
     ov.rounded_rectangle((px - 16, py + pad_h // 2 - 56, px + 26, py + pad_h // 2 + 56), radius=8, fill=(28, 30, 36, 255), outline=(65, 68, 76, 255), width=2)
     thumb_box = (px + pad_w - 36, py + pad_h // 2 - 26, px + pad_w + 46, py + pad_h // 2 + 26)
@@ -392,26 +651,45 @@ def _compose_thumb_flip_frame(
     return canvas.convert("RGB")
 
 
+def _perspective_coeffs(
+    dst_pts: List[Tuple[float, float]],
+    src_pts: List[Tuple[float, float]],
+) -> Tuple[float, ...]:
+    """Computes PIL Image.Transform.PERSPECTIVE 8-tuple mapping dst quad -> src quad."""
+    matrix = []
+    for (x, y), (X, Y) in zip(dst_pts, src_pts):
+        matrix.append([x, y, 1.0, 0.0, 0.0, 0.0, -X * x, -X * y])
+        matrix.append([0.0, 0.0, 0.0, x, y, 1.0, -Y * x, -Y * y])
+    a_mat = np.array(matrix, dtype=np.float64)
+    b_vec = np.array([val for pair in src_pts for val in pair], dtype=np.float64)
+    return tuple(float(v) for v in np.linalg.solve(a_mat, b_vec))
+
+
 def _stream_desk_intro(
     proc_stdin,
     cards_art: List[np.ndarray],
     card1_raw: np.ndarray,
     card1_mask: Optional[np.ndarray],
-    backdrop_pil: Image.Image,
+    backdrop_with_brackets: Image.Image,
     font_num: ImageFont.ImageFont,
     total_w: int,
     total_h: int,
     fps: int,
     n_cards: int,
+    is_clean_sheet: bool = False,
 ) -> float:
-    """Streams real Ink Line Sketch -> Color Paint reveal on Card #1 + laid-out Desk Card Showcase glide."""
+    """3-stage cinematic desk intro:
+      A (1.6s): Card #1 contour-stroke ink draw -> marker color bloom inside fixed L-brackets
+      B (1.4s): Playing-card scattered random pile pan (user reference #1 look)
+      C (1.6s): 3D Perspective Wood Tabletop close-up with stacked rear deck & DOF blur (user reference #2 look)
+    """
     c1_art = cards_art[0]
-    blank_paper = np.full(c1_art.shape, np.array([250, 248, 243], dtype=np.uint8), dtype=np.uint8)
-    ink_only_art = _stylize_to_card_art(card1_raw, "pencil_ink", card1_mask)
+    blank_paper = np.full(c1_art.shape, np.array(BASE_PAPER_RGB, dtype=np.uint8), dtype=np.uint8)
+    ink_only_art = _stylize_to_card_art(card1_raw, "pencil_ink", card1_mask, is_clean_sheet=is_clean_sheet)
 
-    blank_card = _compose_desk_card_frame(backdrop_pil, blank_paper, 0, total_w, total_h, font_num, seed=1)
-    ink_card = _compose_desk_card_frame(backdrop_pil, ink_only_art, 0, total_w, total_h, font_num, seed=1)
-    color_card = _compose_desk_card_frame(backdrop_pil, c1_art, 0, total_w, total_h, font_num, seed=1)
+    blank_card = _compose_desk_card_frame(backdrop_with_brackets, blank_paper, 0, total_w, total_h, font_num, seed=1)
+    ink_card = _compose_desk_card_frame(backdrop_with_brackets, ink_only_art, 0, total_w, total_h, font_num, seed=1)
+    color_card = _compose_desk_card_frame(backdrop_with_brackets, c1_art, 0, total_w, total_h, font_num, seed=1)
 
     pencil_pil = None
     for p_name in ("feather_pen.png", "hand_tan.png"):
@@ -422,68 +700,330 @@ def _stream_desk_intro(
             pencil_pil = pencil_pil.resize((pw, int(pw * pencil_pil.height / max(1, pencil_pil.width))), Image.Resampling.LANCZOS)
             break
 
-    intro_a_frames = int(round(2.1 * fps))
+    # Precompute ink-density map on ink_card so Phase A draws lines BEFORE non-ink regions (organic sketch feel!)
     b_arr = np.asarray(blank_card, dtype=np.float32)
     i_arr = np.asarray(ink_card, dtype=np.float32)
     c_arr = np.asarray(color_card, dtype=np.float32)
+    ink_diff = np.clip(np.abs(b_arr - i_arr).max(axis=2) / 110.0, 0.0, 1.0)
     yy, xx = np.mgrid[0:total_h, 0:total_w]
 
+    # Measure dynamic header pill once so `"CARD 1 / 200"` or any count never overflows
+    pill_font = _load_card_font(24)
+    pill_text = f"CARD 1 / {n_cards}"
+    tmp_dr = ImageDraw.Draw(blank_card)
+    pb = tmp_dr.textbbox((0, 0), pill_text, font=pill_font)
+    ptw, pth = pb[2] - pb[0], pb[3] - pb[1]
+    pill_w = max(210, ptw + 52)
+    pill_h = max(48, pth + 24)
+    px0 = (total_w - pill_w) // 2
+    py0 = 54
+
+    intro_a_frames = int(round(1.6 * fps))
     for f in range(intro_a_frames):
         u = f / max(1.0, intro_a_frames - 1.0)
-        if u < 0.55:
-            # Stage 1: Sketch black ink contours top-to-bottom on blank white card
-            lu = u / 0.55
-            y_cut = total_h * (0.14 + 0.74 * lu)
-            m = np.clip((y_cut - yy) / 42.0, 0.0, 1.0)[:, :, None]
+        if u < 0.58:
+            lu = u / 0.58
+            y_cut = total_h * (0.14 + 0.72 * lu)
+            prog = np.clip((y_cut - yy) / 56.0, 0.0, 1.0)
+            # Crisp ink strokes reveal along brush sweep + soft organic wave
+            wave = np.sin(xx * 0.025 + lu * 8.0) * 0.14
+            m = np.clip(prog * 1.15 - (1.0 - ink_diff) * 0.25 + wave * prog, 0.0, 1.0)[:, :, None]
             comp = np.clip(b_arr * (1.0 - m) + i_arr * m, 0, 255).astype(np.uint8)
-            nx = int(total_w * 0.50 + math.sin(lu * 18.0) * total_w * 0.14)
+            nx = int(total_w * 0.50 + math.sin(lu * 20.0) * total_w * 0.15)
             ny = int(y_cut)
         else:
-            # Stage 2: Color marker washes swiftly over the sketched ink outlines
-            cu = (u - 0.55) / 0.45
-            y_cut = total_h * (0.14 + 0.76 * min(1.0, cu * 1.15))
-            m = np.clip((y_cut - yy) / 52.0, 0.0, 1.0)[:, :, None]
+            cu = (u - 0.58) / 0.42
+            y_cut = total_h * (0.14 + 0.76 * min(1.0, cu * 1.12))
+            m = np.clip((y_cut - yy) / 68.0, 0.0, 1.0)[:, :, None]
             comp = np.clip(i_arr * (1.0 - m) + c_arr * m, 0, 255).astype(np.uint8)
-            nx = int(total_w * 0.50 + math.cos(cu * 14.0) * total_w * 0.13)
+            nx = int(total_w * 0.50 + math.cos(cu * 15.0) * total_w * 0.13)
             ny = int(y_cut)
 
         frame = Image.fromarray(comp, mode="RGB").convert("RGBA")
-        if pencil_pil is not None and u < 0.92:
+        if pencil_pil is not None and u < 0.90:
             frame.alpha_composite(pencil_pil, dest=(nx - pencil_pil.width // 6, ny - pencil_pil.height + 24))
         dr = ImageDraw.Draw(frame)
-        pill = f"CARD 1 / {n_cards}"
-        dr.rounded_rectangle((total_w // 2 - 115, 58, total_w // 2 + 115, 108), radius=24, fill=(15, 23, 42, 200))
-        dr.text((total_w // 2 - 68, 70), pill, fill=(255, 255, 255, 255), font=_load_card_font(24))
+        dr.rounded_rectangle((px0, py0, px0 + pill_w, py0 + pill_h), radius=24, fill=(15, 23, 42, 210))
+        dr.text((px0 + (pill_w - ptw) // 2, py0 + (pill_h - pth) // 2 - 2), pill_text, fill=(255, 255, 255, 255), font=pill_font)
         proc_stdin.write(frame.convert("RGB").tobytes())
 
-    # Phase B (1.8s): Desk Grid Pan showcasing 9 laid-out numbered cards (just like Chammak Challo 5-12s!)
-    grid_samples = [cards_art[int(i * (n_cards - 1) / 8)] if n_cards > 1 else cards_art[0] for i in range(9)]
-    sample_indices = [int(i * (n_cards - 1) / 8) if n_cards > 1 else 0 for i in range(9)]
-    gw, gh = int(total_w * 1.35), int(total_h * 1.35)
-    big_desk = backdrop_pil.resize((gw, gh), Image.Resampling.BILINEAR).convert("RGBA")
-    tw, th = int(gw * 0.28), int(gh * 0.28)
-    for idx_g, art_g in enumerate(grid_samples):
-        r, c = divmod(idx_g, 3)
-        card = _render_card_template(tw, th)
-        ap = ImageOps.contain(Image.fromarray(art_g, mode="RGB"), (tw - 20, th - 40), method=Image.Resampling.BILINEAR)
-        card.paste(ap, ((tw - ap.width) // 2, (th - ap.height) // 2 + 8))
-        ImageDraw.Draw(card).text((tw - 42, 10), str(sample_indices[idx_g] + 1), fill=(70, 72, 80), font=_load_card_font(20))
-        px = int(gw * 0.06 + c * (tw + gw * 0.03))
-        py = int(gh * 0.06 + r * (th + gh * 0.03))
-        big_desk.alpha_composite(card.convert("RGBA"), dest=(px, py))
+    # Phase B (1.4s): Dense 55+ Playing-Card Scatter Rug (no empty gaps!) + Tight Zoom-In
+    rng_sc = np.random.default_rng(77)
+    sc_w, sc_h = int(total_w * 1.18), int(total_h * 1.18)
+    scatter_bg = Image.fromarray(_render_desk_backdrop(sc_w, sc_h, warm_wood=False), mode="RGB").convert("RGBA")
+    cw_s, ch_s = int(sc_w * 0.29), int(sc_h * 0.31)
+    font_sm = _load_card_font(20)
+    n_scatter = 56
+    for k in range(n_scatter):
+        s_idx = (k * max(1, n_cards)) % n_cards if k % 3 != 0 else (k % n_cards)
+        card_s = _compose_single_paper_card(cards_art[s_idx], k, cw_s, ch_s, font_sm, seed=300 + k, num_pos="top_left")
+        ang_s = float(rng_sc.uniform(-44.0, 44.0))
+        if k >= n_scatter - 3:
+            cx_s = sc_w // 2 + int(rng_sc.uniform(-55, 55))
+            cy_s = sc_h // 2 + int(rng_sc.uniform(-65, 65))
+            ang_s = float(rng_sc.uniform(-8.0, 8.0))
+        else:
+            cx_s = int(rng_sc.uniform(sc_w * 0.06, sc_w * 0.94))
+            cy_s = int(rng_sc.uniform(sc_h * 0.06, sc_h * 0.94))
+        sh_s = Image.new("RGBA", (cw_s + 28, ch_s + 28), (0, 0, 0, 0))
+        ImageDraw.Draw(sh_s).rounded_rectangle((14, 14, 14 + cw_s, 14 + ch_s), radius=5, fill=(20, 16, 12, 118))
+        sh_rot = sh_s.filter(ImageFilter.GaussianBlur(radius=8)).rotate(ang_s, expand=True, resample=Image.Resampling.BILINEAR)
+        c_rot = card_s.convert("RGBA").rotate(ang_s, expand=True, resample=Image.Resampling.BICUBIC)
+        scatter_bg.alpha_composite(sh_rot, dest=(cx_s - sh_rot.width // 2 + 6, cy_s - sh_rot.height // 2 + 8))
+        scatter_bg.alpha_composite(c_rot, dest=(cx_s - c_rot.width // 2, cy_s - c_rot.height // 2))
 
-    intro_b_frames = int(round(1.8 * fps))
-    big_rgb = big_desk.convert("RGB")
-    max_ox = max(1, gw - total_w)
-    max_oy = max(1, gh - total_h)
+    intro_b_frames = int(round(1.4 * fps))
+    sc_rgb = scatter_bg.convert("RGB")
     for f in range(intro_b_frames):
         u = f / max(1.0, intro_b_frames - 1.0)
-        ox = int(round(u * max_ox))
-        oy = int(round((1.0 - u) * max_oy * 0.65))
-        crop = big_rgb.crop((ox, oy, ox + total_w, oy + total_h))
+        scale = 0.96 - 0.22 * u
+        cw_c = int(total_w * scale)
+        ch_c = int(total_h * scale)
+        ox = int((sc_w - cw_c) * (0.42 + 0.16 * u))
+        oy = int((sc_h - ch_c) * (0.44 + 0.12 * u))
+        crop = sc_rgb.crop((ox, oy, ox + cw_c, oy + ch_c)).resize((total_w, total_h), Image.Resampling.BILINEAR)
         proc_stdin.write(crop.tobytes())
 
-    return (intro_a_frames + intro_b_frames) / float(fps)
+    # Phase C (1.7s): Macro 3D Perspective Wood Tabletop Close-Up (50+ stacked/laid cards per area!)
+    flat_w, flat_h = 1280, 1920
+    wood_flat = Image.fromarray(_render_desk_backdrop(flat_w, flat_h, warm_wood=True), mode="RGB").convert("RGBA")
+    p_cw, p_ch = 350, 515
+
+    # 1) Rear Left & Rear Right: Thick 50-Card Stacked Decks (visibly massive paper piles!)
+    rear_decks = [(175, 190, 1 % n_cards), (740, 190, 2 % n_cards)]
+    for dk_i, (dx, dy, c_top) in enumerate(rear_decks):
+        wdr = ImageDraw.Draw(wood_flat)
+        for edge_layer in range(28, 0, -1):
+            shd = 212 + (edge_layer % 3) * 8 - edge_layer
+            shd = max(168, min(244, shd))
+            off_y = edge_layer * 2
+            off_x = int(edge_layer * 0.45)
+            wdr.rectangle(
+                (dx + off_x, dy + off_y, dx + off_x + p_cw, dy + off_y + p_ch),
+                fill=(shd, shd - 2, shd - 5, 255),
+                outline=(148, 142, 134, 255),
+                width=1,
+            )
+        card_top = _compose_single_paper_card(cards_art[c_top], 49 + dk_i, p_cw, p_ch, font_sm, seed=510 + dk_i)
+        wood_flat.alpha_composite(card_top.convert("RGBA"), dest=(dx, dy))
+
+    # 2) Midground & Foreground 52+ Laid / Overlapped Cards Spread Rows (crowded artist table)
+    spread_stacks = [
+        # Row 2 left-to-right overlapping multi-card fan stacks
+        (45, 760, 10, 0),
+        (240, 720, 12, 1),
+        (480, 745, 12, 2),
+        (725, 725, 12, 3),
+        (955, 755, 10, 4),
+        # Row 3 foreground overlapping hero cards (dense 50+ total laid deck!)
+        (60, 1265, 10, 5),
+        (275, 1225, 12, 0),
+        (510, 1250, 14, 1),
+        (760, 1230, 12, 2),
+        (965, 1260, 10, 3),
+    ]
+    for st_i, (bx, by, depth_cards, base_pose) in enumerate(spread_stacks):
+        for sub_k in range(depth_cards, 0, -1):
+            c_idx = (base_pose + sub_k) % n_cards
+            sub_x = bx - sub_k * 2 + (sub_k % 3) * 3
+            sub_y = by + sub_k * 5
+            card_st = _compose_single_paper_card(cards_art[c_idx], c_idx + st_i * 5, p_cw, p_ch, font_sm, seed=600 + st_i * 30 + sub_k)
+            sh_st = Image.new("RGBA", (p_cw + 16, p_ch + 16), (0, 0, 0, 0))
+            ImageDraw.Draw(sh_st).rectangle((8, 8, 8 + p_cw, 8 + p_ch), fill=(30, 18, 10, 88))
+            sh_st = sh_st.filter(ImageFilter.GaussianBlur(radius=5))
+            wood_flat.alpha_composite(sh_st, dest=(sub_x - 4, sub_y - 3))
+            wood_flat.alpha_composite(card_st.convert("RGBA"), dest=(sub_x, sub_y))
+
+    # Project tabletop at strong 3D tilt + tight MACRO close-up crop (62% tighter than before!)
+    pw_out, ph_out = int(total_w * 1.15), int(total_h * 1.15)
+    wood_bg_fill = Image.fromarray(_render_desk_backdrop(pw_out, ph_out, warm_wood=True), mode="RGB")
+    src_quad = [(0.0, 0.0), (float(flat_w), 0.0), (float(flat_w), float(flat_h)), (0.0, float(flat_h))]
+    dst_quad = [
+        (pw_out * 0.22, ph_out * 0.05),
+        (pw_out * 0.78, ph_out * 0.05),
+        (pw_out * 1.12, ph_out * 0.99),
+        (-pw_out * 0.12, ph_out * 0.99),
+    ]
+    coeffs = _perspective_coeffs(dst_quad, src_quad)
+    persp_sharp = wood_flat.transform((pw_out, ph_out), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC)
+    wood_comp = wood_bg_fill.convert("RGBA")
+    wood_comp.alpha_composite(persp_sharp)
+    sharp_rgb = wood_comp.convert("RGB")
+    blur_rgb = sharp_rgb.filter(ImageFilter.GaussianBlur(radius=9.5))
+
+    yp = np.linspace(0.0, 1.0, ph_out, dtype=np.float32)[:, None]
+    dof_weight = np.clip(np.abs(yp - 0.56) / 0.30, 0.0, 1.0)[:, :, None]
+    sharp_arr = np.asarray(sharp_rgb, dtype=np.float32)
+    blur_arr = np.asarray(blur_rgb, dtype=np.float32)
+    dof_table = Image.fromarray(np.clip(sharp_arr * (1.0 - dof_weight) + blur_arr * dof_weight, 0, 255).astype(np.uint8), mode="RGB")
+
+    intro_c_frames = int(round(1.7 * fps))
+    for f in range(intro_c_frames):
+        u = f / max(1.0, intro_c_frames - 1.0)
+        # Tight macro close-up crop pushing smoothly onto the dense hero spread
+        scale = 0.74 - 0.18 * u
+        cw_t = int(total_w * scale)
+        ch_t = int(total_h * scale)
+        ox = int((pw_out - cw_t) * (0.46 + 0.06 * u))
+        oy = int((ph_out - ch_t) * (0.34 + 0.24 * u))
+        crop = dof_table.crop((ox, oy, ox + cw_t, oy + ch_t)).resize((total_w, total_h), Image.Resampling.BILINEAR)
+        proc_stdin.write(crop.tobytes())
+
+    return (intro_a_frames + intro_b_frames + intro_c_frames) / float(fps)
+
+
+def _stream_cutout_intro(
+    proc_stdin,
+    cards_art: List[np.ndarray],
+    cards_alpha: List[np.ndarray],
+    bokeh_bg: Image.Image,
+    font_num: ImageFont.ImageFont,
+    total_w: int,
+    total_h: int,
+    fps: int,
+    uniform_canvas: bool = True,
+) -> float:
+    """Kalyani Dance style intro (3.0s):
+      - Dense 50-card cutout stand pile standing on the studio ledge
+      - Real human right hand entering from top-right -> placing the front 3 cutout cards one-by-one onto the stand!
+    """
+    n = len(cards_art)
+    base_canvas = bokeh_bg.copy().convert("RGBA")
+    shelf_y = int(total_h * 0.80)
+
+    # 1) Build dense 50-card stepped white stand & fanned cutout crowd in back
+    stand_base_x0 = int(total_w * 0.26)
+    stand_base_x1 = int(total_w * 0.74)
+    stand_base_y = shelf_y - 36
+    bdr = ImageDraw.Draw(base_canvas)
+    # 50 layered white tab card edges stacked backward into the stand
+    for layer_k in range(48, 0, -1):
+        shade = max(172, min(244, 240 - layer_k + (layer_k % 3) * 5))
+        ly = stand_base_y - layer_k * 2
+        lx_off = int(math.sin(layer_k * 0.25) * 3)
+        bdr.rectangle(
+            (stand_base_x0 + lx_off, ly, stand_base_x1 + lx_off, ly + 42),
+            fill=(shade, shade - 2, shade - 5, 255),
+            outline=(150, 146, 140, 255),
+            width=1,
+        )
+
+    # Render 14 fanned silhouette puppet cutouts receding into the 50-card stand stack
+    fan_count = 14
+    for idx_s in range(fan_count - 1, 2, -1):
+        c_i = idx_s % n
+        depth_t = idx_s / float(fan_count)
+        scale_f = 0.80 - 0.16 * depth_t
+        pup_s = _build_cutout_puppet_rgba(
+            cards_art[c_i],
+            cards_alpha[c_i],
+            idx_s + 1,
+            target_w=int(total_w * 0.64 * scale_f),
+            target_h=int(total_h * 0.66 * scale_f),
+            font_num=font_num,
+            uniform_canvas=uniform_canvas,
+        )
+        ang = math.sin(idx_s * 1.15) * (8.5 * depth_t)
+        rot_s = pup_s.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
+        dx = int(math.sin(idx_s * 1.4) * (total_w * 0.11 * depth_t))
+        dy = -idx_s * 8 - 18
+        base_canvas.alpha_composite(
+            rot_s,
+            dest=((total_w - rot_s.width) // 2 + dx, shelf_y - rot_s.height + 24 + dy),
+        )
+
+    # 2) Load photorealistic right-hand pinch sprite (entering from top-right!)
+    hand_pil = None
+    tip_ax, tip_ay = 0.06, 0.89
+    hand_path = os.path.join(HANDS_DIR, "hand_pinch_right.png")
+    anchor_path = os.path.join(HANDS_DIR, "hand_pinch_right.anchor")
+    if os.path.exists(hand_path):
+        hand_pil = Image.open(hand_path).convert("RGBA")
+        hw = int(total_w * 0.62)
+        hh = max(40, int(hw * hand_pil.height / max(1, hand_pil.width)))
+        hand_pil = hand_pil.resize((hw, hh), Image.Resampling.LANCZOS)
+        if os.path.exists(anchor_path):
+            try:
+                parts = open(anchor_path).read().strip().split(",")
+                tip_ax, tip_ay = float(parts[0]), float(parts[1])
+            except Exception:
+                pass
+
+    # Pre-render the 3 front cutout cards placed sequentially by human hand (#3 -> #2 -> #1)
+    front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
+    front_pups = [
+        _build_cutout_puppet_rgba(
+            cards_art[ci],
+            cards_alpha[ci],
+            ci,
+            target_w=int(total_w * 0.70),
+            target_h=int(total_h * 0.72),
+            font_num=font_num,
+            uniform_canvas=uniform_canvas,
+        )
+        for ci in front_indices
+    ]
+
+    placed_canvas = base_canvas.copy()
+    frames_per_drop = max(12, int(round(1.0 * fps)))
+    total_intro_f = 0
+
+    for step_k, f_pup in enumerate(front_pups):
+        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 4
+        dest_y = shelf_y - f_pup.height + 28 + step_k * 4
+        # Grip point on right edge of bottom white paper tab
+        grip_target_x = dest_x + int(f_pup.width * 0.68)
+        grip_target_y = dest_y + f_pup.height - 28
+
+        for f in range(frames_per_drop):
+            u = f / max(1.0, frames_per_drop - 1.0)
+            fr = placed_canvas.copy()
+
+            if u < 0.72:
+                # Top-right to bottom-center diagonal placement arc into the 50-card stand!
+                pu = u / 0.72
+                ease = 1.0 - (1.0 - pu) ** 2.4
+                cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.36))
+                cur_y = int(round(dest_y - (1.0 - ease) * total_h * 0.42))
+                sh_a = int(60 * ease)
+            else:
+                # Card has snapped cleanly into stand; hand withdraws back up-right
+                cur_x, cur_y = dest_x, dest_y
+                sh_a = 80
+
+            # Subtle cast shadow onto stand stack behind card
+            sh_p = Image.new("RGBA", f_pup.size, (12, 14, 18, 120))
+            sh_p.putalpha(f_pup.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
+            sh_p = sh_p.filter(ImageFilter.GaussianBlur(radius=7))
+            fr.alpha_composite(sh_p, dest=(cur_x + 8, cur_y + 10))
+            fr.alpha_composite(f_pup, dest=(cur_x, cur_y))
+
+            # Draw realistic human right hand pinching right edge of tab & entering from top-right
+            if hand_pil is not None:
+                if u < 0.72:
+                    cur_gx = cur_x + int(f_pup.width * 0.68)
+                    cur_gy = cur_y + f_pup.height - 28
+                else:
+                    ru = (u - 0.72) / 0.28
+                    lift = ru ** 1.6
+                    cur_gx = int(round(grip_target_x + lift * total_w * 0.55))
+                    cur_gy = int(round(grip_target_y - lift * total_h * 0.45))
+
+                hx = cur_gx - int(round(tip_ax * hand_pil.width))
+                hy = cur_gy - int(round(tip_ay * hand_pil.height))
+                fr.alpha_composite(hand_pil, dest=(hx, hy))
+
+            proc_stdin.write(fr.convert("RGB").tobytes())
+            total_intro_f += 1
+
+        # Bake placed front card permanently onto `placed_canvas` before bringing next front card!
+        sh_b = Image.new("RGBA", f_pup.size, (12, 14, 18, 110))
+        sh_b.putalpha(f_pup.split()[-1].point(lambda p: int(p * 0.34)))
+        sh_b = sh_b.filter(ImageFilter.GaussianBlur(radius=7))
+        placed_canvas.alpha_composite(sh_b, dest=(dest_x + 8, dest_y + 10))
+        placed_canvas.alpha_composite(f_pup, dest=(dest_x, dest_y))
+
+    return total_intro_f / float(fps)
 
 
 def _synth_flip_asmr_wav(wav_path: str, duration: float, flip_times: List[float], intro_dur: float) -> None:
@@ -500,7 +1040,6 @@ def _synth_flip_asmr_wav(wav_path: str, duration: float, flip_times: List[float]
             continue
         t = np.linspace(0.0, 1.0, tick_len, dtype=np.float32)
         noise = rng.normal(0.0, 1.0, tick_len).astype(np.float32)
-        # Soft paper crisp flick (rapid bandpass transient)
         env = np.sin(np.pi * t) * np.exp(-3.8 * t)
         flick = (noise * 0.55 + np.roll(noise, 1) * 0.45) * env * 0.22
         buf[pos : pos + tick_len] += flick
@@ -525,11 +1064,13 @@ def extract_cards_from_video(
     flip_fps: float,
     max_cards: int = 300,
 ) -> Tuple[List[np.ndarray], Optional[str]]:
-    """Extracts evenly paced source RGB frames from video clip + clipped WAV audio segment."""
+    """Extracts evenly paced bright hero frames (skipping black fade-in frames) + clipped WAV audio."""
     tmp_dir = tempfile.mkdtemp(prefix="flipbook_src_")
     span = max(2.0, end_sec - start_sec)
     target_n = min(max_cards, max(8, int(round(span * flip_fps))))
-    eff_fps = target_n / span
+    # Over-sample slightly at start if clip begins with black frames, then strip dark leading frames
+    req_n = min(max_cards + 12, target_n + 6)
+    eff_fps = req_n / span
 
     subprocess.run(
         [
@@ -558,27 +1099,65 @@ def extract_cards_from_video(
     has_audio = aud_res.returncode == 0 and os.path.exists(audio_wav) and os.path.getsize(audio_wav) > 2048
 
     files = sorted(f for f in os.listdir(tmp_dir) if f.endswith(".png"))
-    frames: List[np.ndarray] = []
-    for fn in files[:max_cards]:
+    all_frames: List[np.ndarray] = []
+    for fn in files:
         im = Image.open(os.path.join(tmp_dir, fn)).convert("RGB")
-        frames.append(np.asarray(im, dtype=np.uint8))
+        all_frames.append(np.asarray(im, dtype=np.uint8))
+
+    # Drop solid-black/fade-in frames so Card #1 & Grid are never pure black
+    bright_frames = [fr for fr in all_frames if not _is_dark_or_blank_frame(fr)]
+    frames = bright_frames[:max_cards] if bright_frames else all_frames[:max_cards]
 
     return frames, (audio_wav if has_audio else None)
 
 
 def slice_grid_into_cards(grid_path: str, cols: int, rows: int) -> List[np.ndarray]:
-    """Slices a ChatGPT/AI multi-pose sprite sheet (e.g. 3x2 or 4x2) into sequential flipbook cards."""
+    """Slices a ChatGPT/AI multi-pose sprite sheet and normalizes ALL characters to IDENTICAL standing height!
+    Prevents outstretched-arm poses from shrinking tiny when placed inside vertical desk cards or cutouts.
+    """
     im = ImageOps.exif_transpose(Image.open(grid_path)).convert("RGB")
     gw, gh = im.size
     cw = max(16, gw // max(1, cols))
     ch = max(16, gh // max(1, rows))
-    cards: List[np.ndarray] = []
+    raw_crops: List[Tuple[np.ndarray, Optional[Tuple[int, int, int, int]]]] = []
     for r in range(rows):
         for c in range(cols):
-            # 3% inner margin removes grid borders cleanly
             mx, my = max(2, int(cw * 0.03)), max(2, int(ch * 0.03))
             box = (c * cw + mx, r * ch + my, (c + 1) * cw - mx, (r + 1) * ch - my)
-            cards.append(np.asarray(im.crop(box), dtype=np.uint8))
+            arr = np.asarray(im.crop(box), dtype=np.uint8)
+            non_white = arr.min(axis=2) < 238
+            ys, xs = np.where(non_white)
+            if len(xs) > 30 and len(ys) > 30:
+                raw_crops.append((arr, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)))
+            else:
+                raw_crops.append((arr, None))
+
+    # Build uniform vertical portrait card canvas (580x880) with constant character height (~560px)
+    # Using 560px allows even wide outstretched-arm poses (width <= 564px) to match standing height 100%!
+    target_cw, target_ch = 580, 880
+    target_fig_h = 560
+    cards: List[np.ndarray] = []
+    for arr, bbox in raw_crops:
+        canvas = np.full((target_ch, target_cw, 3), np.array([255, 255, 255], dtype=np.uint8), dtype=np.uint8)
+        if bbox is None:
+            cards.append(canvas)
+            continue
+        x0, y0, x1, y1 = bbox
+        crop_im = Image.fromarray(arr[y0:y1, x0:x1], mode="RGB")
+        fw, fh = crop_im.size
+        scale = target_fig_h / float(max(1, fh))
+        nw = max(16, int(round(fw * scale)))
+        nh = target_fig_h
+        if nw > target_cw - 12:
+            clamp = (target_cw - 12) / float(nw)
+            nw = target_cw - 12
+            nh = max(32, int(round(nh * clamp)))
+        scaled = crop_im.resize((nw, nh), Image.Resampling.LANCZOS)
+        px = (target_cw - nw) // 2
+        py = max(24, target_ch - nh - 85)
+        c_pil = Image.fromarray(canvas, mode="RGB")
+        c_pil.paste(scaled, (px, py))
+        cards.append(np.asarray(c_pil, dtype=np.uint8))
     return cards
 
 
@@ -607,19 +1186,23 @@ def render_flipbook_video(
 
     extracted_wav: Optional[str] = None
     if preview_only and input_video:
-        # Fast preview: sample ONLY 4 evenly spaced keyframes across [start_sec..end_sec] in ~2s
+        # Sample evenly avoiding black leading fade frames
         tmp_prev = tempfile.mkdtemp(prefix="flipbook_prev_")
         span = max(2.0, end_sec - start_sec)
         raw_frames = []
-        for k in range(4):
-            ts = start_sec + (span - 0.3) * (k / 3.0)
+        for k in range(6):
+            ts = min(end_sec - 0.15, max(start_sec + 0.35, start_sec + (span - 0.4) * (k / 5.0)))
             p_png = os.path.join(tmp_prev, f"p_{k}.png")
             subprocess.run(
                 [ffmpeg_bin, "-y", "-v", "error", "-ss", f"{ts:.3f}", "-i", input_video, "-frames:v", "1", "-vf", "scale=720:-2", p_png],
                 check=True,
             )
             if os.path.exists(p_png):
-                raw_frames.append(np.asarray(Image.open(p_png).convert("RGB"), dtype=np.uint8))
+                arr_p = np.asarray(Image.open(p_png).convert("RGB"), dtype=np.uint8)
+                if not _is_dark_or_blank_frame(arr_p):
+                    raw_frames.append(arr_p)
+        if not raw_frames and os.path.exists(os.path.join(tmp_prev, "p_2.png")):
+            raw_frames.append(np.asarray(Image.open(os.path.join(tmp_prev, "p_2.png")).convert("RGB"), dtype=np.uint8))
     elif input_video:
         raw_frames, extracted_wav = extract_cards_from_video(
             ffmpeg_bin=ffmpeg_bin,
@@ -636,20 +1219,44 @@ def render_flipbook_video(
     if not raw_frames:
         raise ValueError("No source frames available to build flipbook")
 
-    isolator = SubjectIsolator(enabled=isolate_subject)
     cropped_frames: List[np.ndarray] = [_crop_bottom_watermark(r, crop_bottom_pct) for r in raw_frames]
+    clean_flags: List[bool] = [
+        (bool(input_grid) and _is_clean_white_paper_card(cr)) or _is_clean_white_paper_card(cr)
+        for cr in cropped_frames
+    ]
+    need_isolator = (isolate_subject or flip_style == "cutout_puppets") and not all(clean_flags)
+    isolator = SubjectIsolator(enabled=need_isolator)
     masks: List[Optional[np.ndarray]] = [
-        (isolator.get_mask(cr) if isolate_subject else None) for cr in cropped_frames
+        (isolator.get_mask(cr) if ((isolate_subject or flip_style == "cutout_puppets") and not is_cln) else None)
+        for cr, is_cln in zip(cropped_frames, clean_flags)
     ]
     cards_art: List[np.ndarray] = [
-        _stylize_to_card_art(cr, art_style, mk) for cr, mk in zip(cropped_frames, masks)
+        _stylize_to_card_art(cr, art_style, mk, BASE_PAPER_RGB, is_clean_sheet=is_cln)
+        for cr, mk, is_cln in zip(cropped_frames, masks, clean_flags)
     ]
 
-    backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height), mode="RGB")
     font_num = _load_card_font(28)
+    backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height, warm_wood=False), mode="RGB")
+
+    # Precompute fixed L-bracket backdrop for desk_cards so registration corners remain anchored on desk
+    desk_with_brackets = backdrop_pil.copy().convert("RGBA")
+    _draw_table_registration_brackets(
+        desk_with_brackets,
+        int(round(width * 0.72)),
+        int(round(height * 0.76)),
+        width,
+        height,
+    )
+    desk_with_brackets_rgb = desk_with_brackets.convert("RGB")
+
+    bokeh_bg = _render_bokeh_shelf_backdrop(width, height) if flip_style == "cutout_puppets" else backdrop_pil
+    cards_alpha: List[np.ndarray] = (
+        [_extract_subject_alpha_for_cutout(cr, mk, is_cln) for cr, mk, is_cln in zip(cropped_frames, masks, clean_flags)]
+        if flip_style == "cutout_puppets"
+        else []
+    )
 
     if preview_only:
-        # Fast 4-card contact preview sheet showing converted desk/flipbook pages
         n = len(cards_art)
         idxs = [int(i * (n - 1) / 3) if n > 1 else 0 for i in range(4)]
         th = 460
@@ -659,8 +1266,14 @@ def render_flipbook_video(
             if flip_style == "thumb_flip":
                 nxt = cards_art[min(n - 1, c_idx + 1)]
                 fr = _compose_thumb_flip_frame(backdrop_pil, cards_art[c_idx], nxt, k == 1, width, height)
+            elif flip_style == "cutout_puppets":
+                fr = _compose_cutout_puppet_frame(
+                    bokeh_bg, cards_art[c_idx], cards_alpha[c_idx], c_idx, width, height, font_num, seed=50 + k, uniform_canvas=bool(input_grid)
+                )
             else:
-                fr = _compose_desk_card_frame(backdrop_pil, cards_art[c_idx], c_idx, width, height, font_num, seed=50 + k)
+                fr = _compose_desk_card_frame(
+                    desk_with_brackets_rgb, cards_art[c_idx], c_idx, width, height, font_num, seed=50 + k
+                )
             sheet.paste(fr.resize((tw, th), Image.Resampling.LANCZOS), (6 + k * (tw + 6), 10))
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         sheet.save(output_path, format="PNG")
@@ -687,15 +1300,27 @@ def render_flipbook_video(
                 cards_art=cards_art,
                 card1_raw=cropped_frames[0],
                 card1_mask=masks[0],
-                backdrop_pil=backdrop_pil,
+                backdrop_with_brackets=desk_with_brackets_rgb,
                 font_num=font_num,
                 total_w=width,
                 total_h=height,
                 fps=output_fps,
                 n_cards=len(cards_art),
+                is_clean_sheet=clean_flags[0],
+            )
+        elif include_intro and flip_style == "cutout_puppets":
+            intro_dur = _stream_cutout_intro(
+                proc_stdin=proc.stdin,
+                cards_art=cards_art,
+                cards_alpha=cards_alpha,
+                bokeh_bg=bokeh_bg,
+                font_num=font_num,
+                total_w=width,
+                total_h=height,
+                fps=output_fps,
+                uniform_canvas=bool(input_grid),
             )
 
-        # Render flipbook sequence cleanly synced to exact Trim duration (no fractional rounding drift!)
         n_cards = len(cards_art)
         repeat_cycles = 3 if (input_grid and n_cards <= 12) else 1
         total_steps = n_cards * repeat_cycles
@@ -725,19 +1350,33 @@ def render_flipbook_video(
                     out = blur_fr if (step_f == step_count - 1 and step_count >= 2) else base_fr
                     proc.stdin.write(out.tobytes())
                     flip_frames += 1
+            elif flip_style == "cutout_puppets":
+                cut_fr = _compose_cutout_puppet_frame(
+                    bokeh_bg, art, cards_alpha[c_idx], c_idx, width, height, font_num, seed=400 + step_idx, uniform_canvas=bool(input_grid)
+                )
+                out_bytes = cut_fr.tobytes()
+                for _step_f in range(step_count):
+                    proc.stdin.write(out_bytes)
+                    flip_frames += 1
             else:
-                card_fr = _compose_desk_card_frame(backdrop_pil, art, c_idx, width, height, font_num, seed=200 + c_idx)
+                card_fr = _compose_desk_card_frame(
+                    desk_with_brackets_rgb, art, c_idx, width, height, font_num, seed=200 + step_idx
+                )
                 out_bytes = card_fr.tobytes()
                 for _step_f in range(step_count):
                     proc.stdin.write(out_bytes)
                     flip_frames += 1
 
-        # Clean 1.0s final card hold
-        last_fr = (
-            _compose_thumb_flip_frame(backdrop_pil, cards_art[-1], None, False, width, height)
-            if flip_style == "thumb_flip"
-            else _compose_desk_card_frame(backdrop_pil, cards_art[-1], n_cards - 1, width, height, font_num, seed=999)
-        )
+        if flip_style == "thumb_flip":
+            last_fr = _compose_thumb_flip_frame(backdrop_pil, cards_art[-1], None, False, width, height)
+        elif flip_style == "cutout_puppets":
+            last_fr = _compose_cutout_puppet_frame(
+                bokeh_bg, cards_art[-1], cards_alpha[-1], n_cards - 1, width, height, font_num, seed=999, uniform_canvas=bool(input_grid)
+            )
+        else:
+            last_fr = _compose_desk_card_frame(
+                desk_with_brackets_rgb, cards_art[-1], n_cards - 1, width, height, font_num, seed=999
+            )
         hold_bytes = last_fr.tobytes()
         for _ in range(output_fps):
             proc.stdin.write(hold_bytes)
@@ -789,7 +1428,6 @@ def render_flipbook_video(
             if res.returncode != 0:
                 raise RuntimeError(f"FFmpeg audio mux failed: {res.stderr[-500:]}")
         else:
-            # Paper ASMR fallback
             res = subprocess.run(
                 [
                     ffmpeg_bin, "-y", "-i", tmp_vid, "-i", tmp_flip_wav,
@@ -817,7 +1455,7 @@ def main() -> None:
     parser.add_argument("--start-sec", type=float, default=0.0)
     parser.add_argument("--end-sec", type=float, default=12.0)
     parser.add_argument("--flip-fps", type=float, default=8.0)
-    parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip"], default="desk_cards")
+    parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets"], default="desk_cards")
     parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--isolate-subject", choices=["0", "1"], default="1")

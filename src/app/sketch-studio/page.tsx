@@ -230,13 +230,27 @@ export default function SketchStudioPage() {
   const [flipStartSec, setFlipStartSec] = useState<number>(0);
   const [flipEndSec, setFlipEndSec] = useState<number>(8);
   const [flipFps, setFlipFps] = useState<number>(8);
-  const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip">("desk_cards");
+  const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
   const [flipCropBottomPercent, setFlipCropBottomPercent] = useState<number>(10);
+  const [flipPoseVideoFile, setFlipPoseVideoFile] = useState<File | null>(null);
+  const [evaluatingPoseGrid, setEvaluatingPoseGrid] = useState<boolean>(false);
+  const [poseGridAnalysis, setPoseGridAnalysis] = useState<{
+    sourceVideoPath: string;
+    referenceSheetPath: string;
+    audioPath: string | null;
+    cols: number;
+    rows: number;
+    usedAiVision: boolean;
+    subjectSummary: string;
+    outfitDetails: string;
+    poses: Array<{ index: number; timestampSec: number; motionDescription: string }>;
+    chatGptPrompt: string;
+  } | null>(null);
   const [flipPosePromptSubject, setFlipPosePromptSubject] = useState<string>(
-    "Madhavan in open white shirt & blue jeans singing & dancing joyfully"
+    ""
   );
   const [flipAudioMode, setFlipAudioMode] = useState<
     "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
@@ -512,6 +526,54 @@ export default function SketchStudioPage() {
     setAudioStyle("custom_audio");
   }
 
+  async function evaluateVideoForPoseGrid(overrideCols?: number, overrideRows?: number) {
+    const reusePath =
+      (!flipPoseVideoFile ? extractedVideo?.sourceVideoPath || poseGridAnalysis?.sourceVideoPath : undefined);
+    const activeVidFile = flipPoseVideoFile || flipVideoFile;
+    if (!activeVidFile && !reusePath) {
+      setError("Upload your dance/action video clip inside Step A (or Step 0) first.");
+      return;
+    }
+
+    const useCols = overrideCols ?? flipGridCols;
+    const useRows = overrideRows ?? flipGridRows;
+    setEvaluatingPoseGrid(true);
+    setError(null);
+
+    try {
+      const form = new FormData();
+      if (activeVidFile) form.append("video", activeVidFile);
+      else if (reusePath) form.append("existingVideoPath", reusePath);
+      form.append("startSec", String(flipStartSec));
+      form.append("endSec", String(flipEndSec));
+      form.append("cols", String(useCols));
+      form.append("rows", String(useRows));
+      form.append("cropBottomPercent", String(flipCropBottomPercent));
+      form.append("artStyle", flipArtStyle);
+      if (songOrMovie.trim()) form.append("songOrMovie", songOrMovie.trim());
+
+      const r = await fetch("/api/sketch-studio/analyze-pose-grid", {
+        method: "POST",
+        body: form,
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Failed to evaluate video frames");
+
+      setPoseGridAnalysis(d.data);
+      if (d.data?.subjectSummary) {
+        setFlipPosePromptSubject(`${d.data.subjectSummary}. ${d.data.outfitDetails || ""}`.trim());
+      }
+      if (d.data?.audioPath && !customAudioFile) {
+        setCustomAudioPathInput(d.data.audioPath);
+        setCustomAudioLabel(`Pose-Clip Song MP3 (${flipStartSec}s–${flipEndSec}s)`);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Pose evaluation failed");
+    } finally {
+      setEvaluatingPoseGrid(false);
+    }
+  }
+
   async function runFlipbook(previewOnly: boolean) {
     const reuseVideoPath =
       flipSourceType === "video" && !flipVideoFile ? extractedVideo?.sourceVideoPath : undefined;
@@ -556,7 +618,11 @@ export default function SketchStudioPage() {
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
       form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
-      if (flipAudioMode === "custom_audio") {
+      if (
+        flipAudioMode === "custom_audio" ||
+        flipAudioMode === "song_and_flip" ||
+        flipAudioMode === "song_only"
+      ) {
         if (customAudioFile) form.append("customAudioFile", customAudioFile);
         else if (customAudioPathInput) form.append("customAudioPath", customAudioPathInput);
       }
@@ -574,7 +640,13 @@ export default function SketchStudioPage() {
           setFlipPreviewPath(d.data.previewPath);
           setFlipPreviewVersion(Date.now());
           setFlipPreviewLabel(
-            `${flipStyle === "desk_cards" ? "Desk Cards" : "Thumb Pad"} · ${
+            `${
+              flipStyle === "desk_cards"
+                ? "Desk Cards"
+                : flipStyle === "cutout_puppets"
+                ? "Paper-Cutout Puppets"
+                : "Thumb Pad"
+            } · ${
               flipArtStyle === "flat_comic"
                 ? "Flat Comic Markers"
                 : flipArtStyle === "color_pencil"
@@ -1132,7 +1204,10 @@ export default function SketchStudioPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setFlipSourceType("video")}
+                      onClick={() => {
+                        setFlipSourceType("video");
+                        setFlipIsolateSubject(true);
+                      }}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
                         flipSourceType === "video"
                           ? "bg-amber-600 text-white border-amber-600"
@@ -1143,7 +1218,10 @@ export default function SketchStudioPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFlipSourceType("grid")}
+                      onClick={() => {
+                        setFlipSourceType("grid");
+                        setFlipIsolateSubject(false);
+                      }}
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
                         flipSourceType === "grid"
                           ? "bg-amber-600 text-white border-amber-600"
@@ -1241,37 +1319,214 @@ export default function SketchStudioPage() {
                     </div>
                   ) : (
                     <div className="space-y-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
-                      {/* Built-in ChatGPT Multi-Pose Grid Prompt Helper */}
+                      {/* Step A: Upload / Evaluate Dance Video Frame-by-Frame -> Numbered Reference Sheet + AI Prompt */}
                       {(() => {
                         const totalPoses = flipGridCols * flipGridRows;
-                        const subjectDesc =
-                          flipPosePromptSubject.trim() ||
-                          songOrMovie.trim() ||
-                          "Classic Tamil film hero dancing joyfully";
+                        const activeVidName =
+                          flipPoseVideoFile?.name ||
+                          flipVideoFile?.name ||
+                          (extractedVideo?.sourceVideoPath ? "Using Step 0 Song Video" : null);
                         const styleDesc =
                           flipArtStyle === "pencil_ink"
-                            ? "clean crisp black fine-liner ink line-art with light pencil cross-hatching on pure white paper (no heavy shadows)"
+                            ? "clean crisp black fine-liner ink line-art with light pencil cross-hatching on PURE SOLID WHITE paper (#FFFFFF), NO heavy shadows"
                             : flipArtStyle === "color_pencil"
-                            ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on ivory paper"
-                            : "Chammak Challo viral flipbook style: bold clean black ink outlines with bright flat cel-marker colors (no photo shading, no muddy shadows, pure clean white background)";
-                        const gridPrompt = [
-                          `Create a clean ${flipGridCols} columns × ${flipGridRows} rows (${totalPoses} sequential frames) full-body animation flipbook sprite grid in landscape 16:9 / 3:2 sheet on a PURE SOLID WHITE background (#FFFFFF).`,
-                          `Subject & Action: ${subjectDesc}. Show ${totalPoses} smooth step-by-step consecutive dance / walking motion poses flowing left-to-right from top row (#1) to bottom-right (#${totalPoses}).`,
-                          `Consistency & Framing: Keep the EXACT same character face, hairstyle, outfit, and full-body proportions (head-to-toe with generous white margin inside every cell — do NOT crop head or feet).`,
-                          `Art Style: ${styleDesc}. STRICTLY NO grid borders, NO numbers, NO text captions, NO watermark.`,
+                            ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on PURE SOLID WHITE paper (#FFFFFF)"
+                            : "Chammak Challo viral flipbook style: bold crisp black ink outlines with vibrant flat cel-marker colors (no muddy film shadows, PURE SOLID WHITE #FFFFFF background)";
+                        const fallbackPrompt = [
+                          poseGridAnalysis
+                            ? `Using the attached numbered #1 to #${totalPoses} reference video frames in exact order, recreate ONLY those exact poses as ONE clean ${flipGridCols} columns × ${flipGridRows} rows (${totalPoses}-frame) full-body flipbook sprite sheet on a PURE SOLID WHITE background (#FFFFFF).`
+                            : `Create a clean ${flipGridCols} columns × ${flipGridRows} rows (${totalPoses} sequential poses) full-body animation flipbook sprite grid on a PURE SOLID WHITE background (#FFFFFF).`,
+                          `Character & Outfit: ${
+                            flipPosePromptSubject.trim() ||
+                            songOrMovie.trim() ||
+                            "Match exact actor face, hairstyle & outfit from your reference frames"
+                          }. Keep the EXACT same face, hair, outfit & full head-to-toe body with generous white space in every cell.`,
+                          ...(poseGridAnalysis?.poses?.length
+                            ? poseGridAnalysis.poses.map(
+                                (p) => `  - Cell #${p.index} (${p.timestampSec.toFixed(1)}s): ${p.motionDescription}`
+                              )
+                            : [
+                                `Show ${totalPoses} smooth step-by-step consecutive dance/walking motion poses flowing left-to-right from top row (#1) to bottom-right (#${totalPoses}).`,
+                              ]),
+                          `Art Style: ${styleDesc}. STRICTLY NO grid borders, NO numbers, NO captions, NO watermarks.`,
                         ].join("\n");
+                        const finalPrompt =
+                          poseGridAnalysis &&
+                          poseGridAnalysis.cols === flipGridCols &&
+                          poseGridAnalysis.rows === flipGridRows &&
+                          !flipPosePromptSubject.trim()
+                            ? poseGridAnalysis.chatGptPrompt
+                            : fallbackPrompt;
 
                         return (
-                          <div className="rounded-xl border border-amber-200 bg-white p-2.5 space-y-2">
+                          <div className="rounded-xl border border-amber-200 bg-white p-3 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1.5">
                                 <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                                Step A: Generate a {flipGridCols}×{flipGridRows} ({totalPoses}-Pose) Sheet in ChatGPT / Gemini
+                                Step A: Evaluate Video Frame-by-Frame → Build {flipGridCols}×{flipGridRows} ChatGPT Sheet &amp; Prompt
                               </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFlipGridCols(3);
+                                    setFlipGridRows(2);
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                    flipGridCols === 3 && flipGridRows === 2
+                                      ? "bg-amber-600 text-white border-amber-600"
+                                      : "bg-slate-50 text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  3×2 (6 poses)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFlipGridCols(4);
+                                    setFlipGridRows(2);
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                    flipGridCols === 4 && flipGridRows === 2
+                                      ? "bg-amber-600 text-white border-amber-600"
+                                      : "bg-slate-50 text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  4×2 (8 poses)
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Video Upload + Time Range + Evaluate Button */}
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+                              <label className="cursor-pointer flex items-center gap-2 flex-1 min-w-[180px]">
+                                <input
+                                  type="file"
+                                  accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0] || null;
+                                    setFlipPoseVideoFile(f);
+                                    setPoseGridAnalysis(null);
+                                  }}
+                                />
+                                <div className="h-8 w-8 rounded-md bg-white border border-amber-200 flex items-center justify-center shrink-0">
+                                  <Film className="h-4 w-4 text-amber-600" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-bold text-slate-900 truncate">
+                                    {activeVidName
+                                      ? `Video: ${activeVidName}`
+                                      : "Click to Upload Dance / Action Video (MP4)"}
+                                  </p>
+                                  <p className="text-[9px] text-slate-500">
+                                    Extracts {totalPoses} real sequential frames between Start–End sec
+                                  </p>
+                                </div>
+                              </label>
+
+                              <div className="flex items-center gap-1.5">
+                                <div className="w-16">
+                                  <label className="block text-[9px] font-bold text-slate-600">Start (s)</label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={0.5}
+                                    value={flipStartSec}
+                                    onChange={(e) => setFlipStartSec(Math.max(0, Number(e.target.value) || 0))}
+                                    className="w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-900"
+                                  />
+                                </div>
+                                <div className="w-16">
+                                  <label className="block text-[9px] font-bold text-slate-600">End (s)</label>
+                                  <input
+                                    type="number"
+                                    min={2}
+                                    step={0.5}
+                                    value={flipEndSec}
+                                    onChange={(e) =>
+                                      setFlipEndSec(Math.max(flipStartSec + 1.5, Number(e.target.value) || 8))
+                                    }
+                                    className="w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-900"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={evaluatingPoseGrid}
+                                  onClick={() => void evaluateVideoForPoseGrid()}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1.5 text-[10px] font-extrabold text-white transition disabled:opacity-50 mt-2.5"
+                                >
+                                  {evaluatingPoseGrid ? (
+                                    <RefreshCw className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-3 w-3" />
+                                  )}
+                                  {evaluatingPoseGrid
+                                    ? `Evaluating ${totalPoses} Frames...`
+                                    : `Evaluate ${totalPoses} Video Frames`}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Evaluated Numbered Video Reference Sheet Preview + Pose Notes */}
+                            {poseGridAnalysis && (
+                              <div className="grid gap-2.5 sm:grid-cols-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-2">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-[10px] font-extrabold text-emerald-900">
+                                      1. Video Reference Sheet ({poseGridAnalysis.cols}×{poseGridAnalysis.rows})
+                                    </span>
+                                    <a
+                                      href={fileUrl(poseGridAnalysis.referenceSheetPath, "pose-ref-dl")}
+                                      download={`video-pose-reference-${poseGridAnalysis.cols}x${poseGridAnalysis.rows}.png`}
+                                      className="inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-0.5 text-[9px] font-bold text-white hover:bg-slate-800"
+                                    >
+                                      <Download className="h-2.5 w-2.5" />
+                                      Download Sheet PNG
+                                    </a>
+                                  </div>
+                                  <img
+                                    src={fileUrl(poseGridAnalysis.referenceSheetPath, poseGridAnalysis.referenceSheetPath)}
+                                    alt="Evaluated video poses reference sheet"
+                                    className="w-full max-h-44 object-contain rounded border border-emerald-200 bg-white"
+                                  />
+                                </div>
+
+                                <div className="space-y-1 text-[10px]">
+                                  <p className="font-extrabold text-emerald-900">
+                                    {poseGridAnalysis.usedAiVision
+                                      ? "✓ AI Evaluated Frame-by-Frame:"
+                                      : `✓ Extracted ${poseGridAnalysis.poses.length} Timed Poses:`}
+                                  </p>
+                                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                                    {poseGridAnalysis.poses.map((p) => (
+                                      <div
+                                        key={p.index}
+                                        className="rounded border border-emerald-200/80 bg-white px-2 py-1 text-[9px] text-slate-700 leading-snug"
+                                      >
+                                        <span className="font-extrabold text-emerald-800">
+                                          #{p.index} ({p.timestampSec.toFixed(1)}s):
+                                        </span>{" "}
+                                        {p.motionDescription}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Editable Character & Motion Override + Copy Prompt Button */}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                value={flipPosePromptSubject}
+                                onChange={(e) => setFlipPosePromptSubject(e.target.value)}
+                                placeholder="Auto-filled after Evaluate Video Frames (or type actor + outfit + dance step manually)"
+                                className="flex-1 min-w-[200px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-amber-400 focus:bg-white focus:outline-none"
+                              />
                               <button
                                 type="button"
-                                onClick={() => copyText(gridPrompt, "flip_grid_prompt")}
-                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-white transition"
+                                onClick={() => copyText(finalPrompt, "flip_grid_prompt")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[10px] font-bold text-white transition shrink-0"
                               >
                                 {copiedKey === "flip_grid_prompt" ? (
                                   <Check className="h-3 w-3 text-emerald-400" />
@@ -1283,14 +1538,8 @@ export default function SketchStudioPage() {
                                   : `Copy ${flipGridCols}×${flipGridRows} ChatGPT Prompt`}
                               </button>
                             </div>
-                            <input
-                              value={flipPosePromptSubject}
-                              onChange={(e) => setFlipPosePromptSubject(e.target.value)}
-                              placeholder="Describe character + outfit + dance/walk action (e.g. Madhavan in white shirt dancing step-by-step)"
-                              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-amber-400 focus:bg-white focus:outline-none"
-                            />
                             <p className="text-[10px] text-slate-500 leading-relaxed">
-                              Paste this prompt into ChatGPT (+ your character photo if needed), save the generated {flipGridCols}×{flipGridRows} sheet, then upload it below in Step B!
+                              <b>How to use:</b> ① Click <b>Evaluate Video Frames</b> &amp; download the Reference Sheet PNG → ② Upload that PNG into ChatGPT + paste Prompt → ③ Download ChatGPT&apos;s white-paper drawing &amp; upload below in Step B!
                             </p>
                           </div>
                         );
@@ -1317,35 +1566,48 @@ export default function SketchStudioPage() {
                               : `Step B: Upload Your ${flipGridCols}×${flipGridRows} ChatGPT Pose Sheet Here`}
                           </p>
                           <p className="text-[10px] text-slate-500">
-                            Automatically slices all {flipGridCols * flipGridRows} poses onto numbered desk cards &amp; loops smoothly!
+                            Slices all {flipGridCols * flipGridRows} drawings onto separate numbered paper cards &amp; flips them like animation!
                           </p>
                         </div>
                       </label>
-                      <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Columns</label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                        <div className="rounded-lg bg-white/80 border border-amber-200/70 p-2">
+                          <label className="block text-[10px] font-extrabold text-slate-800">
+                            Frames Across (Columns)
+                          </label>
                           <input
                             type="number"
                             min={2}
                             max={6}
                             value={flipGridCols}
                             onChange={(e) => setFlipGridCols(Math.max(2, Math.min(6, Number(e.target.value) || 3)))}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900 mt-1"
                           />
+                          <p className="text-[9px] text-slate-500 mt-1">
+                            How many drawings sit side-by-side left-to-right in 1 row (e.g. 3).
+                          </p>
                         </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Rows</label>
+                        <div className="rounded-lg bg-white/80 border border-amber-200/70 p-2">
+                          <label className="block text-[10px] font-extrabold text-slate-800">
+                            Rows Down
+                          </label>
                           <input
                             type="number"
                             min={1}
                             max={6}
                             value={flipGridRows}
                             onChange={(e) => setFlipGridRows(Math.max(1, Math.min(6, Number(e.target.value) || 2)))}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
+                            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900 mt-1"
                           />
+                          <p className="text-[9px] text-slate-500 mt-1">
+                            How many rows top-to-bottom ({flipGridCols}×{flipGridRows} = {flipGridCols * flipGridRows} total cards).
+                          </p>
                         </div>
-                        <div>
-                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">Flip ({flipFps} fps)</label>
+                        <div className="rounded-lg bg-white/80 border border-amber-200/70 p-2">
+                          <label className="block text-[10px] font-extrabold text-slate-800">
+                            Flip Speed ({flipFps} cards/sec)
+                          </label>
                           <input
                             type="range"
                             min={4}
@@ -1354,6 +1616,21 @@ export default function SketchStudioPage() {
                             onChange={(e) => setFlipFps(Number(e.target.value))}
                             className="w-full accent-amber-600 mt-1.5"
                           />
+                          <p className="text-[9px] text-slate-500 mt-1">
+                            5 = slow · 8 = smooth · 12 = fast (~
+                            {(
+                              Math.max(3, (flipGridCols * flipGridRows * 3) / Math.max(2, flipFps)) +
+                              (flipIncludeIntro
+                                ? flipStyle === "desk_cards"
+                                  ? 4.7
+                                  : flipStyle === "cutout_puppets"
+                                  ? 3.0
+                                  : 0
+                                : 0) +
+                              1.0
+                            ).toFixed(1)}
+                            s total MP4).
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1365,10 +1642,13 @@ export default function SketchStudioPage() {
                       <label className="block text-[10px] font-bold text-slate-700 mb-1">Flipbook Staging</label>
                       <select
                         value={flipStyle}
-                        onChange={(e) => setFlipStyle(e.target.value as "desk_cards" | "thumb_flip")}
+                        onChange={(e) =>
+                          setFlipStyle(e.target.value as "desk_cards" | "thumb_flip" | "cutout_puppets")
+                        }
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
-                        <option value="desk_cards">🃏 Desk Cards (Chammak Challo)</option>
+                        <option value="desk_cards">🃏 Desk Cards (L-Marks + Card Spread)</option>
+                        <option value="cutout_puppets">✂️ Paper-Cutout Puppets (Kalyani Style)</option>
                         <option value="thumb_flip">👍 Thumb-Flip Pad (Notebook)</option>
                       </select>
                     </div>
@@ -1407,25 +1687,43 @@ export default function SketchStudioPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex flex-wrap items-center gap-4 text-[11px] font-semibold text-slate-700">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <div className="grid gap-2 sm:grid-cols-2 flex-1">
+                      <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={flipIsolateSubject}
                           onChange={(e) => setFlipIsolateSubject(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
                         />
-                        Isolate Person onto Paper (AI Cutout)
+                        <span className="leading-tight">
+                          <span className="block text-[11px] font-bold text-slate-800">
+                            ✂️ Erase Movie Background (Cutout)
+                          </span>
+                          <span className="block text-[9px] text-slate-500 mt-0.5">
+                            ON = removes video scenery onto white paper. OFF = keeps white ChatGPT sheets clean.
+                          </span>
+                        </span>
                       </label>
-                      {flipStyle === "desk_cards" && (
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      {flipStyle !== "thumb_flip" && (
+                        <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={flipIncludeIntro}
                             onChange={(e) => setFlipIncludeIntro(e.target.checked)}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
                           />
-                          Card #1 Draw + Desk Grid Intro (3.8s)
+                          <span className="leading-tight">
+                            <span className="block text-[11px] font-bold text-slate-800">
+                              {flipStyle === "cutout_puppets"
+                                ? "✋ 50-Card Stand + Hand Places Front Cards (~3.0s)"
+                                : "🃏 Card #1 Draw + 50-Card Spread & Close-Up (~4.7s)"}
+                            </span>
+                            <span className="block text-[9px] text-slate-500 mt-0.5">
+                              {flipStyle === "cutout_puppets"
+                                ? "Real hand lowers top-right-to-bottom onto 50-card cutout stand before dance."
+                                : "Draws Card #1, scatters 56+ cards, then macro close-up onto 50-card stacks."}
+                            </span>
+                          </span>
                         </label>
                       )}
                     </div>
@@ -1471,7 +1769,13 @@ export default function SketchStudioPage() {
                           {flipSourceType === "video"
                             ? `Final MP4: ~${(
                                 Math.max(2, flipEndSec - flipStartSec) +
-                                (flipStyle === "desk_cards" && flipIncludeIntro ? 3.9 : 0) +
+                                (flipIncludeIntro
+                                  ? flipStyle === "desk_cards"
+                                    ? 4.7
+                                    : flipStyle === "cutout_puppets"
+                                    ? 3.0
+                                    : 0
+                                  : 0) +
                                 1.0
                               ).toFixed(1)}s`
                             : `${flipGridCols * flipGridRows} cards looped ×3`}

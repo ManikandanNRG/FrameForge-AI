@@ -210,7 +210,7 @@ export async function renderProgressiveSketchVideo(
   };
 }
 
-export type FlipbookStyle = "desk_cards" | "thumb_flip";
+export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
 export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 
@@ -311,7 +311,7 @@ export async function renderFlipbookVideo(
     "--include-intro", opts.includeIntro === false ? "0" : "1",
     "--crop-bottom", ((Math.max(0, Math.min(28, opts.cropBottomPercent ?? 8))) / 100).toFixed(3),
     "--audio-mode", audioMode,
-    ...(audioMode === "custom_audio" && opts.customAudioPath
+    ...(opts.customAudioPath && audioMode !== "paper_asmr" && audioMode !== "mute"
       ? ["--custom-audio", opts.customAudioPath]
       : []),
     "--ffmpeg", ffmpegBin,

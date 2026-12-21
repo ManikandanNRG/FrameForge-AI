@@ -234,6 +234,8 @@ export default function SketchStudioPage() {
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
+  const [flipCoverPhotoHook, setFlipCoverPhotoHook] = useState<boolean>(true);
+  const [flipPageLyrics, setFlipPageLyrics] = useState<string>("");
   const [flipCropBottomPercent, setFlipCropBottomPercent] = useState<number>(10);
   const [flipPoseVideoFile, setFlipPoseVideoFile] = useState<File | null>(null);
   const [evaluatingPoseGrid, setEvaluatingPoseGrid] = useState<boolean>(false);
@@ -616,6 +618,8 @@ export default function SketchStudioPage() {
       form.append("flipFps", String(flipFps));
       form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
+      form.append("coverPhotoHook", flipCoverPhotoHook ? "1" : "0");
+      if (flipPageLyrics.trim()) form.append("pageLyrics", flipPageLyrics.trim());
       form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
       if (
@@ -1625,7 +1629,7 @@ export default function SketchStudioPage() {
                                   ? 4.3
                                   : flipStyle === "cutout_puppets"
                                   ? 6.0
-                                  : 0
+                                  : 1.1
                                 : 0) +
                               1.0
                             ).toFixed(1)}
@@ -1704,29 +1708,72 @@ export default function SketchStudioPage() {
                           </span>
                         </span>
                       </label>
-                      {flipStyle !== "thumb_flip" && (
-                        <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={flipIncludeIntro}
-                            onChange={(e) => setFlipIncludeIntro(e.target.checked)}
-                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
-                          />
-                          <span className="leading-tight">
-                            <span className="block text-[11px] font-bold text-slate-800">
-                              {flipStyle === "cutout_puppets"
-                                ? "✋ Cut, Scrap-Slide & Cutout Table Intro (~6.0s)"
-                                : "🃏 Draw + Side-View 50-Card Spread (~4.3s)"}
-                            </span>
-                            <span className="block text-[9px] text-slate-500 mt-0.5">
-                              {flipStyle === "cutout_puppets"
-                                ? "Varied cards -> knife cut + scrap slide up -> cutout table -> hand stack."
-                                : "Draws Card #1, scatters varied cards, then oblique 6-set oak tabletop."}
-                            </span>
+                      <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={flipIncludeIntro}
+                          onChange={(e) => setFlipIncludeIntro(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
+                        />
+                        <span className="leading-tight">
+                          <span className="block text-[11px] font-bold text-slate-800">
+                            {flipStyle === "cutout_puppets"
+                              ? "✋ Cut, Scrap-Slide & Cutout Table Intro (~6.0s)"
+                              : flipStyle === "thumb_flip"
+                              ? "👍 Desk Cover + Two-Hand Pick-Up Intro (~1.1s)"
+                              : "🃏 Draw + Side-View 50-Card Spread (~4.3s)"}
                           </span>
-                        </label>
-                      )}
+                          <span className="block text-[9px] text-slate-500 mt-0.5">
+                            {flipStyle === "cutout_puppets"
+                              ? "Varied cards -> knife cut + scrap slide up -> cutout table -> hand stack."
+                              : flipStyle === "thumb_flip"
+                              ? "Closed pad with black binder clip on wood desk -> hands lift & bend pages."
+                              : "Draws Card #1, scatters varied cards, then oblique 6-set oak tabletop."}
+                          </span>
+                        </span>
+                      </label>
                     </div>
+
+                  {flipStyle === "thumb_flip" && (
+                    <div className="w-full rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-amber-950">
+                          ✍️ Printed Page Lyrics / Story Captions (Flippist Style — Optional)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {flipSourceType === "video" && (
+                            <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={flipCoverPhotoHook}
+                                onChange={(e) => setFlipCoverPhotoHook(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600"
+                              />
+                              <span>📸 Real Movie Photo on Card #1 Cover</span>
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFlipPageLyrics(
+                                "0-1.1: GUESS THIS CLASSIC!\n1.1-3.8: Venmathi venmathiye nillu\n3.8-7.0: Nee vaanathu megathukku sollu"
+                              )
+                            }
+                            className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 transition"
+                          >
+                            Fill Sample Lyrics
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={flipPageLyrics}
+                        onChange={(e) => setFlipPageLyrics(e.target.value)}
+                        placeholder={"Add song lyrics or captions printed cleanly on top of the flipping paper pages (e.g.\n0-1.1: GUESS THIS SONG!\n1.1-4.0: Venmathi venmathiye nillu\n4.0-8.0: Nee vaanathu megathukku sollu\n— or leave blank for clean art pages)"}
+                        className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
 
                     <div className="flex items-center gap-2">
                       <button
@@ -1774,7 +1821,7 @@ export default function SketchStudioPage() {
                                     ? 4.3
                                     : flipStyle === "cutout_puppets"
                                     ? 6.0
-                                    : 0
+                                    : 1.1
                                   : 0) +
                                 1.0
                               ).toFixed(1)}s`

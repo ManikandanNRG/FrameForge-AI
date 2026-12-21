@@ -228,6 +228,8 @@ export interface RenderFlipbookOptions {
   aspect?: SketchAspectRatio;
   isolateSubject?: boolean;
   includeIntro?: boolean;
+  coverPhotoHook?: boolean;
+  pageLyrics?: string;
   cropBottomPercent?: number;
   audioMode?: FlipbookAudioMode;
   customAudioPath?: string;
@@ -286,6 +288,13 @@ export async function renderFlipbookVideo(
   const artStyle: FlipbookArtStyle = opts.artStyle ?? "flat_comic";
   const audioMode: FlipbookAudioMode = opts.audioMode ?? "song_and_flip";
 
+  let lyricsFilePath: string | undefined;
+  if (opts.pageLyrics && opts.pageLyrics.trim()) {
+    const { writeFile } = await import("node:fs/promises");
+    lyricsFilePath = path.join(path.dirname(opts.outputPath), "lyrics_spec.txt");
+    await writeFile(lyricsFilePath, opts.pageLyrics.trim(), "utf-8");
+  }
+
   const pyArgs = [
     ...(pythonBin === "py" ? ["-3"] : []),
     scriptPath,
@@ -309,6 +318,8 @@ export async function renderFlipbookVideo(
     "--aspect", aspect,
     "--isolate-subject", opts.isolateSubject === false ? "0" : "1",
     "--include-intro", opts.includeIntro === false ? "0" : "1",
+    "--cover-photo-hook", opts.coverPhotoHook === false ? "0" : "1",
+    ...(lyricsFilePath ? ["--lyrics-file", lyricsFilePath] : []),
     "--crop-bottom", ((Math.max(0, Math.min(28, opts.cropBottomPercent ?? 8))) / 100).toFixed(3),
     "--audio-mode", audioMode,
     ...(opts.customAudioPath && audioMode !== "paper_asmr" && audioMode !== "mute"

@@ -14,12 +14,15 @@ Converts any uploaded video segment (or multi-pose sprite grid / frame list) int
 """
 
 import argparse
+import json
 import math
 import os
+import re
 import subprocess
 import tempfile
+import textwrap
 import wave
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 os.environ.setdefault("MPLCONFIGDIR", os.path.join(tempfile.gettempdir(), "mplconfig_cache"))
 os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
@@ -124,6 +127,67 @@ def _load_card_font(size: int) -> ImageFont.ImageFont:
         except Exception:
             continue
     return ImageFont.load_default()
+
+
+def _load_handwriting_font(size: int) -> ImageFont.ImageFont:
+    """Loads an expressive handwritten ink font for Thumb-Flip page lyrics (Flippist style)."""
+    for fname in ("segoeprb.ttf", "Inkfree.ttf", "comicbd.ttf", "segoescb.ttf", "arialbd.ttf"):
+        try:
+            return ImageFont.truetype(fname, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _parse_lyrics_spec(lyrics_spec: Optional[str], total_dur: float) -> List[Tuple[float, float, str]]:
+    """Parses JSON or plain-text lyric lines (`0-3: line text` or untimed lines split evenly)."""
+    if not lyrics_spec or not lyrics_spec.strip():
+        return []
+    raw = lyrics_spec.lstrip("\ufeff").strip()
+    entries: List[Tuple[float, float, str]] = []
+    if raw.startswith("["):
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list):
+                for item in arr:
+                    if isinstance(item, dict) and str(item.get("text", "")).strip():
+                        s = max(0.0, float(item.get("startSec", 0.0)))
+                        e = max(s + 0.4, float(item.get("endSec", s + 3.0)))
+                        entries.append((s, e, str(item["text"]).strip()))
+            if entries:
+                return entries
+        except Exception:
+            pass
+
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    timed_re = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(?:-|to|–|->)\s*(\d+(?:\.\d+)?)\s*[:|\]]\s*(.+)$", re.IGNORECASE)
+    untimed: List[str] = []
+    for ln in lines:
+        ln_clean = ln.lstrip("\ufeff").strip()
+        m = timed_re.match(ln_clean)
+        if m:
+            s = max(0.0, float(m.group(1)))
+            e = max(s + 0.4, float(m.group(2)))
+            txt = m.group(3).strip()
+            if txt:
+                entries.append((s, e, txt))
+        else:
+            untimed.append(ln_clean)
+
+    if untimed:
+        span = max(2.0, total_dur)
+        slot = span / float(len(untimed))
+        for idx, txt in enumerate(untimed):
+            entries.append((idx * slot, (idx + 1) * slot, txt))
+    entries.sort(key=lambda x: x[0])
+    return entries
+
+
+def _get_lyric_at_time(entries: List[Tuple[float, float, str]], t_sec: float) -> str:
+    for s, e, txt in entries:
+        if s <= t_sec < e:
+            return txt
+    return ""
 
 
 def _is_dark_or_blank_frame(rgb_arr: np.ndarray) -> bool:
@@ -600,6 +664,164 @@ def _compose_cutout_puppet_frame(
     return canvas.convert("RGB")
 
 
+def _render_thumb_wood_backdrop(width: int, height: int) -> Image.Image:
+    """Warm blurred horizontal pine/oak plank tabletop matching handheld flipbook creator videos."""
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    nx = (xx / max(1.0, width)) - 0.5
+    ny = (yy / max(1.0, height)) - 0.5
+    spot = np.clip(1.05 - np.hypot(nx * 0.85, ny * 0.65) * 0.44, 0.64, 1.04)
+
+    plank_h = max(140.0, height * 0.21)
+    plank_idx = np.floor(yy / plank_h)
+    plank_tone = np.sin(plank_idx * 2.1 + 0.4) * 7.5
+    seam_dist = np.abs((yy % plank_h) - 1.0)
+    seam_dark = np.where(seam_dist < 2.2, -16.0, 0.0)
+    grain = np.sin(xx * 0.018 + np.sin(yy * 0.05) * 2.2) * 3.8 + np.cos(yy * 0.14 + xx * 0.008) * 2.2
+
+    r = np.clip(212.0 * spot + plank_tone + seam_dark + grain, 108, 228)
+    g = np.clip(170.0 * spot + plank_tone * 0.82 + seam_dark * 0.8 + grain * 0.78, 86, 188)
+    b = np.clip(124.0 * spot + plank_tone * 0.62 + seam_dark * 0.65 + grain * 0.55, 62, 144)
+    wood_im = Image.fromarray(np.stack([r, g, b], axis=2).astype(np.uint8), mode="RGB")
+    return wood_im.filter(ImageFilter.GaussianBlur(radius=4.5))
+
+
+def _load_thumb_hands_pack(total_w: int) -> Dict[str, Optional[Image.Image]]:
+    """Loads & scales real studio hand cutout layers (behind-fingers + front-thumbs) for Thumb-Flip."""
+    pack: Dict[str, Optional[Image.Image]] = {}
+    specs = [
+        ("left_back", "thumb_grip_left.png", int(round(total_w * 0.56))),
+        ("left_front", "thumb_grip_left_front.png", int(round(total_w * 0.56))),
+        ("right_back", "thumb_flick_right.png", int(round(total_w * 0.62))),
+        ("right_front", "thumb_flick_right_front.png", int(round(total_w * 0.62))),
+    ]
+    for key, fname, tw in specs:
+        fp = os.path.join(HANDS_DIR, fname)
+        if not os.path.exists(fp):
+            pack[key] = None
+            continue
+        im = Image.open(fp).convert("RGBA")
+        th = max(48, int(round(tw * im.height / max(1, im.width))))
+        pack[key] = im.resize((tw, th), Image.Resampling.LANCZOS)
+    return pack
+
+
+def _draw_binder_clip(canvas: Image.Image, spine_x: int, cy: int, scale: float = 1.0) -> None:
+    """Draws a realistic black metal binder clip + silver wire handles on the left spine."""
+    dr = ImageDraw.Draw(canvas)
+    w_clip = int(round(46 * scale))
+    h_clip = int(round(126 * scale))
+    x0 = spine_x - int(round(20 * scale))
+    y0 = cy - h_clip // 2
+    x1 = x0 + w_clip
+    y1 = y0 + h_clip
+
+    # Silver wire loops extending left
+    loop_x = x0 - int(round(46 * scale))
+    lw = max(2, int(round(5 * scale)))
+    dr.line(
+        [(x0 + 4, cy - int(22 * scale)), (loop_x, cy - int(34 * scale)), (loop_x - int(10 * scale), cy), (loop_x, cy + int(34 * scale)), (x0 + 4, cy + int(22 * scale))],
+        fill=(196, 200, 208, 245),
+        width=lw,
+    )
+    dr.line(
+        [(x0 + 4, cy - int(19 * scale)), (loop_x + 3, cy - int(31 * scale)), (loop_x - int(6 * scale), cy), (loop_x + 3, cy + int(31 * scale)), (x0 + 4, cy + int(19 * scale))],
+        fill=(238, 241, 245, 220),
+        width=max(1, lw // 2),
+    )
+    # Matte black metal triangular body + metallic edge highlight
+    dr.rounded_rectangle((x0, y0, x1, y1), radius=max(3, int(6 * scale)), fill=(28, 30, 35, 255), outline=(64, 68, 76, 255), width=2)
+    dr.line([(x0 + 6, y0 + 8), (x0 + 6, y1 - 8)], fill=(86, 92, 102, 210), width=max(2, int(3 * scale)))
+
+
+def _sanitize_ink_text(text: str) -> str:
+    """Strips unsupported color emojis/surrogates so handwriting fonts never draw hollow boxes."""
+    cleaned = "".join(ch for ch in text if ord(ch) <= 0x2600 or (0x0B80 <= ord(ch) <= 0x0BFF))
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def _prepare_card_page_rgb(
+    art_rgb: np.ndarray,
+    card_w: int,
+    card_h: int,
+    page_text: str,
+    seed: int = 9,
+) -> np.ndarray:
+    """Composes one crisp paper card with big clean subject framing + handwritten ink lyrics header."""
+    card = _render_card_template(card_w, card_h, BASE_PAPER_RGB, seed=seed)
+    clean_txt = _sanitize_ink_text(page_text)
+    top_margin = int(round(card_h * 0.17)) if clean_txt else int(round(card_h * 0.045))
+
+    if clean_txt:
+        font_sz = max(24, int(round(card_w * 0.066)))
+        font_hw = _load_handwriting_font(font_sz)
+        wrapped = textwrap.wrap(clean_txt, width=21)[:2]
+        dr_t = ImageDraw.Draw(card)
+        y_cursor = int(round(card_h * 0.032))
+        for line in wrapped:
+            bbox = dr_t.textbbox((0, 0), line, font=font_hw)
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+            tx = max(28, (card_w - tw) // 2 + 6)
+            dr_t.text((tx, y_cursor), line, fill=(24, 24, 28), font=font_hw)
+            y_cursor += th + 8
+
+    # Crop excess white studio margin if art_rgb sits on clean paper so character fills card boldly
+    src_im = Image.fromarray(art_rgb, mode="RGB")
+    non_white = art_rgb.min(axis=2) < 235
+    ys, xs = np.where(non_white)
+    if len(xs) > 40 and len(ys) > 40:
+        sh, sw = art_rgb.shape[:2]
+        x0, x1 = max(0, int(xs.min()) - 8), min(sw, int(xs.max()) + 9)
+        y0, y1 = max(0, int(ys.min()) - 8), min(sh, int(ys.max()) + 9)
+        if (x1 - x0) * (y1 - y0) < sw * sh * 0.90:
+            src_im = src_im.crop((x0, y0, x1, y1))
+
+    avail_w = max(80, card_w - 86)
+    avail_h = max(120, card_h - top_margin - 26)
+    art_pil = ImageOps.contain(src_im, (avail_w, avail_h), method=Image.Resampling.LANCZOS)
+    px = max(36, (card_w - art_pil.width) // 2 - 4)
+    py = top_margin + max(0, avail_h - art_pil.height) - 4
+    card.paste(art_pil, (px, py))
+    return np.asarray(card, dtype=np.uint8)
+
+
+def _warp_page_cylindrical(
+    card_rgb: np.ndarray,
+    bend_amp: float = 16.0,
+) -> Tuple[Image.Image, np.ndarray]:
+    """Applies realistic 3D cylindrical arch + spine crease lighting to a paper card in < 2ms."""
+    ch, cw, _ = card_rgb.shape
+    pad_t = max(4, int(math.ceil(abs(bend_amp))) + 4)
+    out_h = ch + pad_t * 2
+    yy_o, xx_o = np.mgrid[0:out_h, 0:cw].astype(np.float32)
+    u = np.clip(xx_o / max(1.0, cw - 1), 0.0, 1.0)
+    arch_y = bend_amp * np.sin(math.pi * (u ** 0.78))
+    map_x = xx_o.copy()
+    map_y = (yy_o - pad_t) + arch_y
+
+    warped = cv2.remap(
+        card_rgb,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(255, 255, 255),
+    )
+    inside = ((map_y >= 0.0) & (map_y <= ch - 1.0)).astype(np.float32)
+    alpha_mask = cv2.GaussianBlur(inside * 255.0, (3, 3), 0.5)
+
+    # Cylindrical paper illumination: spine fold crease shadow + center crest sheen + subtle right drop
+    u1d = np.linspace(0.0, 1.0, cw, dtype=np.float32)[None, :, None]
+    spine_sh = 1.0 - 0.24 * np.exp(-u1d * 24.0)
+    crest = 1.0 + 0.03 * np.sin(math.pi * (u1d ** 0.8))
+    right_drop = 1.0 - 0.06 * np.clip((u1d - 0.90) / 0.10, 0.0, 1.0)
+    shade = np.clip(spine_sh * crest * right_drop, 0.72, 1.03)
+    shaded = np.clip(warped.astype(np.float32) * shade, 0, 255).astype(np.uint8)
+
+    rgba = np.dstack([shaded, np.clip(alpha_mask, 0, 255).astype(np.uint8)])
+    return Image.fromarray(rgba, mode="RGBA"), arch_y[0, :]
+
+
 def _compose_thumb_flip_frame(
     backdrop_pil: Image.Image,
     art_rgb: np.ndarray,
@@ -607,48 +829,186 @@ def _compose_thumb_flip_frame(
     is_flipping: bool,
     total_w: int,
     total_h: int,
+    progress: float = 0.35,
+    page_text: str = "",
+    hands_pack: Optional[Dict[str, Optional[Image.Image]]] = None,
+    hand_enter: float = 1.0,
+    bend_frac: float = 1.0,
+    show_clip: bool = True,
+    flip_phase: float = 0.0,
+    card_seed: int = 9,
 ) -> Image.Image:
-    """Places drawing onto a left binder-clipped paper pad with layered stack edges & thumb flip blur."""
+    """Handheld 3D Side-Flip Notebook (inspired by top 5 viral flipbook videos):
+      - Warm blurred wooden tabletop backdrop + realistic left grip & right thumb-flick hands
+      - Dynamic open left fanned stack (grows) & right stepped deck bevel (shrinks)
+      - 3D cylindrical bent page shading + spine fold shadow + handwritten ink page lyrics
+      - Clean crisp opaque page reveal + arched white whip-blur sheet on page release (no 50% ghost!)
+    """
     canvas = backdrop_pil.copy().convert("RGBA")
-    src_h, src_w = art_rgb.shape[:2]
-    is_tall_src = src_h > src_w * 1.15
-    pad_w = int(round(total_w * (0.76 if is_tall_src else 0.86)))
-    pad_h = int(round(total_h * (0.68 if is_tall_src else 0.50)))
-    px = (total_w - pad_w) // 2
-    py = (total_h - pad_h) // 2
+    is_portrait_canvas = total_h >= total_w * 1.1
+    pad_w = int(round(total_w * (0.56 if is_portrait_canvas else 0.37)))
+    pad_h = int(round(total_h * (0.53 if is_portrait_canvas else 0.70)))
+    spine_x = int(round(total_w * (0.26 if is_portrait_canvas else 0.33)))
+    py = int(round((total_h - pad_h) * (0.43 if is_portrait_canvas else 0.46)))
 
-    dr_bg = ImageDraw.Draw(canvas)
-    for k in range(10, 0, -1):
-        shade = 205 + k * 4
-        dr_bg.rounded_rectangle(
-            (px + 2, py + pad_h - 4 + k * 2, px + pad_w + k, py + pad_h + k * 2),
-            radius=4,
-            fill=(shade, shade - 2, shade - 6, 255),
+    p = float(np.clip(progress, 0.0, 1.0))
+    b_amp = 16.0 * float(np.clip(bend_frac, 0.0, 1.0))
+    if is_flipping and flip_phase <= 0.0:
+        flip_phase = 0.52
+    thumb_lift = math.sin(min(1.0, flip_phase) * math.pi) if flip_phase > 0.0 else 0.0
+
+    # Prepare current opaque page (or revealed page during mid-whip!) + cylindrical bend
+    active_rgb = next_art_rgb if (flip_phase > 0.15 and next_art_rgb is not None) else art_rgb
+    card_flat = _prepare_card_page_rgb(active_rgb, pad_w, pad_h, page_text=page_text, seed=card_seed)
+    warped_card, arch_curve = _warp_page_cylindrical(card_flat, bend_amp=b_amp)
+    pad_top_off = (warped_card.height - pad_h) // 2
+
+    right_thick = int(round((74.0 - p * 58.0) * (0.85 + 0.15 * bend_frac)))
+    left_fan_w = int(round((8.0 + p * min(pad_w * 0.22, 118.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
+
+    # 1. Back-Hand Layer (curled fingers cradling underneath the book)
+    lx_in = int(round((1.0 - hand_enter) * (-total_w * 0.38)))
+    rx_in = int(round((1.0 - hand_enter) * (total_w * 0.42)))
+    if hands_pack:
+        lb = hands_pack.get("left_back")
+        if lb is not None and hand_enter > 0.02:
+            l_dest = (spine_x - int(lb.width * 0.89) + lx_in, py + int(pad_h * 0.14))
+            canvas.alpha_composite(lb, dest=l_dest)
+        rb = hands_pack.get("right_back")
+        if rb is not None and hand_enter > 0.02:
+            r_dest = (
+                spine_x + pad_w + int(right_thick * 0.65) - int(rb.width * 0.13) + rx_in,
+                py + int(pad_h * 0.36) - int(round(18 * thumb_lift)),
+            )
+            canvas.alpha_composite(rb, dest=r_dest)
+
+    # 2. Soft Tabletop Drop Shadow Under Entire Book Deck
+    sh_w = pad_w + left_fan_w + right_thick + 56
+    sh_h = pad_h + 72
+    sh = Image.new("RGBA", (sh_w, sh_h), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((22, 24, sh_w - 20, sh_h - 20), radius=10, fill=(22, 16, 10, 115))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=14))
+    canvas.alpha_composite(sh, dest=(spine_x - left_fan_w - 14, py - 10))
+
+    # 3. Left Open Fanned Paper Stack (grows as pages flip!)
+    if left_fan_w > 6:
+        n_fan = min(22, max(6, left_fan_w // 5))
+        dr_f = ImageDraw.Draw(canvas)
+        for fi in range(n_fan):
+            frac = (fi + 1) / float(n_fan)
+            fx = spine_x - int(round(frac * left_fan_w))
+            top_lift = int(round(frac * (22.0 + b_amp * 0.5)))
+            edge_y0 = py - top_lift
+            edge_y1 = py + pad_h - int(round(top_lift * 0.35))
+            tone = int(218 + (fi % 3) * 10 - frac * 18)
+            dr_f.polygon(
+                [
+                    (fx - 4, edge_y0),
+                    (spine_x - int(round((fi / float(n_fan)) * left_fan_w)), edge_y0 + 3),
+                    (spine_x - int(round((fi / float(n_fan)) * left_fan_w)), edge_y1),
+                    (fx - 4, edge_y1 + 2),
+                ],
+                fill=(tone, tone - 3, tone - 8, 255),
+                outline=(158, 152, 144, 210),
+            )
+
+    # 4. Right Stepped Unflipped Deck Bevel (shrinks as pages flip!)
+    dr_r = ImageDraw.Draw(canvas)
+    y_right_arch = int(round(arch_curve[-1])) if len(arch_curve) > 0 else 0
+    n_bevel = min(24, max(5, right_thick // 3))
+    for bi in range(n_bevel, 0, -1):
+        bf = bi / float(n_bevel)
+        bx1 = spine_x + pad_w + int(round(bf * right_thick))
+        by_off = int(round(bf * 14.0)) - y_right_arch
+        tone = int(206 + (bi % 4) * 8 + (1.0 - bf) * 26)
+        dr_r.rectangle(
+            (spine_x + pad_w - 6, py + by_off, bx1, py + pad_h + by_off),
+            fill=(tone, tone - 3, tone - 9, 255),
+            outline=(156, 150, 142, 230),
+            width=1,
         )
 
-    card = _render_card_template(pad_w, pad_h, BASE_PAPER_RGB, seed=9)
-    art_pil = ImageOps.contain(Image.fromarray(art_rgb, mode="RGB"), (pad_w - 92, pad_h - 36), method=Image.Resampling.LANCZOS)
-    card.paste(art_pil, (max(56, (pad_w - art_pil.width) // 2), (pad_h - art_pil.height) // 2))
+    # 5. Curved Active Page (100% crisp & opaque!)
+    canvas.alpha_composite(warped_card, dest=(spine_x, py - pad_top_off))
 
-    if is_flipping and next_art_rgb is not None:
-        next_card = _render_card_template(pad_w, pad_h, BASE_PAPER_RGB, seed=11)
-        np_im = ImageOps.contain(Image.fromarray(next_art_rgb, mode="RGB"), (pad_w - 92, pad_h - 36), method=Image.Resampling.LANCZOS)
-        next_card.paste(np_im, (max(56, (pad_w - np_im.width) // 2), (pad_h - np_im.height) // 2))
-        blended = Image.blend(card, next_card, 0.52)
-        card = blended.filter(ImageFilter.BoxBlur(radius=2.2))
+    # 6. Flying Whip-Blur Sheet Overlay During Release (fast bright arched blur -> ZERO 50% ghost fade!)
+    if flip_phase > 0.0:
+        old_flat = _prepare_card_page_rgb(art_rgb, pad_w, pad_h, page_text="", seed=card_seed + 1)
+        whip_w = max(28, int(round(pad_w * (0.68 - 0.42 * flip_phase))))
+        whip_im = Image.fromarray(old_flat, mode="RGB").resize((whip_w, pad_h), Image.Resampling.BILINEAR)
+        whip_im = ImageEnhance.Brightness(whip_im).enhance(1.18).filter(ImageFilter.BoxBlur(radius=9.0))
+        whip_rgba = whip_im.convert("RGBA")
+        # Fade alpha cleanly rightward and keep bright paper streak at curl tip
+        fade_x = np.linspace(210, 45, whip_w, dtype=np.float32)[None, :]
+        alpha_whip = np.broadcast_to(fade_x, (pad_h, whip_w)).astype(np.uint8)
+        whip_rgba.putalpha(Image.fromarray(alpha_whip, mode="L"))
+        whip_arc_y = int(round(b_amp * 1.45))
+        canvas.alpha_composite(whip_rgba, dest=(spine_x - int(round(whip_w * 0.22)), py - whip_arc_y))
 
-    sh = Image.new("RGBA", (pad_w + 30, pad_h + 44), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle((14, 18, 14 + pad_w, 28 + pad_h), radius=6, fill=(20, 22, 28, 95))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=8))
-    canvas.alpha_composite(sh, dest=(px - 10, py - 10))
-    canvas.alpha_composite(card.convert("RGBA"), dest=(px, py))
+    # 7. Black Metal Binder Clip on Left Spine (visible on Cover Intro + early flips)
+    if show_clip:
+        _draw_binder_clip(canvas, spine_x - min(18, left_fan_w // 2), py + pad_h // 2, scale=pad_w / 620.0)
 
-    ov = ImageDraw.Draw(canvas)
-    ov.rounded_rectangle((px - 16, py + pad_h // 2 - 56, px + 26, py + pad_h // 2 + 56), radius=8, fill=(28, 30, 36, 255), outline=(65, 68, 76, 255), width=2)
-    thumb_box = (px + pad_w - 36, py + pad_h // 2 - 26, px + pad_w + 46, py + pad_h // 2 + 26)
-    ov.rounded_rectangle(thumb_box, radius=24, fill=(214, 162, 128, 255), outline=(168, 114, 84, 255), width=2)
-    ov.rounded_rectangle((px + pad_w - 28, py + pad_h // 2 - 14, px + pad_w - 2, py + pad_h // 2 + 14), radius=9, fill=(238, 200, 176, 240))
+    # 8. Front Thumb Layer (thumbs rest naturally ON TOP of spine & right deck corner!)
+    if hands_pack:
+        lf = hands_pack.get("left_front")
+        if lf is not None and hand_enter > 0.02:
+            l_dest = (spine_x - int(lf.width * 0.89) + lx_in, py + int(pad_h * 0.14))
+            canvas.alpha_composite(lf, dest=l_dest)
+        rf = hands_pack.get("right_front")
+        if rf is not None and hand_enter > 0.02:
+            r_dest = (
+                spine_x + pad_w + int(right_thick * 0.65) - int(rf.width * 0.13) + rx_in,
+                py + int(pad_h * 0.36) - int(round(18 * thumb_lift)),
+            )
+            canvas.alpha_composite(rf, dest=r_dest)
+
     return canvas.convert("RGB")
+
+
+def _stream_thumb_flip_intro(
+    proc_stdin,
+    cover_art_rgb: np.ndarray,
+    first_flip_rgb: np.ndarray,
+    backdrop_pil: Image.Image,
+    hands_pack: Dict[str, Optional[Image.Image]],
+    cover_text: str,
+    total_w: int,
+    total_h: int,
+    fps: int,
+) -> float:
+    """Streams a 1.1s Closed Binder-Clipped Cover -> Two-Hand Pick-Up & Page Bend Intro Hook."""
+    intro_frames = max(16, int(round(1.10 * fps)))
+    for f in range(intro_frames):
+        u = f / float(max(1, intro_frames - 1))
+        if u < 0.45:
+            # Phase A (0.0 - 0.50s): Closed thick pad + black binder clip resting cleanly on wood table
+            hand_enter = 0.0
+            bend_frac = 0.0
+        else:
+            # Phase B (0.50 - 1.10s): Real left hand & right thumb glide in, flexing pad upward into curve!
+            hu = (u - 0.45) / 0.55
+            hand_enter = 1.0 - (1.0 - hu) ** 2.3
+            bend_frac = max(0.0, (hu - 0.25) / 0.75) ** 1.4
+
+        fr = _compose_thumb_flip_frame(
+            backdrop_pil=backdrop_pil,
+            art_rgb=cover_art_rgb,
+            next_art_rgb=first_flip_rgb,
+            is_flipping=False,
+            total_w=total_w,
+            total_h=total_h,
+            progress=0.02,
+            page_text=cover_text,
+            hands_pack=hands_pack,
+            hand_enter=hand_enter,
+            bend_frac=bend_frac,
+            show_clip=(hand_enter < 0.85),
+            flip_phase=0.0,
+            card_seed=5,
+        )
+        proc_stdin.write(fr.tobytes())
+    return intro_frames / float(fps)
 
 
 def _perspective_coeffs(
@@ -1384,6 +1744,8 @@ def render_flipbook_video(
     crop_bottom_pct: float = 0.08,
     audio_mode: str = "song_and_flip",
     custom_audio: Optional[str] = None,
+    cover_photo_hook: bool = True,
+    lyrics_spec: Optional[str] = None,
     output_fps: int = 30,
     preview_only: bool = False,
     ffmpeg_bin: str = "ffmpeg",
@@ -1443,6 +1805,17 @@ def render_flipbook_video(
 
     font_num = _load_card_font(28)
     backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height, warm_wood=False), mode="RGB")
+    thumb_wood_bg = _render_thumb_wood_backdrop(width, height) if flip_style == "thumb_flip" else backdrop_pil
+    thumb_hands = _load_thumb_hands_pack(width) if flip_style == "thumb_flip" else {}
+
+    span_hint = (
+        max(2.0, end_sec - start_sec)
+        if input_video
+        else max(3.0, (len(cards_art) * (3 if len(cards_art) <= 12 else 1)) / max(2.0, flip_fps))
+    )
+    lyric_entries = _parse_lyrics_spec(lyrics_spec, span_hint)
+    cover_hook_active = bool(cover_photo_hook and input_video and not clean_flags[0])
+    cover_card_rgb = cropped_frames[0] if cover_hook_active else cards_art[0]
 
     # Precompute fixed L-bracket backdrop for desk_cards so registration corners remain anchored on desk
     desk_with_brackets = backdrop_pil.copy().convert("RGBA")
@@ -1471,7 +1844,25 @@ def render_flipbook_video(
         for k, c_idx in enumerate(idxs):
             if flip_style == "thumb_flip":
                 nxt = cards_art[min(n - 1, c_idx + 1)]
-                fr = _compose_thumb_flip_frame(backdrop_pil, cards_art[c_idx], nxt, k == 1, width, height)
+                t_sample = (k / 3.0) * span_hint
+                txt_sample = _get_lyric_at_time(lyric_entries, t_sample)
+                use_art = cover_card_rgb if (k == 0 and cover_hook_active) else cards_art[c_idx]
+                fr = _compose_thumb_flip_frame(
+                    thumb_wood_bg,
+                    use_art,
+                    nxt,
+                    k == 1,
+                    width,
+                    height,
+                    progress=0.05 + k * 0.28,
+                    page_text=txt_sample,
+                    hands_pack=thumb_hands,
+                    hand_enter=1.0,
+                    bend_frac=1.0,
+                    show_clip=(k == 0),
+                    flip_phase=0.45 if k == 1 else 0.0,
+                    card_seed=50 + k,
+                )
             elif flip_style == "cutout_puppets":
                 fr = _compose_cutout_puppet_frame(
                     bokeh_bg, cards_art[c_idx], cards_alpha[c_idx], c_idx, width, height, font_num, seed=50 + k, uniform_canvas=bool(input_grid)
@@ -1527,6 +1918,20 @@ def render_flipbook_video(
                 uniform_canvas=bool(input_grid),
             )
 
+        elif include_intro and flip_style == "thumb_flip":
+            intro_lyric = _get_lyric_at_time(lyric_entries, 0.0)
+            intro_dur = _stream_thumb_flip_intro(
+                proc_stdin=proc.stdin,
+                cover_art_rgb=cover_card_rgb,
+                first_flip_rgb=cards_art[0],
+                backdrop_pil=thumb_wood_bg,
+                hands_pack=thumb_hands,
+                cover_text=intro_lyric,
+                total_w=width,
+                total_h=height,
+                fps=output_fps,
+            )
+
         n_cards = len(cards_art)
         repeat_cycles = 3 if (input_grid and n_cards <= 12) else 1
         total_steps = n_cards * repeat_cycles
@@ -1542,7 +1947,7 @@ def render_flipbook_video(
 
         for step_idx in range(total_steps):
             c_idx = step_idx % n_cards
-            art = cards_art[c_idx]
+            art = cover_card_rgb if (step_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
             nxt_art = cards_art[(c_idx + 1) % n_cards]
             end_f = max(prev_end_f + 1, int(round(((step_idx + 1) * target_flip_frames) / total_steps)))
             step_count = end_f - prev_end_f
@@ -1550,11 +1955,49 @@ def render_flipbook_video(
 
             flip_times.append(flip_frames / float(output_fps))
             if flip_style == "thumb_flip":
-                base_fr = _compose_thumb_flip_frame(backdrop_pil, art, nxt_art, False, width, height)
-                blur_fr = _compose_thumb_flip_frame(backdrop_pil, art, nxt_art, True, width, height)
+                prog_now = step_idx / float(max(1, total_steps - 1))
+                cur_t_sec = intro_dur + (flip_frames / float(output_fps))
+                cur_lyric = _get_lyric_at_time(lyric_entries, cur_t_sec) or _get_lyric_at_time(lyric_entries, flip_frames / float(output_fps))
+                base_fr = _compose_thumb_flip_frame(
+                    thumb_wood_bg,
+                    art,
+                    nxt_art,
+                    False,
+                    width,
+                    height,
+                    progress=prog_now,
+                    page_text=cur_lyric,
+                    hands_pack=thumb_hands,
+                    hand_enter=1.0,
+                    bend_frac=1.0,
+                    show_clip=(prog_now < 0.15),
+                    flip_phase=0.0,
+                    card_seed=20 + (step_idx % 7),
+                )
+                blur_fr = (
+                    _compose_thumb_flip_frame(
+                        thumb_wood_bg,
+                        art,
+                        nxt_art,
+                        True,
+                        width,
+                        height,
+                        progress=prog_now,
+                        page_text=cur_lyric,
+                        hands_pack=thumb_hands,
+                        hand_enter=1.0,
+                        bend_frac=1.0,
+                        show_clip=(prog_now < 0.15),
+                        flip_phase=0.52,
+                        card_seed=20 + (step_idx % 7),
+                    )
+                    if step_count >= 2
+                    else base_fr
+                )
+                base_bytes = base_fr.tobytes()
+                blur_bytes = blur_fr.tobytes()
                 for step_f in range(step_count):
-                    out = blur_fr if (step_f == step_count - 1 and step_count >= 2) else base_fr
-                    proc.stdin.write(out.tobytes())
+                    proc.stdin.write(blur_bytes if (step_f == step_count - 1 and step_count >= 2) else base_bytes)
                     flip_frames += 1
             elif flip_style == "cutout_puppets":
                 cut_fr = _compose_cutout_puppet_frame(
@@ -1574,7 +2017,24 @@ def render_flipbook_video(
                     flip_frames += 1
 
         if flip_style == "thumb_flip":
-            last_fr = _compose_thumb_flip_frame(backdrop_pil, cards_art[-1], None, False, width, height)
+            end_t_sec = intro_dur + (flip_frames / float(output_fps))
+            end_lyric = _get_lyric_at_time(lyric_entries, end_t_sec) or _get_lyric_at_time(lyric_entries, flip_frames / float(output_fps))
+            last_fr = _compose_thumb_flip_frame(
+                thumb_wood_bg,
+                cards_art[-1],
+                None,
+                False,
+                width,
+                height,
+                progress=1.0,
+                page_text=end_lyric,
+                hands_pack=thumb_hands,
+                hand_enter=1.0,
+                bend_frac=1.0,
+                show_clip=False,
+                flip_phase=0.0,
+                card_seed=99,
+            )
         elif flip_style == "cutout_puppets":
             last_fr = _compose_cutout_puppet_frame(
                 bokeh_bg, cards_art[-1], cards_alpha[-1], n_cards - 1, width, height, font_num, seed=999, uniform_canvas=bool(input_grid)
@@ -1669,9 +2129,17 @@ def main() -> None:
     parser.add_argument("--crop-bottom", type=float, default=0.08)
     parser.add_argument("--audio-mode", choices=["song_and_flip", "song_only", "paper_asmr", "custom_audio", "mute"], default="song_and_flip")
     parser.add_argument("--custom-audio", default=None)
+    parser.add_argument("--cover-photo-hook", choices=["0", "1"], default="1")
+    parser.add_argument("--lyrics-spec", default=None)
+    parser.add_argument("--lyrics-file", default=None)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
+
+    resolved_lyrics = args.lyrics_spec
+    if args.lyrics_file and os.path.exists(args.lyrics_file):
+        with open(args.lyrics_file, "r", encoding="utf-8") as lf:
+            resolved_lyrics = lf.read()
 
     render_flipbook_video(
         output_path=args.output,
@@ -1690,6 +2158,8 @@ def main() -> None:
         crop_bottom_pct=max(0.0, min(0.28, args.crop_bottom)),
         audio_mode=args.audio_mode,
         custom_audio=args.custom_audio,
+        cover_photo_hook=(args.cover_photo_hook == "1"),
+        lyrics_spec=resolved_lyrics,
         preview_only=args.preview_only,
         ffmpeg_bin=args.ffmpeg,
     )

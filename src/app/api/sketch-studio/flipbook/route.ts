@@ -102,6 +102,8 @@ export const POST = apiHandler(async (req) => {
   const gridRows = Math.max(1, Math.min(6, Math.round(Number(formData.get("gridRows") ?? 2) || 2)));
   const isolateSubject = formData.get("isolateSubject") !== "0" && formData.get("isolateSubject") !== "false";
   const includeIntro = formData.get("includeIntro") !== "0" && formData.get("includeIntro") !== "false";
+  const coverPhotoHook = formData.get("coverPhotoHook") !== "0" && formData.get("coverPhotoHook") !== "false";
+  const pageLyrics = String(formData.get("pageLyrics") || "").slice(0, 1200);
   const rawCropBottom = Number(formData.get("cropBottomPercent") ?? 8);
   const cropBottomPercent = Number.isFinite(rawCropBottom) ? Math.max(0, Math.min(28, rawCropBottom)) : 8;
   const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
@@ -205,6 +207,8 @@ export const POST = apiHandler(async (req) => {
       aspect,
       isolateSubject,
       includeIntro: false,
+      coverPhotoHook,
+      pageLyrics,
       cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
       previewOnly: true,
     });
@@ -233,6 +237,8 @@ export const POST = apiHandler(async (req) => {
     aspect,
     isolateSubject,
     includeIntro,
+    coverPhotoHook,
+    pageLyrics,
     cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
     audioMode,
     customAudioPath: resolvedCustomAudio,

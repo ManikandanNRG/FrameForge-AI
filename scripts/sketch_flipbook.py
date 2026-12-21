@@ -26,7 +26,7 @@ os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 try:
     import mediapipe as mp
@@ -665,6 +665,230 @@ def _perspective_coeffs(
     return tuple(float(v) for v in np.linalg.solve(a_mat, b_vec))
 
 
+def _load_hand_sprite(filename: str, target_width: int) -> Tuple[Optional[Image.Image], float, float]:
+    """Loads a transparent hand PNG sprite + its normalized (tip_x, tip_y) anchor."""
+    hp = os.path.join(HANDS_DIR, filename)
+    if not os.path.exists(hp):
+        return None, 0.1, 0.85
+    im = Image.open(hp).convert("RGBA")
+    hh = max(40, int(round(target_width * im.height / max(1, im.width))))
+    im = im.resize((target_width, hh), Image.Resampling.LANCZOS)
+    ax, ay = 0.1, 0.85
+    ap = os.path.join(HANDS_DIR, os.path.splitext(filename)[0] + ".anchor")
+    if os.path.exists(ap):
+        try:
+            parts = open(ap).read().strip().split(",")
+            ax, ay = float(parts[0]), float(parts[1])
+        except Exception:
+            pass
+    return im, ax, ay
+
+
+def _stream_scatter_cards(
+    proc_stdin,
+    cards_art: List[np.ndarray],
+    font_sm: ImageFont.ImageFont,
+    total_w: int,
+    total_h: int,
+    fps: int,
+    dur_sec: float,
+) -> float:
+    """Streams dense messy/clumsy playing-card spread zoom-in (shared pre-scene)."""
+    n_cards = len(cards_art)
+    rng_sc = np.random.default_rng(77)
+    sc_w, sc_h = int(total_w * 1.18), int(total_h * 1.18)
+    scatter_bg = Image.fromarray(_render_desk_backdrop(sc_w, sc_h, warm_wood=False), mode="RGB").convert("RGBA")
+    cw_s, ch_s = int(sc_w * 0.29), int(sc_h * 0.31)
+    n_scatter = 48
+    for k in range(n_scatter):
+        # Cycle through ALL available dance poses so neighboring cards always differ (zero stuck pose #1!)
+        s_idx = (k + (k // max(1, n_cards))) % n_cards
+        card_s = _compose_single_paper_card(cards_art[s_idx], k, cw_s, ch_s, font_sm, seed=300 + k, num_pos="top_left")
+        ang_s = float(rng_sc.uniform(-46.0, 46.0))
+        if k >= n_scatter - 3:
+            cx_s = sc_w // 2 + int(rng_sc.uniform(-55, 55))
+            cy_s = sc_h // 2 + int(rng_sc.uniform(-65, 65))
+            ang_s = float(rng_sc.uniform(-8.0, 8.0))
+        else:
+            cx_s = int(rng_sc.uniform(sc_w * 0.06, sc_w * 0.94))
+            cy_s = int(rng_sc.uniform(sc_h * 0.06, sc_h * 0.94))
+        sh_s = Image.new("RGBA", (cw_s + 28, ch_s + 28), (0, 0, 0, 0))
+        ImageDraw.Draw(sh_s).rounded_rectangle((14, 14, 14 + cw_s, 14 + ch_s), radius=5, fill=(20, 16, 12, 118))
+        sh_rot = sh_s.filter(ImageFilter.GaussianBlur(radius=8)).rotate(ang_s, expand=True, resample=Image.Resampling.BILINEAR)
+        c_rot = card_s.convert("RGBA").rotate(ang_s, expand=True, resample=Image.Resampling.BICUBIC)
+        scatter_bg.alpha_composite(sh_rot, dest=(cx_s - sh_rot.width // 2 + 6, cy_s - sh_rot.height // 2 + 8))
+        scatter_bg.alpha_composite(c_rot, dest=(cx_s - c_rot.width // 2, cy_s - c_rot.height // 2))
+
+    frames = max(8, int(round(dur_sec * fps)))
+    sc_rgb = scatter_bg.convert("RGB")
+    for f in range(frames):
+        u = f / max(1.0, frames - 1.0)
+        scale = 0.96 - 0.20 * u
+        cw_c = int(total_w * scale)
+        ch_c = int(total_h * scale)
+        ox = int((sc_w - cw_c) * (0.42 + 0.16 * u))
+        oy = int((sc_h - ch_c) * (0.44 + 0.12 * u))
+        crop = sc_rgb.crop((ox, oy, ox + cw_c, oy + ch_c)).resize((total_w, total_h), Image.Resampling.BILINEAR)
+        proc_stdin.write(crop.tobytes())
+    return frames / float(fps)
+
+
+def _warp_card_to_oblique_quad(
+    card_rgba: Image.Image,
+    out_w: int,
+    out_h: int,
+    center_xy: Tuple[float, float],
+    half_u: Tuple[float, float],
+    half_v: Tuple[float, float],
+    persp_squash: float = 0.88,
+) -> Image.Image:
+    """Projects a flat card onto an oblique side-view tabletop plane using exact basis vectors."""
+    cw, ch = card_rgba.size
+    cx, cy = center_xy
+    ux, uy = half_u
+    vx, vy = half_v
+    # Slight perspective convergence on far-edge corners (`persp_squash` < 1.0)
+    dst_quad = [
+        (cx - ux * persp_squash - vx, cy - uy * persp_squash - vy),  # Top-Left (far left)
+        (cx + ux * persp_squash - vx, cy + uy * persp_squash - vy),  # Top-Right (far right)
+        (cx + ux + vx, cy + uy + vy),                                # Bottom-Right (near right)
+        (cx - ux + vx, cy - uy + vy),                                # Bottom-Left (near left)
+    ]
+    src_quad = [(0.0, 0.0), (float(cw), 0.0), (float(cw), float(ch)), (0.0, float(ch))]
+    coeffs = _perspective_coeffs(dst_quad, src_quad)
+    return card_rgba.transform((out_w, out_h), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC)
+
+
+def _stream_sideview_tabletop(
+    proc_stdin,
+    cards_art: List[np.ndarray],
+    font_sm: ImageFont.ImageFont,
+    total_w: int,
+    total_h: int,
+    fps: int,
+    dur_sec: float,
+    cards_alpha: Optional[List[np.ndarray]] = None,
+    uniform_canvas: bool = True,
+) -> float:
+    """Low oblique side-view close-up matching user tabletop reference (`4-6` sets):
+      - Supports both rectangular `desk_cards` AND die-cut `cutout_puppets` (`cards_alpha` provided)
+      - 2 thick 50-card stacked rear decks + 4 diagonally laid foreground/midground sets on warm oak
+      - Natural shallow DOF lens blur keeping center hero set razor-sharp
+    """
+    n_cards = len(cards_art)
+    is_cutout_mode = cards_alpha is not None and len(cards_alpha) == n_cards
+    pw_out, ph_out = int(total_w * 1.12), int(total_h * 1.12)
+
+    table_arr = _render_desk_backdrop(pw_out, ph_out, warm_wood=True).astype(np.float32)
+    yy_t = np.linspace(0.0, 1.0, ph_out, dtype=np.float32)[:, None]
+    room_dark = np.clip((0.14 - yy_t) / 0.14, 0.0, 1.0)[:, :, None]
+    table_arr = table_arr * (1.0 - room_dark * 0.72) + np.array([28.0, 22.0, 18.0], dtype=np.float32) * (room_dark * 0.72)
+    canvas = Image.fromarray(np.clip(table_arr, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
+
+    p_cw, p_ch = 360, 520
+    sets = [
+        (0.28, 0.30, 34, 0.78, 1 % n_cards, -0.05),   # Set 1: Rear-Left thick 50-card deck
+        (0.73, 0.31, 34, 0.78, 2 % n_cards, 0.04),    # Set 2: Rear-Right thick 50-card deck
+        (0.16, 0.44, 5,  0.86, 3 % n_cards, -0.03),   # Set 3: Mid-Left set
+        (0.51, 0.51, 6,  1.00, 0,           -0.02),   # Set 4: Center-Hero set (RAZOR SHARP focal point!)
+        (0.84, 0.49, 5,  0.90, 4 % n_cards, 0.03),    # Set 5: Mid-Right set
+        (0.57, 0.72, 6,  1.12, 5 % n_cards, -0.01),   # Set 6: Foreground-bottom bokeh set
+    ]
+
+    for idx_s, (cxf, cyf, stack_px, sc_s, pose_i, tilt) in enumerate(sets):
+        cx = pw_out * cxf
+        cy = ph_out * cyf
+        u_len = pw_out * 0.19 * sc_s
+        v_len = pw_out * 0.088 * sc_s
+        hu = (u_len, u_len * (-0.06 + tilt))
+        hv = (v_len * 0.48, v_len)
+
+        if is_cutout_mode and cards_alpha is not None:
+            card_p = _build_cutout_puppet_rgba(
+                cards_art[pose_i],
+                cards_alpha[pose_i],
+                pose_i,
+                target_w=p_cw,
+                target_h=p_ch,
+                font_num=font_sm,
+                uniform_canvas=uniform_canvas,
+            )
+            card_side = card_p.rotate(90, expand=True)
+            a_ch = card_side.split()[-1]
+            sh_card = Image.new("RGBA", card_side.size, (26, 16, 8, 125))
+            sh_card.putalpha(a_ch.point(lambda p: int(p * 0.48)))
+            sh_warp = _warp_card_to_oblique_quad(
+                sh_card, pw_out, ph_out, (cx + 8, cy + stack_px + 10), hu, hv, persp_squash=0.86
+            ).filter(ImageFilter.GaussianBlur(radius=9))
+            canvas.alpha_composite(sh_warp)
+
+            n_layers = max(1, min(18, stack_px // 2))
+            for ly in range(n_layers):
+                t_frac = ly / float(max(1, n_layers))
+                off_y = stack_px * (1.0 - t_frac)
+                tone = max(165, min(244, int(178 + (ly % 3) * 14 + t_frac * 38)))
+                slab = Image.new("RGBA", card_side.size, (tone, tone - 3, tone - 7, 255))
+                slab.putalpha(a_ch)
+                slab_w = _warp_card_to_oblique_quad(slab, pw_out, ph_out, (cx, cy + off_y), hu, hv, persp_squash=0.86)
+                canvas.alpha_composite(slab_w)
+
+            top_w = _warp_card_to_oblique_quad(card_side, pw_out, ph_out, (cx, cy), hu, hv, persp_squash=0.86)
+            canvas.alpha_composite(top_w)
+            continue
+
+        card_p = _compose_single_paper_card(cards_art[pose_i], pose_i, p_cw, p_ch, font_sm, seed=520 + idx_s)
+        card_side = card_p.convert("RGBA").rotate(90, expand=True)
+
+        sh_card = Image.new("RGBA", card_side.size, (26, 16, 8, 125))
+        sh_warp = _warp_card_to_oblique_quad(
+            sh_card, pw_out, ph_out, (cx + 8, cy + stack_px + 10), hu, hv, persp_squash=0.86
+        ).filter(ImageFilter.GaussianBlur(radius=9))
+        canvas.alpha_composite(sh_warp)
+
+        n_layers = max(1, min(18, stack_px // 2))
+        for ly in range(n_layers):
+            t_frac = ly / float(max(1, n_layers))
+            off_y = stack_px * (1.0 - t_frac)
+            tone = int(178 + (ly % 3) * 14 + t_frac * 38)
+            tone = max(165, min(244, tone))
+            slab = Image.new("RGBA", card_side.size, (tone, tone - 3, tone - 7, 255))
+            ImageDraw.Draw(slab).rectangle((0, 0, card_side.width - 1, card_side.height - 1), outline=(138, 132, 124, 255), width=2)
+            slab_w = _warp_card_to_oblique_quad(slab, pw_out, ph_out, (cx, cy + off_y), hu, hv, persp_squash=0.86)
+            canvas.alpha_composite(slab_w)
+
+        top_w = _warp_card_to_oblique_quad(card_side, pw_out, ph_out, (cx, cy), hu, hv, persp_squash=0.86)
+        canvas.alpha_composite(top_w)
+
+    sharp_rgb = canvas.convert("RGB")
+    blur_mid = sharp_rgb.filter(ImageFilter.GaussianBlur(radius=7.5))
+    blur_far = sharp_rgb.filter(ImageFilter.GaussianBlur(radius=17.0))
+
+    # Realistic DSLR lens focal plane centered cleanly at Set 4 (`y ~ 0.51`)
+    yp = np.linspace(0.0, 1.0, ph_out, dtype=np.float32)[:, None]
+    dist_f = np.abs(yp - 0.51)
+    w_mid = np.clip((dist_f - 0.08) / 0.16, 0.0, 1.0)[:, :, None]
+    w_far = np.clip((dist_f - 0.24) / 0.22, 0.0, 1.0)[:, :, None]
+    s_arr = np.asarray(sharp_rgb, dtype=np.float32)
+    m_arr = np.asarray(blur_mid, dtype=np.float32)
+    f_arr = np.asarray(blur_far, dtype=np.float32)
+    blended = s_arr * (1.0 - w_mid) + m_arr * w_mid
+    blended = blended * (1.0 - w_far) + f_arr * w_far
+    dof_table = Image.fromarray(np.clip(blended, 0, 255).astype(np.uint8), mode="RGB")
+
+    frames = max(10, int(round(dur_sec * fps)))
+    for f in range(frames):
+        u = f / max(1.0, frames - 1.0)
+        # Subtle slow cinema lens push-in centered on the sharp oblique hero card
+        scale = 0.94 - 0.10 * u
+        cw_t = int(total_w * scale)
+        ch_t = int(total_h * scale)
+        ox = int((pw_out - cw_t) * (0.48 + 0.04 * u))
+        oy = int((ph_out - ch_t) * (0.42 + 0.10 * u))
+        crop = dof_table.crop((ox, oy, ox + cw_t, oy + ch_t)).resize((total_w, total_h), Image.Resampling.BILINEAR)
+        proc_stdin.write(crop.tobytes())
+    return frames / float(fps)
+
+
 def _stream_desk_intro(
     proc_stdin,
     cards_art: List[np.ndarray],
@@ -679,9 +903,9 @@ def _stream_desk_intro(
     is_clean_sheet: bool = False,
 ) -> float:
     """3-stage cinematic desk intro:
-      A (1.6s): Card #1 contour-stroke ink draw -> marker color bloom inside fixed L-brackets
-      B (1.4s): Playing-card scattered random pile pan (user reference #1 look)
-      C (1.6s): 3D Perspective Wood Tabletop close-up with stacked rear deck & DOF blur (user reference #2 look)
+      A (1.5s): Card #1 contour-stroke ink draw -> marker color bloom inside fixed L-brackets
+      B (1.2s): Clumsy scattered playing-card spread
+      C (1.6s): Low oblique side-view 3D oak tabletop with 5 thick 50-card sets & shallow DOF
     """
     c1_art = cards_art[0]
     blank_paper = np.full(c1_art.shape, np.array(BASE_PAPER_RGB, dtype=np.uint8), dtype=np.uint8)
@@ -700,14 +924,12 @@ def _stream_desk_intro(
             pencil_pil = pencil_pil.resize((pw, int(pw * pencil_pil.height / max(1, pencil_pil.width))), Image.Resampling.LANCZOS)
             break
 
-    # Precompute ink-density map on ink_card so Phase A draws lines BEFORE non-ink regions (organic sketch feel!)
     b_arr = np.asarray(blank_card, dtype=np.float32)
     i_arr = np.asarray(ink_card, dtype=np.float32)
     c_arr = np.asarray(color_card, dtype=np.float32)
     ink_diff = np.clip(np.abs(b_arr - i_arr).max(axis=2) / 110.0, 0.0, 1.0)
     yy, xx = np.mgrid[0:total_h, 0:total_w]
 
-    # Measure dynamic header pill once so `"CARD 1 / 200"` or any count never overflows
     pill_font = _load_card_font(24)
     pill_text = f"CARD 1 / {n_cards}"
     tmp_dr = ImageDraw.Draw(blank_card)
@@ -718,14 +940,13 @@ def _stream_desk_intro(
     px0 = (total_w - pill_w) // 2
     py0 = 54
 
-    intro_a_frames = int(round(1.6 * fps))
+    intro_a_frames = int(round(1.5 * fps))
     for f in range(intro_a_frames):
         u = f / max(1.0, intro_a_frames - 1.0)
         if u < 0.58:
             lu = u / 0.58
             y_cut = total_h * (0.14 + 0.72 * lu)
             prog = np.clip((y_cut - yy) / 56.0, 0.0, 1.0)
-            # Crisp ink strokes reveal along brush sweep + soft organic wave
             wave = np.sin(xx * 0.025 + lu * 8.0) * 0.14
             m = np.clip(prog * 1.15 - (1.0 - ink_diff) * 0.25 + wave * prog, 0.0, 1.0)[:, :, None]
             comp = np.clip(b_arr * (1.0 - m) + i_arr * m, 0, 255).astype(np.uint8)
@@ -747,129 +968,11 @@ def _stream_desk_intro(
         dr.text((px0 + (pill_w - ptw) // 2, py0 + (pill_h - pth) // 2 - 2), pill_text, fill=(255, 255, 255, 255), font=pill_font)
         proc_stdin.write(frame.convert("RGB").tobytes())
 
-    # Phase B (1.4s): Dense 55+ Playing-Card Scatter Rug (no empty gaps!) + Tight Zoom-In
-    rng_sc = np.random.default_rng(77)
-    sc_w, sc_h = int(total_w * 1.18), int(total_h * 1.18)
-    scatter_bg = Image.fromarray(_render_desk_backdrop(sc_w, sc_h, warm_wood=False), mode="RGB").convert("RGBA")
-    cw_s, ch_s = int(sc_w * 0.29), int(sc_h * 0.31)
+    dur_a = intro_a_frames / float(fps)
     font_sm = _load_card_font(20)
-    n_scatter = 56
-    for k in range(n_scatter):
-        s_idx = (k * max(1, n_cards)) % n_cards if k % 3 != 0 else (k % n_cards)
-        card_s = _compose_single_paper_card(cards_art[s_idx], k, cw_s, ch_s, font_sm, seed=300 + k, num_pos="top_left")
-        ang_s = float(rng_sc.uniform(-44.0, 44.0))
-        if k >= n_scatter - 3:
-            cx_s = sc_w // 2 + int(rng_sc.uniform(-55, 55))
-            cy_s = sc_h // 2 + int(rng_sc.uniform(-65, 65))
-            ang_s = float(rng_sc.uniform(-8.0, 8.0))
-        else:
-            cx_s = int(rng_sc.uniform(sc_w * 0.06, sc_w * 0.94))
-            cy_s = int(rng_sc.uniform(sc_h * 0.06, sc_h * 0.94))
-        sh_s = Image.new("RGBA", (cw_s + 28, ch_s + 28), (0, 0, 0, 0))
-        ImageDraw.Draw(sh_s).rounded_rectangle((14, 14, 14 + cw_s, 14 + ch_s), radius=5, fill=(20, 16, 12, 118))
-        sh_rot = sh_s.filter(ImageFilter.GaussianBlur(radius=8)).rotate(ang_s, expand=True, resample=Image.Resampling.BILINEAR)
-        c_rot = card_s.convert("RGBA").rotate(ang_s, expand=True, resample=Image.Resampling.BICUBIC)
-        scatter_bg.alpha_composite(sh_rot, dest=(cx_s - sh_rot.width // 2 + 6, cy_s - sh_rot.height // 2 + 8))
-        scatter_bg.alpha_composite(c_rot, dest=(cx_s - c_rot.width // 2, cy_s - c_rot.height // 2))
-
-    intro_b_frames = int(round(1.4 * fps))
-    sc_rgb = scatter_bg.convert("RGB")
-    for f in range(intro_b_frames):
-        u = f / max(1.0, intro_b_frames - 1.0)
-        scale = 0.96 - 0.22 * u
-        cw_c = int(total_w * scale)
-        ch_c = int(total_h * scale)
-        ox = int((sc_w - cw_c) * (0.42 + 0.16 * u))
-        oy = int((sc_h - ch_c) * (0.44 + 0.12 * u))
-        crop = sc_rgb.crop((ox, oy, ox + cw_c, oy + ch_c)).resize((total_w, total_h), Image.Resampling.BILINEAR)
-        proc_stdin.write(crop.tobytes())
-
-    # Phase C (1.7s): Macro 3D Perspective Wood Tabletop Close-Up (50+ stacked/laid cards per area!)
-    flat_w, flat_h = 1280, 1920
-    wood_flat = Image.fromarray(_render_desk_backdrop(flat_w, flat_h, warm_wood=True), mode="RGB").convert("RGBA")
-    p_cw, p_ch = 350, 515
-
-    # 1) Rear Left & Rear Right: Thick 50-Card Stacked Decks (visibly massive paper piles!)
-    rear_decks = [(175, 190, 1 % n_cards), (740, 190, 2 % n_cards)]
-    for dk_i, (dx, dy, c_top) in enumerate(rear_decks):
-        wdr = ImageDraw.Draw(wood_flat)
-        for edge_layer in range(28, 0, -1):
-            shd = 212 + (edge_layer % 3) * 8 - edge_layer
-            shd = max(168, min(244, shd))
-            off_y = edge_layer * 2
-            off_x = int(edge_layer * 0.45)
-            wdr.rectangle(
-                (dx + off_x, dy + off_y, dx + off_x + p_cw, dy + off_y + p_ch),
-                fill=(shd, shd - 2, shd - 5, 255),
-                outline=(148, 142, 134, 255),
-                width=1,
-            )
-        card_top = _compose_single_paper_card(cards_art[c_top], 49 + dk_i, p_cw, p_ch, font_sm, seed=510 + dk_i)
-        wood_flat.alpha_composite(card_top.convert("RGBA"), dest=(dx, dy))
-
-    # 2) Midground & Foreground 52+ Laid / Overlapped Cards Spread Rows (crowded artist table)
-    spread_stacks = [
-        # Row 2 left-to-right overlapping multi-card fan stacks
-        (45, 760, 10, 0),
-        (240, 720, 12, 1),
-        (480, 745, 12, 2),
-        (725, 725, 12, 3),
-        (955, 755, 10, 4),
-        # Row 3 foreground overlapping hero cards (dense 50+ total laid deck!)
-        (60, 1265, 10, 5),
-        (275, 1225, 12, 0),
-        (510, 1250, 14, 1),
-        (760, 1230, 12, 2),
-        (965, 1260, 10, 3),
-    ]
-    for st_i, (bx, by, depth_cards, base_pose) in enumerate(spread_stacks):
-        for sub_k in range(depth_cards, 0, -1):
-            c_idx = (base_pose + sub_k) % n_cards
-            sub_x = bx - sub_k * 2 + (sub_k % 3) * 3
-            sub_y = by + sub_k * 5
-            card_st = _compose_single_paper_card(cards_art[c_idx], c_idx + st_i * 5, p_cw, p_ch, font_sm, seed=600 + st_i * 30 + sub_k)
-            sh_st = Image.new("RGBA", (p_cw + 16, p_ch + 16), (0, 0, 0, 0))
-            ImageDraw.Draw(sh_st).rectangle((8, 8, 8 + p_cw, 8 + p_ch), fill=(30, 18, 10, 88))
-            sh_st = sh_st.filter(ImageFilter.GaussianBlur(radius=5))
-            wood_flat.alpha_composite(sh_st, dest=(sub_x - 4, sub_y - 3))
-            wood_flat.alpha_composite(card_st.convert("RGBA"), dest=(sub_x, sub_y))
-
-    # Project tabletop at strong 3D tilt + tight MACRO close-up crop (62% tighter than before!)
-    pw_out, ph_out = int(total_w * 1.15), int(total_h * 1.15)
-    wood_bg_fill = Image.fromarray(_render_desk_backdrop(pw_out, ph_out, warm_wood=True), mode="RGB")
-    src_quad = [(0.0, 0.0), (float(flat_w), 0.0), (float(flat_w), float(flat_h)), (0.0, float(flat_h))]
-    dst_quad = [
-        (pw_out * 0.22, ph_out * 0.05),
-        (pw_out * 0.78, ph_out * 0.05),
-        (pw_out * 1.12, ph_out * 0.99),
-        (-pw_out * 0.12, ph_out * 0.99),
-    ]
-    coeffs = _perspective_coeffs(dst_quad, src_quad)
-    persp_sharp = wood_flat.transform((pw_out, ph_out), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BICUBIC)
-    wood_comp = wood_bg_fill.convert("RGBA")
-    wood_comp.alpha_composite(persp_sharp)
-    sharp_rgb = wood_comp.convert("RGB")
-    blur_rgb = sharp_rgb.filter(ImageFilter.GaussianBlur(radius=9.5))
-
-    yp = np.linspace(0.0, 1.0, ph_out, dtype=np.float32)[:, None]
-    dof_weight = np.clip(np.abs(yp - 0.56) / 0.30, 0.0, 1.0)[:, :, None]
-    sharp_arr = np.asarray(sharp_rgb, dtype=np.float32)
-    blur_arr = np.asarray(blur_rgb, dtype=np.float32)
-    dof_table = Image.fromarray(np.clip(sharp_arr * (1.0 - dof_weight) + blur_arr * dof_weight, 0, 255).astype(np.uint8), mode="RGB")
-
-    intro_c_frames = int(round(1.7 * fps))
-    for f in range(intro_c_frames):
-        u = f / max(1.0, intro_c_frames - 1.0)
-        # Tight macro close-up crop pushing smoothly onto the dense hero spread
-        scale = 0.74 - 0.18 * u
-        cw_t = int(total_w * scale)
-        ch_t = int(total_h * scale)
-        ox = int((pw_out - cw_t) * (0.46 + 0.06 * u))
-        oy = int((ph_out - ch_t) * (0.34 + 0.24 * u))
-        crop = dof_table.crop((ox, oy, ox + cw_t, oy + ch_t)).resize((total_w, total_h), Image.Resampling.BILINEAR)
-        proc_stdin.write(crop.tobytes())
-
-    return (intro_a_frames + intro_b_frames + intro_c_frames) / float(fps)
+    dur_b = _stream_scatter_cards(proc_stdin, cards_art, font_sm, total_w, total_h, fps, dur_sec=1.2)
+    dur_c = _stream_sideview_tabletop(proc_stdin, cards_art, font_sm, total_w, total_h, fps, dur_sec=1.6)
+    return dur_a + dur_b + dur_c
 
 
 def _stream_cutout_intro(
@@ -883,20 +986,147 @@ def _stream_cutout_intro(
     fps: int,
     uniform_canvas: bool = True,
 ) -> float:
-    """Kalyani Dance style intro (3.0s):
-      - Dense 50-card cutout stand pile standing on the studio ledge
-      - Real human right hand entering from top-right -> placing the front 3 cutout cards one-by-one onto the stand!
+    """Full Kalyani Dance cutout sequence (6.0s):
+      1. (1.0s) Clumsy messy playing-card pile spread (all poses varied!)
+      2. (1.7s) Human hand holds metallic X-Acto knife (`hand_knife_right.png`) & cuts out Card #1,
+                then the leftover outer white card frame SLIDES UPWARD bottom -> top revealing the cut puppet on wood table!
+      3. (1.3s) Low oblique side-view warm oak tabletop filled with the 6 sets of die-cut puppets & 50-cutout rear stacks
+      4. (2.0s) 50-card cutout stand pile where SAME right hand (`hand_pinch_right.png`) places front 3 cutouts top-right->bottom!
     """
     n = len(cards_art)
+    font_sm = _load_card_font(20)
+
+    # Pre-Scene 1: Clumsy spread
+    dur_1 = _stream_scatter_cards(proc_stdin, cards_art, font_sm, total_w, total_h, fps, dur_sec=1.0)
+
+    # Pre-Scene 2 (1.7s): Craft Knife Cutting on Oak Desk + Discarded Outer Paper Sliding Upward (Bottom -> Top!)
+    oak_bg = Image.fromarray(_render_desk_backdrop(total_w, total_h, warm_wood=True), mode="RGB").convert("RGBA")
+    # Small resting pile of already-cut puppets at top edge of oak cutting mat (matches Kalyani top desk!)
+    for back_i in range(min(3, n)):
+        bp = _build_cutout_puppet_rgba(
+            cards_art[back_i], cards_alpha[back_i], back_i,
+            target_w=int(total_w * 0.28), target_h=int(total_h * 0.28),
+            font_num=font_sm, uniform_canvas=uniform_canvas,
+        )
+        oak_bg.alpha_composite(bp, dest=(int(total_w * (0.28 + back_i * 0.10)), 22 + back_i * 6))
+
+    card_w, card_h = int(total_w * 0.72), int(total_h * 0.72)
+    cx_k = (total_w - card_w) // 2
+    cy_k = int(total_h * 0.22)
+
+    raw_card1 = _compose_single_paper_card(cards_art[0], 0, card_w, card_h, font_num, seed=21, num_pos="top_left")
+    card_shadow = Image.new("RGBA", (card_w + 24, card_h + 24), (0, 0, 0, 0))
+    ImageDraw.Draw(card_shadow).rounded_rectangle((12, 12, 12 + card_w, 12 + card_h), radius=4, fill=(24, 16, 10, 110))
+    card_shadow = card_shadow.filter(ImageFilter.GaussianBlur(radius=8))
+
+    c1_pil = Image.fromarray(cards_art[0], mode="RGB")
+    art_pil = ImageOps.contain(c1_pil, (card_w - 44, card_h - 86), method=Image.Resampling.LANCZOS)
+    ax_k = cx_k + (card_w - art_pil.width) // 2
+    ay_k = cy_k + max(46, card_h - art_pil.height - 26)
+    alpha_resized = Image.fromarray((np.clip(cards_alpha[0], 0.0, 1.0) * 255.0).astype(np.uint8), mode="L").resize(
+        art_pil.size, Image.Resampling.BILINEAR
+    )
+    a_u8 = ((np.asarray(alpha_resized) > 100).astype(np.uint8)) * 255
+    border_u8 = cv2.dilate(a_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23)))
+    cnts, _ = cv2.findContours(border_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if cnts:
+        main_cnt = max(cnts, key=cv2.contourArea)
+        pts_raw = main_cnt.reshape(-1, 2)
+        step = max(1, len(pts_raw) // 90)
+        contour_pts = [(ax_k + int(px), ay_k + int(py)) for px, py in pts_raw[::step]]
+    else:
+        contour_pts = [(total_w // 2, total_h // 2)]
+
+    # Prepare separated cutout layer vs outer punched-hole scrap layer (matching full screen geometry)
+    card_full_layer = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    card_full_layer.alpha_composite(raw_card1.convert("RGBA"), dest=(cx_k, cy_k))
+
+    pop_mask = Image.new("L", (total_w, total_h), 0)
+    if len(contour_pts) >= 3:
+        ImageDraw.Draw(pop_mask).polygon(contour_pts, fill=255)
+    # Anti-mask = outer white card border with character-shaped hole cut right through it!
+    scrap_mask = ImageOps.invert(pop_mask)
+
+    freed_puppet = card_full_layer.copy()
+    freed_puppet.putalpha(ImageChops.darker(card_full_layer.split()[-1], pop_mask))
+    scrap_frame = card_full_layer.copy()
+    scrap_frame.putalpha(ImageChops.darker(card_full_layer.split()[-1], scrap_mask))
+
+    # Drop shadow right under freed puppet on wood desk once scrap slides away
+    pup_shadow = Image.new("RGBA", (total_w, total_h), (24, 14, 8, 120))
+    pup_shadow.putalpha(pop_mask.point(lambda p: int(p * 0.44)))
+    pup_shadow = pup_shadow.filter(ImageFilter.GaussianBlur(radius=8))
+
+    knife_pil, k_ax, k_ay = _load_hand_sprite("hand_knife_right.png", int(total_w * 0.72))
+    cut_frames = max(14, int(round(1.7 * fps)))
+
+    for f in range(cut_frames):
+        u = f / max(1.0, cut_frames - 1.0)
+        fr = oak_bg.copy()
+
+        if u < 0.62:
+            # Phase A: Knife cuts along white die-cut outline of uncut card on oak table
+            fr.alpha_composite(card_shadow, dest=(cx_k - 12, cy_k - 10))
+            fr.alpha_composite(card_full_layer)
+            n_upto = max(2, int(round((u / 0.62) * len(contour_pts))))
+            pts_sub = contour_pts[:n_upto]
+            if len(pts_sub) >= 2:
+                ImageDraw.Draw(fr).line(pts_sub, fill=(64, 58, 52, 220), width=4)
+            if knife_pil is not None and contour_pts:
+                tx, ty = contour_pts[min(len(contour_pts) - 1, n_upto - 1)]
+                fr.alpha_composite(
+                    knife_pil,
+                    dest=(tx - int(round(k_ax * knife_pil.width)), ty - int(round(k_ay * knife_pil.height))),
+                )
+        else:
+            # Phase B: Discarded outer white scrap frame (with hole cut out!) slides smoothly BOTTOM -> TOP off screen!
+            su = (u - 0.62) / 0.38
+            ease_s = 1.0 - (1.0 - su) ** 2.1
+            slide_dy = -int(round(ease_s * total_h * 0.96))
+
+            # Cutout stays anchored cleanly on the warm oak table!
+            fr.alpha_composite(pup_shadow, dest=(6, 10))
+            fr.alpha_composite(freed_puppet)
+
+            # Leftover punched scrap slides up and out top of frame
+            scrap_sh = Image.new("RGBA", (total_w, total_h), (24, 14, 8, 95))
+            scrap_sh.putalpha(scrap_frame.split()[-1].point(lambda p: int(p * 0.38)))
+            scrap_sh = scrap_sh.filter(ImageFilter.GaussianBlur(radius=7))
+            fr.alpha_composite(scrap_sh, dest=(8, slide_dy + 10))
+            fr.alpha_composite(scrap_frame, dest=(0, slide_dy))
+
+            if knife_pil is not None and su < 0.55 and contour_pts:
+                ru = su / 0.55
+                tx = int(contour_pts[-1][0] + ru * total_w * 0.55)
+                ty = int(contour_pts[-1][1] + ru * total_h * 0.25)
+                fr.alpha_composite(
+                    knife_pil,
+                    dest=(tx - int(round(k_ax * knife_pil.width)), ty - int(round(k_ay * knife_pil.height))),
+                )
+
+        proc_stdin.write(fr.convert("RGB").tobytes())
+    dur_2 = cut_frames / float(fps)
+
+    # Pre-Scene 3 (1.3s): Side-View Oak Tabletop Showing Cut-Out Puppets & 50-Cutout Stacks!
+    dur_3 = _stream_sideview_tabletop(
+        proc_stdin,
+        cards_art,
+        font_sm,
+        total_w,
+        total_h,
+        fps,
+        dur_sec=1.3,
+        cards_alpha=cards_alpha,
+        uniform_canvas=uniform_canvas,
+    )
+
+    # Pre-Scene 4 (2.0s): 50-Card Cutout Stand + Right Hand Placing 3 Front Cutouts Top-Right -> Bottom
     base_canvas = bokeh_bg.copy().convert("RGBA")
     shelf_y = int(total_h * 0.80)
-
-    # 1) Build dense 50-card stepped white stand & fanned cutout crowd in back
     stand_base_x0 = int(total_w * 0.26)
     stand_base_x1 = int(total_w * 0.74)
     stand_base_y = shelf_y - 36
     bdr = ImageDraw.Draw(base_canvas)
-    # 50 layered white tab card edges stacked backward into the stand
     for layer_k in range(48, 0, -1):
         shade = max(172, min(244, 240 - layer_k + (layer_k % 3) * 5))
         ly = stand_base_y - layer_k * 2
@@ -908,7 +1138,6 @@ def _stream_cutout_intro(
             width=1,
         )
 
-    # Render 14 fanned silhouette puppet cutouts receding into the 50-card stand stack
     fan_count = 14
     for idx_s in range(fan_count - 1, 2, -1):
         c_i = idx_s % n
@@ -932,24 +1161,7 @@ def _stream_cutout_intro(
             dest=((total_w - rot_s.width) // 2 + dx, shelf_y - rot_s.height + 24 + dy),
         )
 
-    # 2) Load photorealistic right-hand pinch sprite (entering from top-right!)
-    hand_pil = None
-    tip_ax, tip_ay = 0.06, 0.89
-    hand_path = os.path.join(HANDS_DIR, "hand_pinch_right.png")
-    anchor_path = os.path.join(HANDS_DIR, "hand_pinch_right.anchor")
-    if os.path.exists(hand_path):
-        hand_pil = Image.open(hand_path).convert("RGBA")
-        hw = int(total_w * 0.62)
-        hh = max(40, int(hw * hand_pil.height / max(1, hand_pil.width)))
-        hand_pil = hand_pil.resize((hw, hh), Image.Resampling.LANCZOS)
-        if os.path.exists(anchor_path):
-            try:
-                parts = open(anchor_path).read().strip().split(",")
-                tip_ax, tip_ay = float(parts[0]), float(parts[1])
-            except Exception:
-                pass
-
-    # Pre-render the 3 front cutout cards placed sequentially by human hand (#3 -> #2 -> #1)
+    hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
     front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
     front_pups = [
         _build_cutout_puppet_rgba(
@@ -965,13 +1177,12 @@ def _stream_cutout_intro(
     ]
 
     placed_canvas = base_canvas.copy()
-    frames_per_drop = max(12, int(round(1.0 * fps)))
-    total_intro_f = 0
+    frames_per_drop = max(10, int(round(0.68 * fps)))
+    total_stand_f = 0
 
     for step_k, f_pup in enumerate(front_pups):
         dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 4
         dest_y = shelf_y - f_pup.height + 28 + step_k * 4
-        # Grip point on right edge of bottom white paper tab
         grip_target_x = dest_x + int(f_pup.width * 0.68)
         grip_target_y = dest_y + f_pup.height - 28
 
@@ -980,25 +1191,21 @@ def _stream_cutout_intro(
             fr = placed_canvas.copy()
 
             if u < 0.72:
-                # Top-right to bottom-center diagonal placement arc into the 50-card stand!
                 pu = u / 0.72
                 ease = 1.0 - (1.0 - pu) ** 2.4
                 cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.36))
                 cur_y = int(round(dest_y - (1.0 - ease) * total_h * 0.42))
                 sh_a = int(60 * ease)
             else:
-                # Card has snapped cleanly into stand; hand withdraws back up-right
                 cur_x, cur_y = dest_x, dest_y
                 sh_a = 80
 
-            # Subtle cast shadow onto stand stack behind card
             sh_p = Image.new("RGBA", f_pup.size, (12, 14, 18, 120))
             sh_p.putalpha(f_pup.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
             sh_p = sh_p.filter(ImageFilter.GaussianBlur(radius=7))
             fr.alpha_composite(sh_p, dest=(cur_x + 8, cur_y + 10))
             fr.alpha_composite(f_pup, dest=(cur_x, cur_y))
 
-            # Draw realistic human right hand pinching right edge of tab & entering from top-right
             if hand_pil is not None:
                 if u < 0.72:
                     cur_gx = cur_x + int(f_pup.width * 0.68)
@@ -1014,16 +1221,15 @@ def _stream_cutout_intro(
                 fr.alpha_composite(hand_pil, dest=(hx, hy))
 
             proc_stdin.write(fr.convert("RGB").tobytes())
-            total_intro_f += 1
+            total_stand_f += 1
 
-        # Bake placed front card permanently onto `placed_canvas` before bringing next front card!
         sh_b = Image.new("RGBA", f_pup.size, (12, 14, 18, 110))
         sh_b.putalpha(f_pup.split()[-1].point(lambda p: int(p * 0.34)))
         sh_b = sh_b.filter(ImageFilter.GaussianBlur(radius=7))
         placed_canvas.alpha_composite(sh_b, dest=(dest_x + 8, dest_y + 10))
         placed_canvas.alpha_composite(f_pup, dest=(dest_x, dest_y))
 
-    return total_intro_f / float(fps)
+    return dur_1 + dur_2 + dur_3 + (total_stand_f / float(fps))
 
 
 def _synth_flip_asmr_wav(wav_path: str, duration: float, flip_times: List[float], intro_dur: float) -> None:

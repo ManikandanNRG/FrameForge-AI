@@ -1622,9 +1622,9 @@ export default function SketchStudioPage() {
                               Math.max(3, (flipGridCols * flipGridRows * 3) / Math.max(2, flipFps)) +
                               (flipIncludeIntro
                                 ? flipStyle === "desk_cards"
-                                  ? 4.7
+                                  ? 4.3
                                   : flipStyle === "cutout_puppets"
-                                  ? 3.0
+                                  ? 6.0
                                   : 0
                                 : 0) +
                               1.0
@@ -1715,13 +1715,13 @@ export default function SketchStudioPage() {
                           <span className="leading-tight">
                             <span className="block text-[11px] font-bold text-slate-800">
                               {flipStyle === "cutout_puppets"
-                                ? "✋ 50-Card Stand + Hand Places Front Cards (~3.0s)"
-                                : "🃏 Card #1 Draw + 50-Card Spread & Close-Up (~4.7s)"}
+                                ? "✋ Cut, Scrap-Slide & Cutout Table Intro (~6.0s)"
+                                : "🃏 Draw + Side-View 50-Card Spread (~4.3s)"}
                             </span>
                             <span className="block text-[9px] text-slate-500 mt-0.5">
                               {flipStyle === "cutout_puppets"
-                                ? "Real hand lowers top-right-to-bottom onto 50-card cutout stand before dance."
-                                : "Draws Card #1, scatters 56+ cards, then macro close-up onto 50-card stacks."}
+                                ? "Varied cards -> knife cut + scrap slide up -> cutout table -> hand stack."
+                                : "Draws Card #1, scatters varied cards, then oblique 6-set oak tabletop."}
                             </span>
                           </span>
                         </label>
@@ -1771,9 +1771,9 @@ export default function SketchStudioPage() {
                                 Math.max(2, flipEndSec - flipStartSec) +
                                 (flipIncludeIntro
                                   ? flipStyle === "desk_cards"
-                                    ? 4.7
+                                    ? 4.3
                                     : flipStyle === "cutout_puppets"
-                                    ? 3.0
+                                    ? 6.0
                                     : 0
                                   : 0) +
                                 1.0

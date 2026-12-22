@@ -273,8 +273,11 @@ def _stylize_to_card_art(
     if is_clean_sheet:
         rgb_lit = rgb_arr
     else:
+        dark_frame = float(l_ch.mean()) < 90.0
+        gamma_lift = 0.56 if dark_frame else 0.72
         l_blend = np.clip(
-            l_eq.astype(np.float32) * 0.55 + np.power(l_ch.astype(np.float32) / 255.0, 0.72) * 255.0 * 0.45,
+            l_eq.astype(np.float32) * (0.58 if dark_frame else 0.55)
+            + np.power(l_ch.astype(np.float32) / 255.0, gamma_lift) * 255.0 * (0.42 if dark_frame else 0.45),
             0,
             255,
         ).astype(np.uint8)
@@ -287,7 +290,7 @@ def _stylize_to_card_art(
 
     dog_pos = (g_broad - g_fine) > 3.2
     dark_val = (local_mean - raw_gray.astype(np.float32)) > 6.5
-    very_dark = raw_gray < 48
+    very_dark = raw_gray < (30 if (not is_clean_sheet and float(l_ch.mean()) < 90.0) else 44)
 
     raw_ink_u8 = ((dog_pos | dark_val | very_dark).astype(np.uint8)) * 255
     num_l, lbl_l, stats_l, _ = cv2.connectedComponentsWithStats(raw_ink_u8)
@@ -665,34 +668,44 @@ def _compose_cutout_puppet_frame(
 
 
 def _render_thumb_wood_backdrop(width: int, height: int) -> Image.Image:
-    """Warm blurred horizontal pine/oak plank tabletop matching handheld flipbook creator videos."""
+    """Photorealistic warm honey-pine plank tabletop with recessed plank joints, subtle knots & natural studio falloff."""
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     nx = (xx / max(1.0, width)) - 0.5
     ny = (yy / max(1.0, height)) - 0.5
-    spot = np.clip(1.05 - np.hypot(nx * 0.85, ny * 0.65) * 0.44, 0.64, 1.04)
+    spot = np.clip(1.06 - np.hypot(nx * 0.78, ny * 0.68) * 0.48, 0.58, 1.05)
 
-    plank_h = max(140.0, height * 0.21)
+    plank_h = max(180.0, height * 0.24)
     plank_idx = np.floor(yy / plank_h)
-    plank_tone = np.sin(plank_idx * 2.1 + 0.4) * 7.5
-    seam_dist = np.abs((yy % plank_h) - 1.0)
-    seam_dark = np.where(seam_dist < 2.2, -16.0, 0.0)
-    grain = np.sin(xx * 0.018 + np.sin(yy * 0.05) * 2.2) * 3.8 + np.cos(yy * 0.14 + xx * 0.008) * 2.2
+    # Rich individual plank color shift per board + recessed groove + top highlight edge
+    plank_tone = np.sin(plank_idx * 2.7 + 0.6) * 9.5 + np.cos(plank_idx * 1.4) * 5.0
+    pos_in_plank = yy % plank_h
+    seam_groove = np.where(pos_in_plank < 3.0, -24.0, 0.0) + np.where((pos_in_plank >= 3.0) & (pos_in_plank < 5.0), 6.0, 0.0)
 
-    r = np.clip(212.0 * spot + plank_tone + seam_dark + grain, 108, 228)
-    g = np.clip(170.0 * spot + plank_tone * 0.82 + seam_dark * 0.8 + grain * 0.78, 86, 188)
-    b = np.clip(124.0 * spot + plank_tone * 0.62 + seam_dark * 0.65 + grain * 0.55, 62, 144)
+    # Organic fine pine wood grain rings + subtle knots
+    phase_shift = plank_idx * 47.0
+    wave = np.sin((xx + phase_shift) * 0.008) * 6.5 + np.cos((xx - phase_shift) * 0.015) * 3.5
+    fiber = np.sin((yy + wave) * 0.26) * 3.8 + np.cos((yy + wave * 0.7) * 0.68) * 2.0
+    knot1 = np.exp(-(((xx - width * 0.26) / 62.0) ** 2 + ((yy - plank_h * 1.45) / 14.0) ** 2)) * -18.0
+    knot2 = np.exp(-(((xx - width * 0.74) / 54.0) ** 2 + ((yy - plank_h * 2.62) / 12.0) ** 2)) * -15.0
+    rng_w = np.random.default_rng(42)
+    speck = rng_w.normal(0.0, 1.8, size=(height, width)).astype(np.float32)
+
+    delta = plank_tone + seam_groove + fiber + knot1 + knot2 + speck
+    r = np.clip(210.0 * spot + delta, 94, 232)
+    g = np.clip(168.0 * spot + delta * 0.80, 74, 190)
+    b = np.clip(121.0 * spot + delta * 0.58, 52, 146)
     wood_im = Image.fromarray(np.stack([r, g, b], axis=2).astype(np.uint8), mode="RGB")
-    return wood_im.filter(ImageFilter.GaussianBlur(radius=4.5))
+    return wood_im.filter(ImageFilter.GaussianBlur(radius=2.1))
 
 
 def _load_thumb_hands_pack(total_w: int) -> Dict[str, Optional[Image.Image]]:
-    """Loads & scales real studio hand cutout layers at equal 1:1 human thumb width (~88-90px on 1080w)."""
+    """Loads & scales real studio hand cutout layers at equal 1:1 human thumb width (~93px matching larger book)."""
     pack: Dict[str, Optional[Image.Image]] = {}
     specs = [
-        ("left_back", "thumb_grip_left.png", int(round(total_w * 0.515))),
-        ("left_front", "thumb_grip_left_front.png", int(round(total_w * 0.515))),
-        ("right_back", "thumb_flick_right.png", int(round(total_w * 0.678))),
-        ("right_front", "thumb_flick_right_front.png", int(round(total_w * 0.678))),
+        ("left_back", "thumb_grip_left.png", int(round(total_w * 0.535))),
+        ("left_front", "thumb_grip_left_front.png", int(round(total_w * 0.535))),
+        ("right_back", "thumb_flick_right.png", int(round(total_w * 0.70))),
+        ("right_front", "thumb_flick_right_front.png", int(round(total_w * 0.70))),
     ]
     for key, fname, tw in specs:
         fp = os.path.join(HANDS_DIR, fname)
@@ -779,7 +792,25 @@ def _prepare_card_page_rgb(
     art_pil = ImageOps.contain(src_im, (avail_w, avail_h), method=Image.Resampling.LANCZOS)
     px = max(36, (card_w - art_pil.width) // 2 - 4)
     py = top_margin + max(0, avail_h - art_pil.height) - 4
-    card.paste(art_pil, (px, py))
+
+    # Feather vertical crop seams smoothly into paper if video cropped part of face/shoulder (no sharp scissor cut!)
+    art_arr = np.asarray(art_pil, dtype=np.float32)
+    ah, aw, _ = art_arr.shape
+    mask_f = np.ones((ah, aw), dtype=np.float32)
+    fw = max(6, min(18, int(aw * 0.08)))
+    if aw > fw * 2 and float((art_arr[:, :3, :].min(axis=2) < 236).mean()) > 0.25:
+        mask_f[:, :fw] = np.minimum(mask_f[:, :fw], np.linspace(0.0, 1.0, fw, dtype=np.float32)[None, :])
+    if aw > fw * 2 and float((art_arr[:, -3:, :].min(axis=2) < 236).mean()) > 0.25:
+        mask_f[:, -fw:] = np.minimum(mask_f[:, -fw:], np.linspace(1.0, 0.0, fw, dtype=np.float32)[None, :])
+    if float((art_arr[:3, :, :].min(axis=2) < 236).mean()) > 0.25 and ah > fw * 2:
+        mask_f[:fw, :] = np.minimum(mask_f[:fw, :], np.linspace(0.0, 1.0, fw, dtype=np.float32)[:, None])
+
+    if float(mask_f.min()) < 0.99:
+        bg_slice = np.asarray(card.crop((px, py, px + aw, py + ah)), dtype=np.float32)
+        blended_slice = np.clip(bg_slice * (1.0 - mask_f[:, :, None]) + art_arr * mask_f[:, :, None], 0, 255).astype(np.uint8)
+        card.paste(Image.fromarray(blended_slice, mode="RGB"), (px, py))
+    else:
+        card.paste(art_pil, (px, py))
     return np.asarray(card, dtype=np.uint8)
 
 
@@ -886,11 +917,14 @@ def _compose_thumb_flip_frame(
     card_seed: int = 9,
     transparent_bg: bool = False,
     pad_shape: str = "wide_horizontal",
+    prev_art_rgb: Optional[np.ndarray] = None,
+    cam_time_sec: float = 0.0,
+    apply_handheld_motion: bool = True,
 ) -> Image.Image:
-    """Handheld 3D Side-Flip Book (equal 1:1 hands, 90% back-tucked fingers, horizontal classic or tall portrait):
-      - Warm wood tabletop + equal-scale left thumb grip & right thumb-only flick (other 4 fingers tucked behind!)
-      - Growing left fanned paper stack + shrinking angled right bevel with natural ink edge ticks
-      - Upward-arching translucent white paper wave above top margin during page release (no face haze!)
+    """Handheld 3D Side-Flip Book (+6% larger hero framing, contact AO shadows, art-tinted left fan & passing sheet):
+      - Warm photographed-look pine wood tabletop + subtle handheld breathing & 1.5 deg camera perspective
+      - Equal 1:1 hands, 90% back-tucked fingers, soft dark contact shadow under thumb & inside left spine fold
+      - Fanned left pages tinted faintly with turned drawing colors + 1-frame translucent passing whip sheet
     """
     canvas = (
         Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
@@ -899,14 +933,14 @@ def _compose_thumb_flip_frame(
     )
     is_portrait_canvas = total_h >= total_w * 1.1
     if pad_shape == "wide_horizontal":
-        # Wide classic horizontal flipbook pad matching Daytona / Flippist / Bean (1.35:1)
-        base_pad_w = int(round(total_w * (0.64 if is_portrait_canvas else 0.45)))
+        # +6% larger mobile hero pad (740x548 on 1080x1920)
+        base_pad_w = int(round(total_w * (0.685 if is_portrait_canvas else 0.48)))
         pad_h = int(round(base_pad_w * 0.74))
-        base_spine_x = int(round(total_w * (0.18 if is_portrait_canvas else 0.27)))
+        base_spine_x = int(round(total_w * (0.16 if is_portrait_canvas else 0.26)))
     else:
-        base_pad_w = int(round(total_w * (0.54 if is_portrait_canvas else 0.37)))
-        pad_h = int(round(total_h * (0.51 if is_portrait_canvas else 0.70)))
-        base_spine_x = int(round(total_w * (0.27 if is_portrait_canvas else 0.33)))
+        base_pad_w = int(round(total_w * (0.575 if is_portrait_canvas else 0.39)))
+        pad_h = int(round(total_h * (0.54 if is_portrait_canvas else 0.73)))
+        base_spine_x = int(round(total_w * (0.25 if is_portrait_canvas else 0.32)))
     base_right_x = base_spine_x + base_pad_w
     py = int(round((total_h - pad_h) * (0.45 if is_portrait_canvas else 0.46)))
 
@@ -916,9 +950,8 @@ def _compose_thumb_flip_frame(
     if is_flipping and flip_phase <= 0.0:
         flip_phase = 0.55
 
-    right_thick = int(round((68.0 - p * 30.0) * (0.85 + 0.15 * bend_frac)))
-    # Flipped left fan grows INWARD from the stationary left thumb toward center spine (Daytona Image 5!)
-    left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.18, 96.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
+    right_thick = int(round((70.0 - p * 32.0) * (0.85 + 0.15 * bend_frac)))
+    left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.17, 98.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
     spine_x = base_spine_x + int(round(left_fan_w * 0.78))
     pad_w = max(240, base_right_x - spine_x)
 
@@ -930,9 +963,6 @@ def _compose_thumb_flip_frame(
 
     rx_in = int(round((1.0 - hand_enter) * (total_w * 0.22)))
 
-    # Equal 1:1 fixed anchors for BOTH hands:
-    # - Left thumb presses firmly straight into left spine (palm hugs edge cleanly, other 4 fingers tucked behind)
-    # - Compact right thumbnail tip stops cleanly ON THE STEPPED RIGHT BEVEL (`red arrow in Daytona`), curled fingers behind!
     l_dest: Optional[Tuple[int, int]] = None
     r_dest: Optional[Tuple[int, int]] = None
     if hands_pack:
@@ -943,55 +973,66 @@ def _compose_thumb_flip_frame(
                 canvas.alpha_composite(lb, dest=l_dest)
         rb = hands_pack.get("right_back")
         if rb is not None and hand_enter > 0.02:
-            # Thumbnail tip rests cleanly at bevel crease (`base_right_x - 16px`), curled fingers stay behind bevel
             r_dest = (
                 base_right_x - 16 + rx_in,
                 py + int(pad_h * 0.28),
             )
             canvas.alpha_composite(rb, dest=r_dest)
 
-    # 2. Soft Tabletop Drop Shadow Under Entire Book Deck
-    sh_left = base_spine_x - 24
-    sh_w = (base_right_x - sh_left) + right_thick + 46
-    sh_h = pad_h + 72
+    # 2. Soft Directional Tabletop Drop Shadow Under Entire Book Deck (top-right studio light casts shadow bottom-left)
+    sh_left = base_spine_x - 28
+    sh_w = (base_right_x - sh_left) + right_thick + 54
+    sh_h = pad_h + 76
     sh = Image.new("RGBA", (sh_w, sh_h), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle((22, 24, sh_w - 20, sh_h - 20), radius=10, fill=(22, 16, 10, 118))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=14))
-    canvas.alpha_composite(sh, dest=(sh_left - 8, py - 10))
+    ImageDraw.Draw(sh).rounded_rectangle((20, 22, sh_w - 22, sh_h - 18), radius=12, fill=(18, 12, 7, 132))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=16))
+    canvas.alpha_composite(sh, dest=(sh_left - 12, py - 8))
 
     # 2.5 Black Metal Binder Clip clamped cleanly behind growing open left pages during flips
     if show_clip and left_fan_w > 6:
         _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
-    # 3. Left Open Fanned Paper Stack (grows INWARD cleanly between stationary left thumb & active page!)
+    # 3. Art-Tinted Left Open Fanned Paper Stack (soft rounded corner + faint glimpses of flipped drawings!)
     if left_fan_w > 6:
         n_fan = min(24, max(6, left_fan_w // 4))
         dr_f = ImageDraw.Draw(canvas)
         rng_l = np.random.default_rng(31)
-        fan_outer_x = spine_x - left_fan_w
+        prev_strip_col = (
+            np.asarray(ImageOps.contain(Image.fromarray(prev_art_rgb, mode="RGB"), (48, max(32, pad_h // 2))).resize((16, pad_h)), dtype=np.float32)
+            if prev_art_rgb is not None
+            else None
+        )
         for fi in range(n_fan):
             frac = (fi + 1) / float(n_fan)
             fx = spine_x - int(round(frac * left_fan_w))
             prev_fx = spine_x - int(round((fi / float(n_fan)) * left_fan_w))
-            top_lift = int(round(frac * (26.0 + b_amp * 0.45)))
-            bot_lift = int(round(frac * 10.0))
+            # Natural rounded flip curve at top/bottom instead of sharp polygon sawtooth
+            top_lift = int(round((frac ** 0.85) * (18.0 + b_amp * 0.35)))
+            bot_lift = int(round((frac ** 0.85) * 7.0))
             edge_y0 = py - top_lift
             edge_y1 = py + pad_h + bot_lift
-            tone = int(222 + (fi % 3) * 9 - frac * 16)
+            tone = int(224 + (fi % 3) * 8 - frac * 18)
             dr_f.polygon(
                 [
                     (fx - 3, edge_y0),
-                    (prev_fx, edge_y0 + 3),
+                    (prev_fx, edge_y0 + 2),
                     (prev_fx, edge_y1 - 2),
                     (fx - 3, edge_y1),
                 ],
                 fill=(tone, tone - 3, tone - 8, 255),
-                outline=(152, 146, 138, 200),
+                outline=(152, 146, 138, 185),
             )
-            if fi % 3 == 1 and edge_y1 - edge_y0 > 120:
+            if prev_strip_col is not None and fi % 2 == 1 and edge_y1 - edge_y0 > 80:
+                # Subtle blurred ink/color glimpse from previously turned pages inside left fan
+                band_y0 = edge_y0 + int(pad_h * 0.18)
+                band_y1 = edge_y1 - int(pad_h * 0.14)
+                sample_rgb = prev_strip_col[min(pad_h - 1, pad_h // 2), min(15, fi % 16)]
+                if float(sample_rgb.min()) < 228:
+                    ink_c = (int(sample_rgb[0] * 0.45 + 135), int(sample_rgb[1] * 0.45 + 132), int(sample_rgb[2] * 0.45 + 128), 165)
+                    dr_f.line([(fx - 1, band_y0), (fx - 1, band_y1)], fill=ink_c, width=2)
+            elif fi % 3 == 1 and edge_y1 - edge_y0 > 120:
                 sy = int(rng_l.uniform(edge_y0 + pad_h * 0.28, edge_y1 - pad_h * 0.22))
                 dr_f.line([(fx - 1, sy), (fx - 1, sy + int(rng_l.uniform(8, 22)))], fill=(120, 118, 124, 140), width=2)
-        _ = fan_outer_x
 
     # 4. Right Stepped Unflipped 3D Perspective Bevel (flush with active top & bottom arch corners!)
     dr_r = ImageDraw.Draw(canvas)
@@ -1002,9 +1043,9 @@ def _compose_thumb_flip_frame(
         bf = bi / float(n_bevel)
         bx0 = spine_x + pad_w - 4
         bx1 = spine_x + pad_w + int(round(bf * right_thick))
-        top_edge_y = py - y_right_arch + int(round(bf * 6.0))
-        bot_edge_y = py + pad_h - y_right_arch - int(round(bf * 6.0))
-        tone = int(208 + (bi % 4) * 8 + (1.0 - bf) * 26)
+        top_edge_y = py - y_right_arch + int(round(bf * 5.0))
+        bot_edge_y = py + pad_h - y_right_arch - int(round(bf * 5.0))
+        tone = int(210 + (bi % 4) * 8 + (1.0 - bf) * 24)
         dr_r.rectangle(
             (bx0, top_edge_y, bx1, bot_edge_y),
             fill=(tone, tone - 3, tone - 9, 255),
@@ -1017,27 +1058,73 @@ def _compose_thumb_flip_frame(
                 fh = int(rng_b.uniform(4, 18))
                 dr_r.line([(bx1 - 1, fy), (bx1 - 1, fy + fh)], fill=(58, 56, 62, 150), width=1)
 
-    # 5. Upward Paper-Wave Blur Halo Above Top Border (matches @realisticflipbook Image 2 red arrow!)
+    # 5. Upward Paper-Wave Blur Halo Above Top Border (matches @realisticflipbook Image 2!)
     if bend_frac > 0.45:
         subtle_wave = flip_phase if flip_phase > 0.0 else 0.18
         _draw_flipping_paper_wave(canvas, spine_x, py, pad_w, arch_curve, subtle_wave, b_amp)
 
-    # 6. Curved Active Page (100% crisp & opaque!)
+    # 6. Curved Active Page (100% crisp & opaque!) + Left Spine V-Valley Occlusion
     canvas.alpha_composite(warped_card, dest=(spine_x, py - pad_top_off))
+    if left_fan_w > 6:
+        v_sh = Image.new("RGBA", (22, pad_h), (0, 0, 0, 0))
+        for dx_v in range(22):
+            a_v = int(round(58 * math.exp(-dx_v / 6.5)))
+            ImageDraw.Draw(v_sh).line([(dx_v, 0), (dx_v, pad_h - 1)], fill=(26, 22, 18, a_v))
+        canvas.alpha_composite(v_sh, dest=(spine_x - 2, py))
 
-    # 7. Front Thumb Layer (thumbs rest ON TOP of cover/bevel) + Cover-state binder clip ON TOP of spine
+    # 6.5 Crisp 1-Frame Mid-Air Translucent Passing Whip Sheet Across Book (real motion snap!)
+    if flip_phase > 0.15:
+        whip_w = max(36, int(round(pad_w * 0.42)))
+        whip_band = Image.new("RGBA", (whip_w, pad_h + 24), (0, 0, 0, 0))
+        w_grad = np.linspace(12, 82, whip_w, dtype=np.float32)[None, :]
+        v_env = np.sin(math.pi * np.linspace(0.0, 1.0, pad_h + 24, dtype=np.float32))[:, None]
+        w_alpha = np.clip(w_grad * (0.45 + 0.55 * v_env), 0, 96).astype(np.uint8)
+        whip_rgb_layer = np.full((pad_h + 24, whip_w, 3), np.array([253, 251, 247], dtype=np.uint8), dtype=np.uint8)
+        whip_band = Image.fromarray(np.dstack([whip_rgb_layer, w_alpha]), mode="RGBA").filter(ImageFilter.GaussianBlur(radius=7.0))
+        wx_dest = spine_x + int(round(pad_w * (1.0 - min(0.85, flip_phase * 1.15))))
+        canvas.alpha_composite(whip_band, dest=(max(spine_x, min(base_right_x - whip_w, wx_dest)), py - 12))
+
+    # 7. Front Thumb Layer WITH Soft Skin-to-Paper Contact Shadow Underneath Right Thumb!
     if hands_pack:
         lf = hands_pack.get("left_front")
         if lf is not None and l_dest is not None and left_fan_w <= 6 and hand_enter > 0.02:
             canvas.alpha_composite(lf, dest=l_dest)
         rf = hands_pack.get("right_front")
         if rf is not None and r_dest is not None and hand_enter > 0.02:
+            # Soft ambient occlusion shadow strictly under thumb tip pressing right bevel/margin
+            rf_sh = Image.new("RGBA", rf.size, (20, 14, 8, 120))
+            rf_sh.putalpha(rf.split()[-1].point(lambda p_a: int(p_a * 0.34)))
+            rf_sh = rf_sh.filter(ImageFilter.GaussianBlur(radius=6))
+            # Clip shadow cleanly inside book deck bounds so wood doesn't darken weirdly
+            sh_clip = Image.new("RGBA", rf.size, (0, 0, 0, 0))
+            clip_x_max = max(0, (base_right_x + right_thick) - (r_dest[0] - 5))
+            if clip_x_max > 4:
+                sh_clip.paste(rf_sh.crop((0, 0, min(rf.width, clip_x_max), rf.height)), (0, 0))
+                canvas.alpha_composite(sh_clip, dest=(r_dest[0] - 5, r_dest[1] + 7))
             canvas.alpha_composite(rf, dest=r_dest)
 
     if show_clip and left_fan_w <= 6:
         _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
-    return canvas if transparent_bg else canvas.convert("RGB")
+    if transparent_bg or not apply_handheld_motion:
+        return canvas if transparent_bg else canvas.convert("RGB")
+
+    # 8. Subtle Unified Handheld Camera Breathing & Natural 1.5° Perspective Feel (book + hands move as ONE!)
+    roll_scale = 1.0 if cam_time_sec <= 0.0 else float(np.clip(cam_time_sec / 1.15, 0.0, 1.0))
+    roll_deg = (-1.15 + 0.55 * math.sin(cam_time_sec * 1.45) + (0.28 if is_flipping else 0.0)) * roll_scale
+    dx_cam = 4.2 * math.sin(cam_time_sec * 1.15 + 0.4) * roll_scale
+    dy_cam = 4.5 * math.cos(cam_time_sec * 1.65) * roll_scale
+    # Smoothly crop slightly inside (~2.8%) and apply micro-rotation around canvas center using border-safe resize
+    m_px = max(14, int(round(total_w * 0.026)))
+    rotated = canvas.rotate(roll_deg, resample=Image.Resampling.BILINEAR)
+    crop_box = (
+        max(0, min(m_px * 2, int(round(m_px + dx_cam)))),
+        max(0, min(m_px * 2, int(round(m_px + dy_cam)))),
+    )
+    final_im = rotated.crop((crop_box[0], crop_box[1], total_w - m_px * 2 + crop_box[0], total_h - m_px * 2 + crop_box[1])).resize(
+        (total_w, total_h), Image.Resampling.BILINEAR
+    )
+    return final_im.convert("RGB")
 
 
 def _stream_thumb_flip_intro(
@@ -1094,6 +1181,8 @@ def _stream_thumb_flip_intro(
             card_seed=5,
             transparent_bg=(zoom_s < 0.995),
             pad_shape=pad_shape,
+            cam_time_sec=f / float(max(1, fps)),
+            apply_handheld_motion=(zoom_s >= 0.995),
         )
         if zoom_s < 0.995:
             sw = int(round(total_w * zoom_s))
@@ -2048,6 +2137,7 @@ def render_flipbook_video(
         for step_idx in range(total_steps):
             c_idx = step_idx % n_cards
             art = cover_card_rgb if (step_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
+            prev_art = cards_art[(c_idx - 1) % n_cards] if step_idx > 0 else None
             nxt_art = cards_art[(c_idx + 1) % n_cards]
             end_f = max(prev_end_f + 1, int(round(((step_idx + 1) * target_flip_frames) / total_steps)))
             step_count = end_f - prev_end_f
@@ -2058,29 +2148,14 @@ def render_flipbook_video(
                 prog_now = step_idx / float(max(1, total_steps - 1))
                 cur_t_sec = intro_dur + (flip_frames / float(output_fps))
                 cur_lyric = _get_lyric_at_time(lyric_entries, cur_t_sec) or _get_lyric_at_time(lyric_entries, flip_frames / float(output_fps))
-                base_fr = _compose_thumb_flip_frame(
-                    thumb_wood_bg,
-                    art,
-                    nxt_art,
-                    False,
-                    width,
-                    height,
-                    progress=prog_now,
-                    page_text=cur_lyric,
-                    hands_pack=thumb_hands,
-                    hand_enter=1.0,
-                    bend_frac=1.0,
-                    show_clip=True,
-                    flip_phase=0.0,
-                    card_seed=20 + (step_idx % 7),
-                    pad_shape=pad_shape,
-                )
-                blur_fr = (
-                    _compose_thumb_flip_frame(
+                for step_f in range(step_count):
+                    t_frame = intro_dur + (flip_frames / float(output_fps))
+                    is_snap = step_f == step_count - 1 and step_count >= 2
+                    fr_out = _compose_thumb_flip_frame(
                         thumb_wood_bg,
                         art,
                         nxt_art,
-                        True,
+                        is_snap,
                         width,
                         height,
                         progress=prog_now,
@@ -2089,17 +2164,14 @@ def render_flipbook_video(
                         hand_enter=1.0,
                         bend_frac=1.0,
                         show_clip=True,
-                        flip_phase=0.52,
+                        flip_phase=0.52 if is_snap else 0.0,
                         card_seed=20 + (step_idx % 7),
                         pad_shape=pad_shape,
+                        prev_art_rgb=prev_art,
+                        cam_time_sec=t_frame,
+                        apply_handheld_motion=True,
                     )
-                    if step_count >= 2
-                    else base_fr
-                )
-                base_bytes = base_fr.tobytes()
-                blur_bytes = blur_fr.tobytes()
-                for step_f in range(step_count):
-                    proc.stdin.write(blur_bytes if (step_f == step_count - 1 and step_count >= 2) else base_bytes)
+                    proc.stdin.write(fr_out.tobytes())
                     flip_frames += 1
             elif flip_style == "cutout_puppets":
                 cut_fr = _compose_cutout_puppet_frame(
@@ -2137,6 +2209,9 @@ def render_flipbook_video(
                 flip_phase=0.0,
                 card_seed=99,
                 pad_shape=pad_shape,
+                prev_art_rgb=cards_art[-2] if len(cards_art) >= 2 else None,
+                cam_time_sec=end_t_sec,
+                apply_handheld_motion=True,
             )
         elif flip_style == "cutout_puppets":
             last_fr = _compose_cutout_puppet_frame(

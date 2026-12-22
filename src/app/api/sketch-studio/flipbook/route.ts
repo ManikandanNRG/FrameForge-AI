@@ -98,7 +98,7 @@ export const POST = apiHandler(async (req) => {
 
   const startSec = Math.max(0, Number(formData.get("startSec") ?? 0) || 0);
   const endSec = Math.max(startSec + 2, Number(formData.get("endSec") ?? 10) || 10);
-  const flipFps = Math.max(3, Math.min(15, Number(formData.get("flipFps") ?? 8) || 8));
+  const flipFps = Math.max(3, Math.min(15, Number(formData.get("flipFps") ?? 5) || 5));
   const gridCols = Math.max(2, Math.min(6, Math.round(Number(formData.get("gridCols") ?? 3) || 3)));
   const gridRows = Math.max(1, Math.min(6, Math.round(Number(formData.get("gridRows") ?? 2) || 2)));
   const isolateSubject = formData.get("isolateSubject") !== "0" && formData.get("isolateSubject") !== "false";

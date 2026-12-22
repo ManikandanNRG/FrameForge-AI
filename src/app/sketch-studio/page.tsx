@@ -229,7 +229,7 @@ export default function SketchStudioPage() {
   const [flipGridRows, setFlipGridRows] = useState<number>(2);
   const [flipStartSec, setFlipStartSec] = useState<number>(0);
   const [flipEndSec, setFlipEndSec] = useState<number>(8);
-  const [flipFps, setFlipFps] = useState<number>(8);
+  const [flipFps, setFlipFps] = useState<number>(5);
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
@@ -1722,14 +1722,14 @@ export default function SketchStudioPage() {
                             {flipStyle === "cutout_puppets"
                               ? "✋ Cut, Scrap-Slide & Cutout Table Intro (~6.0s)"
                               : flipStyle === "thumb_flip"
-                              ? "👍 Desk Cover + Two-Hand Pick-Up Intro (~1.1s)"
+                              ? "👍 Desk Cover + Pick-Up + Pause Intro (~1.85s)"
                               : "🃏 Draw + Side-View 50-Card Spread (~4.3s)"}
                           </span>
                           <span className="block text-[9px] text-slate-500 mt-0.5">
                             {flipStyle === "cutout_puppets"
                               ? "Varied cards -> knife cut + scrap slide up -> cutout table -> hand stack."
                               : flipStyle === "thumb_flip"
-                              ? "Closed pad with black binder clip on wood desk -> hands lift & bend pages."
+                              ? "Book sits on wood desk -> hand reaches & lifts -> right thumb settles before flips."
                               : "Draws Card #1, scatters varied cards, then oblique 6-set oak tabletop."}
                           </span>
                         </span>
@@ -1766,7 +1766,7 @@ export default function SketchStudioPage() {
                             type="button"
                             onClick={() =>
                               setFlipPageLyrics(
-                                "0-1.1: GUESS THIS CLASSIC!\n1.1-3.8: Venmathi venmathiye nillu\n3.8-7.0: Nee vaanathu megathukku sollu"
+                                "0-1.85: GUESS THIS CLASSIC!\n1.85-4.5: Venmathi venmathiye nillu\n4.5-7.5: Nee vaanathu megathukku sollu"
                               )
                             }
                             className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 transition"

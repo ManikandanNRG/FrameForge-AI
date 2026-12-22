@@ -957,18 +957,43 @@ def _compose_thumb_flip_frame(
         flip_phase = 0.55
 
     right_thick = int(round((70.0 - p * 32.0) * (0.85 + 0.15 * bend_frac)))
-    left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.17, 98.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
-    spine_x = ox + base_spine_x + int(round(left_fan_w * 0.78))
+    open_frac = float(np.clip(p, 0.0, 1.0)) * float(np.clip(bend_frac, 0.0, 1.0))
+    # Spine crease moves naturally toward ~26% mark so the flared left wing has true tall 3D presence
+    spine_x = ox + base_spine_x + int(round(open_frac * min(base_pad_w * 0.125, 92.0)))
     pad_w = max(240, (ox + base_right_x) - spine_x)
     py_c = oy + py
 
-    # Crisp opaque active page (never faded 50/50!)
-    active_rgb = next_art_rgb if (flip_phase > 0.15 and next_art_rgb is not None) else art_rgb
-    card_flat = _prepare_card_page_rgb(active_rgb, pad_w, pad_h, page_text=page_text, seed=card_seed)
-    warped_card, arch_curve = _warp_page_cylindrical(card_flat, bend_amp=b_amp)
+    # Tall 3D Flipped Left Wing (`Constellation Prize` / `Daytona` perspective):
+    #   1) inner_wing_w: wide curved white turned inner page flaring tall UP-LEFT and DOWN-LEFT toward camera
+    #   2) outer_stack_w: delicate soft-shaded paper edge thickness (zero harsh vertical bars!)
+    has_left_wing = open_frac > 0.03
+    inner_wing_w = int(round(36.0 + open_frac * min(base_pad_w * 0.168, 124.0))) if has_left_wing else 0
+    outer_stack_w = int(round(6.0 + open_frac * 28.0)) if has_left_wing else 0
+    left_wing_outer_x = spine_x - inner_wing_w - outer_stack_w
+
+    # Multi-frame smooth curling page flip (`flip_phase` 0..1 sweeps page right -> left!)
+    is_mid_turn = (0.04 < flip_phase < 0.96) and (next_art_rgb is not None)
+    if is_mid_turn:
+        curr_flat = _prepare_card_page_rgb(art_rgb, pad_w, pad_h, page_text=page_text, seed=card_seed)
+        next_flat = _prepare_card_page_rgb(next_art_rgb, pad_w, pad_h, page_text=page_text, seed=card_seed + 1)
+        turn_frac = float(np.clip(1.0 - flip_phase, 0.08, 0.92))
+        split_x = max(12, min(pad_w - 12, int(round(pad_w * turn_frac))))
+        combined_flat = next_flat.copy()
+        combined_flat[:, :split_x, :] = curr_flat[:, :split_x, :]
+        warped_card, arch_curve = _warp_page_cylindrical(combined_flat, bend_amp=b_amp)
+    else:
+        active_rgb = next_art_rgb if (flip_phase >= 0.96 and next_art_rgb is not None) else art_rgb
+        card_flat = _prepare_card_page_rgb(active_rgb, pad_w, pad_h, page_text=page_text, seed=card_seed)
+        warped_card, arch_curve = _warp_page_cylindrical(card_flat, bend_amp=b_amp)
     pad_top_off = (warped_card.height - pad_h) // 2
 
     rx_in = int(round((1.0 - hand_enter) * (total_w * 0.22)))
+    min_left_anchor = ox + int(round(total_w * (0.085 if is_portrait_canvas else 0.16)))
+    left_grip_anchor_x = (
+        max(min_left_anchor, min(ox + base_spine_x, left_wing_outer_x + 26))
+        if has_left_wing
+        else (ox + base_spine_x)
+    )
 
     l_dest: Optional[Tuple[int, int]] = None
     r_dest: Optional[Tuple[int, int]] = None
@@ -976,7 +1001,7 @@ def _compose_thumb_flip_frame(
         lb = hands_pack.get("left_back")
         if lb is not None:
             l_dest = (
-                ox + base_spine_x - int(lb.width * 0.86) + left_hand_offset[0],
+                left_grip_anchor_x - int(lb.width * 0.86) + left_hand_offset[0],
                 py_c + int(pad_h * 0.02) + left_hand_offset[1],
             )
             canvas.alpha_composite(lb, dest=l_dest)
@@ -990,59 +1015,92 @@ def _compose_thumb_flip_frame(
 
     # 2. Soft Directional Tabletop Drop Shadow Under Entire Book Deck (top-right studio light casts shadow bottom-left)
     if not skip_shadow:
-        sh_left = ox + base_spine_x - 28
+        sh_left = left_wing_outer_x - 28
         sh_w = (ox + base_right_x - sh_left) + right_thick + 54
-        sh_h = pad_h + 76
+        sh_h = pad_h + 150
         sh = Image.new("RGBA", (sh_w, sh_h), (0, 0, 0, 0))
-        ImageDraw.Draw(sh).rounded_rectangle((20, 22, sh_w - 22, sh_h - 18), radius=12, fill=(18, 12, 7, 132))
-        sh = sh.filter(ImageFilter.GaussianBlur(radius=16))
-        canvas.alpha_composite(sh, dest=(sh_left - 12, py_c - 8))
+        ImageDraw.Draw(sh).rounded_rectangle((20, 44, sh_w - 22, sh_h - 18), radius=14, fill=(18, 12, 7, 130))
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=17))
+        canvas.alpha_composite(sh, dest=(sh_left - 12, py_c - 48))
 
-    # 2.5 Black Metal Binder Clip clamped cleanly behind growing open left pages during flips
-    if show_clip and left_fan_w > 6:
-        _draw_binder_clip(canvas, ox + base_spine_x, py_c + int(pad_h * 0.72), scale=base_pad_w / 640.0)
+    # 2.5 Black Metal Binder Clip clamped cleanly behind flared left stack during flips
+    if show_clip and has_left_wing:
+        _draw_binder_clip(canvas, left_wing_outer_x + 12, py_c + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
-    # 3. Art-Tinted Left Open Fanned Paper Stack (soft rounded corner + faint glimpses of flipped drawings!)
-    if left_fan_w > 6:
-        n_fan = min(24, max(6, left_fan_w // 4))
+    # 3. Tall 3D Flipped Left Wing (`Constellation Prize` / `Daytona` matched):
+    #    - Meets active page seamlessly at spine_x (0px height step!)
+    #    - White inner sheet opens wide (`36..160px`) and flares dramatically taller at top-left (`-88px`) & bottom-left (`+52px`)
+    #    - Smooth soft paper gradient into deep spine crease + gentle outer edge stack (no harsh dark bars!)
+    if has_left_wing:
         dr_f = ImageDraw.Draw(canvas)
-        rng_l = np.random.default_rng(31)
-        prev_strip_col = (
-            np.asarray(ImageOps.contain(Image.fromarray(prev_art_rgb, mode="RGB"), (48, max(32, pad_h // 2))).resize((16, pad_h)), dtype=np.float32)
-            if prev_art_rgb is not None
-            else None
-        )
-        for fi in range(n_fan):
-            frac = (fi + 1) / float(n_fan)
-            fx = spine_x - int(round(frac * left_fan_w))
-            prev_fx = spine_x - int(round((fi / float(n_fan)) * left_fan_w))
-            # Natural rounded flip curve at top/bottom instead of sharp polygon sawtooth
-            top_lift = int(round((frac ** 0.85) * (18.0 + b_amp * 0.35)))
-            bot_lift = int(round((frac ** 0.85) * 7.0))
-            edge_y0 = py_c - top_lift
-            edge_y1 = py_c + pad_h + bot_lift
-            tone = int(224 + (fi % 3) * 8 - frac * 18)
+        n_inner = max(14, inner_wing_w // 3)
+        y_sp_top = py_c - (int(round(arch_curve[0])) if len(arch_curve) > 0 else 0)
+        y_sp_bot = y_sp_top + pad_h
+        max_top_flare = 88.0 * (0.45 + 0.55 * open_frac)
+        max_bot_flare = 50.0 * (0.45 + 0.55 * open_frac)
+
+        # 3a. Bright curved white inner sheet wing (x runs spine_x -> fold_x)
+        fold_x = spine_x - inner_wing_w
+        inner_top_pts = []
+        inner_bot_pts = []
+        for ii in range(n_inner + 1):
+            tf = ii / float(n_inner)
+            xi = spine_x - tf * inner_wing_w
+            lift_t = max_top_flare * (tf ** 0.78)
+            drop_b = max_bot_flare * (tf ** 0.78)
+            inner_top_pts.append((xi, y_sp_top - lift_t))
+            inner_bot_pts.append((xi, y_sp_bot + drop_b))
+
+        for ii in range(n_inner):
+            tf_mid = (ii + 0.5) / float(n_inner)
+            # Soft cylindrical highlight peaking across middle/outer sheet, deepening softly toward spine crease
+            shade = int(192 + 54 * (math.sin(tf_mid * math.pi * 0.65) ** 0.75))
+            quad_strip = [
+                inner_top_pts[ii],
+                inner_top_pts[ii + 1],
+                inner_bot_pts[ii + 1],
+                inner_bot_pts[ii],
+            ]
+            dr_f.polygon(quad_strip, fill=(shade, shade - 1, shade - 3, 255))
+
+        # Subtle faint paper show-through of turned drawing inside white inner wing
+        if prev_art_rgb is not None and inner_wing_w > 34:
+            ghost_h = max(48, int(round(pad_h * 0.64)))
+            ghost_im = ImageOps.contain(
+                ImageOps.mirror(Image.fromarray(prev_art_rgb, mode="RGB")),
+                (max(16, int(inner_wing_w * 0.68)), ghost_h),
+                method=Image.Resampling.BILINEAR,
+            ).convert("RGBA")
+            g_arr = np.asarray(ghost_im, dtype=np.float32)
+            lum = g_arr[:, :, :3].min(axis=2)
+            g_alpha = np.clip((232.0 - lum) * 0.16, 0, 26).astype(np.uint8)
+            g_arr[:, :, 3] = g_alpha
+            ghost_rgba = Image.fromarray(g_arr.astype(np.uint8), mode="RGBA").filter(ImageFilter.GaussianBlur(radius=1.2))
+            gx_pos = fold_x + max(4, (inner_wing_w - ghost_rgba.width) // 2)
+            gy_pos = y_sp_top + (pad_h - ghost_rgba.height) // 2
+            canvas.alpha_composite(ghost_rgba, dest=(gx_pos, gy_pos))
+
+        # Clean delicate edge highlight along top/bottom of flared white wing
+        dr_f.line(inner_top_pts, fill=(182, 178, 172, 195), width=1)
+        dr_f.line(inner_bot_pts, fill=(172, 168, 162, 195), width=1)
+
+        # 3b. Thin soft outer left stacked paper bevel (fold_x -> left_wing_outer_x, delicate no-outline paper edge!)
+        n_stack = min(14, max(4, outer_stack_w // 3))
+        for si in range(n_stack):
+            sf_0 = si / float(n_stack)
+            sf_1 = (si + 1) / float(n_stack)
+            x0_s = fold_x - sf_0 * outer_stack_w
+            x1_s = fold_x - sf_1 * outer_stack_w
+            yt_0 = y_sp_top - max_top_flare + sf_0 * 6.0
+            yt_1 = y_sp_top - max_top_flare + sf_1 * 6.0
+            yb_0 = y_sp_bot + max_bot_flare - sf_0 * 6.0
+            yb_1 = y_sp_bot + max_bot_flare - sf_1 * 6.0
+            tone = int(226 + (si % 3) * 5 - sf_0 * 16)
             dr_f.polygon(
-                [
-                    (fx - 3, edge_y0),
-                    (prev_fx, edge_y0 + 2),
-                    (prev_fx, edge_y1 - 2),
-                    (fx - 3, edge_y1),
-                ],
-                fill=(tone, tone - 3, tone - 8, 255),
-                outline=(152, 146, 138, 185),
+                [(x0_s, yt_0), (x1_s, yt_1), (x1_s, yb_1), (x0_s, yb_0)],
+                fill=(tone, tone - 2, tone - 5, 255),
+                outline=(184, 180, 174, 120),
             )
-            if prev_strip_col is not None and fi % 2 == 1 and edge_y1 - edge_y0 > 80:
-                # Subtle blurred ink/color glimpse from previously turned pages inside left fan
-                band_y0 = edge_y0 + int(pad_h * 0.18)
-                band_y1 = edge_y1 - int(pad_h * 0.14)
-                sample_rgb = prev_strip_col[min(pad_h - 1, pad_h // 2), min(15, fi % 16)]
-                if float(sample_rgb.min()) < 228:
-                    ink_c = (int(sample_rgb[0] * 0.45 + 135), int(sample_rgb[1] * 0.45 + 132), int(sample_rgb[2] * 0.45 + 128), 165)
-                    dr_f.line([(fx - 1, band_y0), (fx - 1, band_y1)], fill=ink_c, width=2)
-            elif fi % 3 == 1 and edge_y1 - edge_y0 > 120:
-                sy = int(rng_l.uniform(edge_y0 + pad_h * 0.28, edge_y1 - pad_h * 0.22))
-                dr_f.line([(fx - 1, sy), (fx - 1, sy + int(rng_l.uniform(8, 22)))], fill=(120, 118, 124, 140), width=2)
 
     # 4. Right Stepped Unflipped 3D Perspective Bevel (flush with active top & bottom arch corners!)
     dr_r = ImageDraw.Draw(canvas)
@@ -1075,15 +1133,69 @@ def _compose_thumb_flip_frame(
 
     # 6. Curved Active Page (100% crisp & opaque!) + Left Spine V-Valley Occlusion
     canvas.alpha_composite(warped_card, dest=(spine_x, py_c - pad_top_off))
-    if left_fan_w > 6:
+    if has_left_wing:
         v_sh = Image.new("RGBA", (22, pad_h), (0, 0, 0, 0))
         for dx_v in range(22):
             a_v = int(round(58 * math.exp(-dx_v / 6.5)))
             ImageDraw.Draw(v_sh).line([(dx_v, 0), (dx_v, pad_h - 1)], fill=(26, 22, 18, a_v))
         canvas.alpha_composite(v_sh, dest=(spine_x - 2, py_c))
 
-    # 6.5 Crisp 1-Frame Mid-Air Translucent Passing Whip Sheet Across Book (real motion snap!)
-    if flip_phase > 0.15:
+    # 6.5 Multi-frame Physical Curved Turning-Page Flap sweeping cleanly Right -> Left across book!
+    if is_mid_turn:
+        turn_frac = float(np.clip(1.0 - flip_phase, 0.08, 0.92))
+        crease_x = spine_x + int(round(pad_w * turn_frac))
+        # Natural diagonal arched paper leaf: top lifts & leads leftward ahead of bottom hinge
+        top_x_lead = spine_x + int(round(pad_w * max(0.02, turn_frac - 0.14)))
+        bot_x_hinge = spine_x + int(round(pad_w * min(0.96, turn_frac + 0.04)))
+        leaf_w = max(56, min(130, int(round(pad_w * (0.14 + 0.06 * math.sin(math.pi * turn_frac))))))
+        leaf_lift = int(round(48.0 * math.sin(math.pi * turn_frac) + 22.0 * (1.0 - turn_frac)))
+
+        # Soft shadow beneath the lifted turning sheet onto the active page below
+        sh_x0 = max(spine_x, min(top_x_lead, crease_x) - leaf_w // 2 - 22)
+        sh_x1 = min(ox + base_right_x, max(bot_x_hinge, crease_x) + leaf_w // 2 + 22)
+        if sh_x1 > sh_x0 + 8:
+            sh_l = Image.new("RGBA", (sh_x1 - sh_x0, pad_h + leaf_lift + 36), (0, 0, 0, 0))
+            dr_sl = ImageDraw.Draw(sh_l)
+            mid_sh_x = (sh_l.width) * 0.45
+            for sxi in range(sh_l.width):
+                dist_u = (sxi - mid_sh_x) / float(max(12, leaf_w * 0.65))
+                a_sh = int(round(62 * math.exp(-(dist_u * dist_u))))
+                dr_sl.line([(sxi, 14), (sxi, sh_l.height - 14)], fill=(22, 16, 10, a_sh))
+            canvas.alpha_composite(sh_l, dest=(sh_x0, py_c - leaf_lift // 2 - 12))
+
+        # Opaque curved paper sheet (completely hides split_x seam behind solid white cardstock!)
+        p_x0 = max(spine_x - 8, top_x_lead - leaf_w // 2 - 16)
+        p_x1 = min(ox + base_right_x + 8, bot_x_hinge + leaf_w // 2 + 16)
+        if p_x1 > p_x0 + 16:
+            pw_box = p_x1 - p_x0
+            ph_box = pad_h + leaf_lift + 42
+            leaf_im = Image.new("RGBA", (pw_box, ph_box), (0, 0, 0, 0))
+            dr_lf = ImageDraw.Draw(leaf_im)
+            # Sample arch curve at mid-leaf height cleanly
+            n_strip = 24
+            for si in range(n_strip):
+                u0 = si / float(n_strip)
+                u1 = (si + 1) / float(n_strip)
+                # Diagonal curve from top_x_lead down to bot_x_hinge + arched outward belly
+                lx_top0 = (top_x_lead - p_x0) + (u0 - 0.5) * leaf_w
+                lx_top1 = (top_x_lead - p_x0) + (u1 - 0.5) * leaf_w
+                lx_bot0 = (bot_x_hinge - p_x0) + (u0 - 0.5) * (leaf_w * 0.72)
+                lx_bot1 = (bot_x_hinge - p_x0) + (u1 - 0.5) * (leaf_w * 0.72)
+                yt0 = 18.0 + leaf_lift * (1.0 - math.sin(u0 * math.pi * 0.82)) * 0.65
+                yt1 = 18.0 + leaf_lift * (1.0 - math.sin(u1 * math.pi * 0.82)) * 0.65
+                yb0 = yt0 + pad_h + 6.0 * math.sin(u0 * math.pi)
+                yb1 = yt1 + pad_h + 6.0 * math.sin(u1 * math.pi)
+                # Bright opaque white cardstock with gentle 3D shading + soft air-feather at outer edges
+                um = (u0 + u1) * 0.5
+                col_v = int(218 + 35 * math.sin(um * math.pi))
+                edge_a = 250 if 0.14 <= um <= 0.86 else int(round(250 * min(um / 0.14, (1.0 - um) / 0.14)))
+                dr_lf.polygon(
+                    [(lx_top0, yt0), (lx_top1, yt1), (lx_bot1, yb1), (lx_bot0, yb0)],
+                    fill=(col_v, col_v - 1, col_v - 3, max(0, min(252, edge_a))),
+                )
+            leaf_im = leaf_im.filter(ImageFilter.GaussianBlur(radius=2.6))
+            canvas.alpha_composite(leaf_im, dest=(p_x0, py_c - leaf_lift - 10))
+    elif flip_phase > 0.15:
         whip_w = max(36, int(round(pad_w * 0.42)))
         whip_band = Image.new("RGBA", (whip_w, pad_h + 24), (0, 0, 0, 0))
         w_grad = np.linspace(12, 82, whip_w, dtype=np.float32)[None, :]
@@ -1097,7 +1209,7 @@ def _compose_thumb_flip_frame(
     # 7. Front Thumb Layer WITH Soft Skin-to-Paper Contact Shadow Underneath Right Thumb!
     if hands_pack:
         lf = hands_pack.get("left_front")
-        if lf is not None and l_dest is not None and left_fan_w <= 6:
+        if lf is not None and l_dest is not None and (not has_left_wing):
             canvas.alpha_composite(lf, dest=l_dest)
         rf = hands_pack.get("right_front")
         if rf is not None and r_dest is not None and hand_enter > 0.02:
@@ -1113,7 +1225,7 @@ def _compose_thumb_flip_frame(
                 canvas.alpha_composite(sh_clip, dest=(r_dest[0] - 5, r_dest[1] + 7))
             canvas.alpha_composite(rf, dest=r_dest)
 
-    if show_clip and left_fan_w <= 6:
+    if show_clip and (not has_left_wing):
         _draw_binder_clip(canvas, ox + base_spine_x, py_c + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
     if canvas_pad > 0 or transparent_bg or not apply_handheld_motion:
@@ -1149,13 +1261,14 @@ def _stream_thumb_flip_intro(
     fps: int,
     pad_shape: str = "wide_horizontal",
 ) -> float:
-    """Streams a physical 1.30s Desk Book -> Hand Spine Grip -> 3D Lift & Tilt -> Right Thumb Lock Intro:
-      - Desk stays locked (zero camera zoom!).
-      - Phase A (0.00 - 0.28s): Closed binder-clipped book sits flush lower-center on pine wood with tight 4px tabletop shadow & oblique perspective while left hand reaches in & grips the spine.
-      - Phase B (0.28 - 1.00s): Left hand picks the book UP off the table along an upward arc (`+108px -> 0px`), rotating from `+6.2°` resting desk angle to `-1.15°` ergonomic flip angle as tabletop shadow separates and softens underneath.
-      - Phase C (0.72 - 1.30s): Right thumb arcs in smoothly from bottom-right onto the beveled page edge and gently flexes the cover.
+    """Streams a realistic 1.85s Desk Book (Alone) -> Left Hand Reach & Grip -> 3D Lift -> Right Grip + Human Pause:
+      - Phase A (0.00 - 0.34s): Closed binder-clipped book rests ALONE on wood desk (ZERO hands on screen!).
+      - Phase B (0.34 - 0.82s): Left hand enters cleanly from off-screen left, reaches spine, and settles grip (`0.08s` beat).
+      - Phase C (0.82 - 1.36s): Left hand lifts book UP off wood (`+108px -> 0`), tilting `+5.8° -> -1.15°` as shadow softens below.
+      - Phase D (1.22 - 1.54s): Right thumb sweeps in from bottom-right onto bevel and gently flexes the deck.
+      - Phase E (1.54 - 1.85s): Natural ~0.31s human steady hold before page #1 flips.
     """
-    intro_frames = max(20, int(round(1.30 * fps)))
+    intro_frames = max(24, int(round(1.85 * fps)))
     is_portrait_canvas = total_h >= total_w * 1.1
     if pad_shape == "wide_horizontal":
         base_pad_w = int(round(total_w * (0.685 if is_portrait_canvas else 0.48)))
@@ -1191,9 +1304,9 @@ def _stream_thumb_flip_intro(
         row_a = np.where(lb_arr[max(0, lh_h - 120), :, 3] > 25)[0]
         row_b = np.where(lb_arr[lh_h - 6, :, 3] > 25)[0]
         slope_dx = ((float(row_b.mean()) - float(row_a.mean())) / 114.0) if (len(row_a) and len(row_b)) else -0.58
-        sample_strip = lb_arr[max(0, lh_h - 24) : lh_h - 4]
+        base_row = np.median(lb_arr[max(0, lh_h - 14) : lh_h - 4], axis=0).astype(np.uint8)
         for ey in range(extra_h):
-            src_row = sample_strip[ey % len(sample_strip)]
+            src_row = base_row
             shift_x = int(round((ey + 4) * slope_dx))
             if shift_x < 0:
                 valid = lh_w + shift_x
@@ -1209,37 +1322,45 @@ def _stream_thumb_flip_intro(
 
     for f in range(intro_frames):
         u = f / float(max(1, intro_frames - 1))
-        # Left hand arrives & settles onto the spine before/during lift (clearly separates hand vs book motion!)
-        if u < 0.22:
-            hu = 1.0 - (1.0 - (u / 0.22)) ** 2.2
-            lh_off = (int(round((1.0 - hu) * -52)), int(round((1.0 - hu) * 34)))
+        # Phase A (u < 0.18): NO hands on screen — book sits alone on wood planks
+        # Phase B (0.18 <= u < 0.40): Left hand reaches smoothly from off-screen (-320, +165) to grip spine
+        if u < 0.18:
+            left_visible = False
+            lh_off = (-320, 165)
+        elif u < 0.40:
+            left_visible = True
+            lu_in = (u - 0.18) / 0.22
+            hu = 1.0 - (1.0 - lu_in) ** 2.3
+            lh_off = (int(round((1.0 - hu) * -320)), int(round((1.0 - hu) * 165)))
         else:
+            left_visible = True
             lh_off = (0, 0)
 
-        # Physical desk-to-hand elevation progress (`lz`: 0.0 resting flat on desk -> 1.0 raised to camera)
-        if u < 0.20:
+        # Phase C (0.44 <= u <= 0.74): Left hand lifts book off desk after brief grip contact settle
+        if u < 0.44:
             lz = 0.0
         else:
-            lu = min(1.0, (u - 0.20) / 0.62)
-            lz = 1.0 - (1.0 - lu) ** 2.5
+            lu = min(1.0, (u - 0.44) / 0.30)
+            lz = 1.0 - (1.0 - lu) ** 2.4
 
-        # Right hand enters along a smooth curved grip trajectory as book rises into place
-        if u < 0.55:
+        # Phase D (0.66 <= u <= 0.83): Right thumb enters from bottom-right onto bevel edge
+        if u < 0.66:
             right_enter = 0.0
-            rh_off = (0, 0)
+            rh_off = (260, 125)
         else:
-            ru = min(1.0, (u - 0.55) / 0.35)
+            ru = min(1.0, (u - 0.66) / 0.17)
             rease = 1.0 - (1.0 - ru) ** 2.2
-            right_enter = min(1.0, ru * 1.25)
-            rh_off = (int(round((1.0 - rease) * 145)), int(round((1.0 - rease) * 88)))
+            right_enter = min(1.0, ru * 1.35)
+            rh_off = (int(round((1.0 - rease) * 260)), int(round((1.0 - rease) * 125)))
 
-        bend_frac = max(0.0, (u - 0.66) / 0.34) ** 1.25
+        # Phase E (0.83 < u <= 1.00): ~0.31s calm human steady hold with flexed cover before Flip #1
+        bend_frac = float(np.clip((u - 0.72) / 0.14, 0.0, 1.0)) ** 1.25
 
         # Pose parameters interpolating cleanly from lower desk rest -> continuous handoff to Frame 0 of flipping
         dx_pos = (1.0 - lz) * 16.0 + lz * end_dx_cam
         dy_pos = (1.0 - lz) * 108.0 + lz * end_dy_cam
-        tilt_deg = (1.0 - lz) * 6.2 + lz * end_roll_deg
-        top_pinch = 0.935 + 0.065 * lz  # Table perspective: top edge slightly narrower while flat on desk
+        tilt_deg = (1.0 - lz) * 5.8 + lz * end_roll_deg
+        top_pinch = 0.938 + 0.062 * lz  # Table perspective: top edge slightly narrower while flat on desk
         scale_now = 0.91 + (target_end_scale - 0.91) * lz
 
         # 1. Dynamic Tabletop Shadow directly on locked wood planks (tight when touching wood, soft/offset when lifted!)
@@ -1275,8 +1396,8 @@ def _stream_thumb_flip_intro(
             progress=0.02,
             page_text=cover_text,
             hands_pack={
-                "left_back": intro_hands.get("left_back"),
-                "left_front": intro_hands.get("left_front"),
+                "left_back": intro_hands.get("left_back") if left_visible else None,
+                "left_front": intro_hands.get("left_front") if left_visible else None,
                 "right_back": intro_hands.get("right_back") if right_enter > 0.02 else None,
                 "right_front": intro_hands.get("right_front") if right_enter > 0.02 else None,
             },
@@ -2056,7 +2177,7 @@ def render_flipbook_video(
     grid_rows: int = 2,
     start_sec: float = 0.0,
     end_sec: float = 12.0,
-    flip_fps: float = 8.0,
+    flip_fps: float = 5.0,
     flip_style: str = "desk_cards",
     art_style: str = "flat_comic",
     aspect: str = "9:16",
@@ -2285,12 +2406,26 @@ def render_flipbook_video(
                 cur_lyric = _get_lyric_at_time(lyric_entries, cur_t_sec) or _get_lyric_at_time(lyric_entries, flip_frames / float(output_fps))
                 for step_f in range(step_count):
                     t_frame = intro_dur + (flip_frames / float(output_fps))
-                    is_snap = step_f == step_count - 1 and step_count >= 2
+                    # Smooth multi-frame flip wave (`step_count >= 3`: hold crisp art cleanly on first ~40%, then sweep curling sheet smoothly over 3+ frames!)
+                    if step_count >= 4:
+                        hold_f = max(1, int(round(step_count * 0.42)))
+                        if step_f < hold_f:
+                            phase_now = 0.0
+                            is_turning = False
+                        else:
+                            rem = max(1, step_count - hold_f)
+                            turn_idx = step_f - hold_f
+                            phase_now = 0.16 + 0.72 * (turn_idx / float(max(1, rem - 1))) if rem > 1 else 0.52
+                            is_turning = True
+                    else:
+                        is_turning = (step_f == step_count - 1 and step_count >= 2)
+                        phase_now = 0.52 if is_turning else 0.0
+
                     fr_out = _compose_thumb_flip_frame(
                         thumb_wood_bg,
                         art,
                         nxt_art,
-                        is_snap,
+                        is_turning,
                         width,
                         height,
                         progress=prog_now,
@@ -2299,7 +2434,7 @@ def render_flipbook_video(
                         hand_enter=1.0,
                         bend_frac=1.0,
                         show_clip=True,
-                        flip_phase=0.52 if is_snap else 0.0,
+                        flip_phase=phase_now,
                         card_seed=20 + (step_idx % 7),
                         pad_shape=pad_shape,
                         prev_art_rgb=prev_art,
@@ -2433,7 +2568,7 @@ def main() -> None:
     parser.add_argument("--grid-rows", type=int, default=2)
     parser.add_argument("--start-sec", type=float, default=0.0)
     parser.add_argument("--end-sec", type=float, default=12.0)
-    parser.add_argument("--flip-fps", type=float, default=8.0)
+    parser.add_argument("--flip-fps", type=float, default=5.0)
     parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets"], default="desk_cards")
     parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")

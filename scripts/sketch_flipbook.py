@@ -920,15 +920,21 @@ def _compose_thumb_flip_frame(
     prev_art_rgb: Optional[np.ndarray] = None,
     cam_time_sec: float = 0.0,
     apply_handheld_motion: bool = True,
+    skip_shadow: bool = False,
+    canvas_pad: int = 0,
+    left_hand_offset: Tuple[int, int] = (0, 0),
+    right_hand_offset: Tuple[int, int] = (0, 0),
 ) -> Image.Image:
     """Handheld 3D Side-Flip Book (+6% larger hero framing, contact AO shadows, art-tinted left fan & passing sheet):
       - Warm photographed-look pine wood tabletop + subtle handheld breathing & 1.5 deg camera perspective
       - Equal 1:1 hands, 90% back-tucked fingers, soft dark contact shadow under thumb & inside left spine fold
       - Fanned left pages tinted faintly with turned drawing colors + 1-frame translucent passing whip sheet
     """
+    ox = canvas_pad
+    oy = canvas_pad
     canvas = (
-        Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
-        if transparent_bg
+        Image.new("RGBA", (total_w + ox * 2, total_h + oy * 2), (0, 0, 0, 0))
+        if (transparent_bg or canvas_pad > 0)
         else backdrop_pil.copy().convert("RGBA")
     )
     is_portrait_canvas = total_h >= total_w * 1.1
@@ -952,8 +958,9 @@ def _compose_thumb_flip_frame(
 
     right_thick = int(round((70.0 - p * 32.0) * (0.85 + 0.15 * bend_frac)))
     left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.17, 98.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
-    spine_x = base_spine_x + int(round(left_fan_w * 0.78))
-    pad_w = max(240, base_right_x - spine_x)
+    spine_x = ox + base_spine_x + int(round(left_fan_w * 0.78))
+    pad_w = max(240, (ox + base_right_x) - spine_x)
+    py_c = oy + py
 
     # Crisp opaque active page (never faded 50/50!)
     active_rgb = next_art_rgb if (flip_phase > 0.15 and next_art_rgb is not None) else art_rgb
@@ -968,29 +975,32 @@ def _compose_thumb_flip_frame(
     if hands_pack:
         lb = hands_pack.get("left_back")
         if lb is not None:
-            l_dest = (base_spine_x - int(lb.width * 0.86), py + int(pad_h * 0.02))
-            if hand_enter > 0.02:
-                canvas.alpha_composite(lb, dest=l_dest)
+            l_dest = (
+                ox + base_spine_x - int(lb.width * 0.86) + left_hand_offset[0],
+                py_c + int(pad_h * 0.02) + left_hand_offset[1],
+            )
+            canvas.alpha_composite(lb, dest=l_dest)
         rb = hands_pack.get("right_back")
         if rb is not None and hand_enter > 0.02:
             r_dest = (
-                base_right_x - 16 + rx_in,
-                py + int(pad_h * 0.28),
+                ox + base_right_x - 16 + rx_in + right_hand_offset[0],
+                py_c + int(pad_h * 0.28) + right_hand_offset[1],
             )
             canvas.alpha_composite(rb, dest=r_dest)
 
     # 2. Soft Directional Tabletop Drop Shadow Under Entire Book Deck (top-right studio light casts shadow bottom-left)
-    sh_left = base_spine_x - 28
-    sh_w = (base_right_x - sh_left) + right_thick + 54
-    sh_h = pad_h + 76
-    sh = Image.new("RGBA", (sh_w, sh_h), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle((20, 22, sh_w - 22, sh_h - 18), radius=12, fill=(18, 12, 7, 132))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=16))
-    canvas.alpha_composite(sh, dest=(sh_left - 12, py - 8))
+    if not skip_shadow:
+        sh_left = ox + base_spine_x - 28
+        sh_w = (ox + base_right_x - sh_left) + right_thick + 54
+        sh_h = pad_h + 76
+        sh = Image.new("RGBA", (sh_w, sh_h), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).rounded_rectangle((20, 22, sh_w - 22, sh_h - 18), radius=12, fill=(18, 12, 7, 132))
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=16))
+        canvas.alpha_composite(sh, dest=(sh_left - 12, py_c - 8))
 
     # 2.5 Black Metal Binder Clip clamped cleanly behind growing open left pages during flips
     if show_clip and left_fan_w > 6:
-        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
+        _draw_binder_clip(canvas, ox + base_spine_x, py_c + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
     # 3. Art-Tinted Left Open Fanned Paper Stack (soft rounded corner + faint glimpses of flipped drawings!)
     if left_fan_w > 6:
@@ -1009,8 +1019,8 @@ def _compose_thumb_flip_frame(
             # Natural rounded flip curve at top/bottom instead of sharp polygon sawtooth
             top_lift = int(round((frac ** 0.85) * (18.0 + b_amp * 0.35)))
             bot_lift = int(round((frac ** 0.85) * 7.0))
-            edge_y0 = py - top_lift
-            edge_y1 = py + pad_h + bot_lift
+            edge_y0 = py_c - top_lift
+            edge_y1 = py_c + pad_h + bot_lift
             tone = int(224 + (fi % 3) * 8 - frac * 18)
             dr_f.polygon(
                 [
@@ -1043,8 +1053,8 @@ def _compose_thumb_flip_frame(
         bf = bi / float(n_bevel)
         bx0 = spine_x + pad_w - 4
         bx1 = spine_x + pad_w + int(round(bf * right_thick))
-        top_edge_y = py - y_right_arch + int(round(bf * 5.0))
-        bot_edge_y = py + pad_h - y_right_arch - int(round(bf * 5.0))
+        top_edge_y = py_c - y_right_arch + int(round(bf * 5.0))
+        bot_edge_y = py_c + pad_h - y_right_arch - int(round(bf * 5.0))
         tone = int(210 + (bi % 4) * 8 + (1.0 - bf) * 24)
         dr_r.rectangle(
             (bx0, top_edge_y, bx1, bot_edge_y),
@@ -1061,16 +1071,16 @@ def _compose_thumb_flip_frame(
     # 5. Upward Paper-Wave Blur Halo Above Top Border (matches @realisticflipbook Image 2!)
     if bend_frac > 0.45:
         subtle_wave = flip_phase if flip_phase > 0.0 else 0.18
-        _draw_flipping_paper_wave(canvas, spine_x, py, pad_w, arch_curve, subtle_wave, b_amp)
+        _draw_flipping_paper_wave(canvas, spine_x, py_c, pad_w, arch_curve, subtle_wave, b_amp)
 
     # 6. Curved Active Page (100% crisp & opaque!) + Left Spine V-Valley Occlusion
-    canvas.alpha_composite(warped_card, dest=(spine_x, py - pad_top_off))
+    canvas.alpha_composite(warped_card, dest=(spine_x, py_c - pad_top_off))
     if left_fan_w > 6:
         v_sh = Image.new("RGBA", (22, pad_h), (0, 0, 0, 0))
         for dx_v in range(22):
             a_v = int(round(58 * math.exp(-dx_v / 6.5)))
             ImageDraw.Draw(v_sh).line([(dx_v, 0), (dx_v, pad_h - 1)], fill=(26, 22, 18, a_v))
-        canvas.alpha_composite(v_sh, dest=(spine_x - 2, py))
+        canvas.alpha_composite(v_sh, dest=(spine_x - 2, py_c))
 
     # 6.5 Crisp 1-Frame Mid-Air Translucent Passing Whip Sheet Across Book (real motion snap!)
     if flip_phase > 0.15:
@@ -1082,12 +1092,12 @@ def _compose_thumb_flip_frame(
         whip_rgb_layer = np.full((pad_h + 24, whip_w, 3), np.array([253, 251, 247], dtype=np.uint8), dtype=np.uint8)
         whip_band = Image.fromarray(np.dstack([whip_rgb_layer, w_alpha]), mode="RGBA").filter(ImageFilter.GaussianBlur(radius=7.0))
         wx_dest = spine_x + int(round(pad_w * (1.0 - min(0.85, flip_phase * 1.15))))
-        canvas.alpha_composite(whip_band, dest=(max(spine_x, min(base_right_x - whip_w, wx_dest)), py - 12))
+        canvas.alpha_composite(whip_band, dest=(max(spine_x, min(ox + base_right_x - whip_w, wx_dest)), py_c - 12))
 
     # 7. Front Thumb Layer WITH Soft Skin-to-Paper Contact Shadow Underneath Right Thumb!
     if hands_pack:
         lf = hands_pack.get("left_front")
-        if lf is not None and l_dest is not None and left_fan_w <= 6 and hand_enter > 0.02:
+        if lf is not None and l_dest is not None and left_fan_w <= 6:
             canvas.alpha_composite(lf, dest=l_dest)
         rf = hands_pack.get("right_front")
         if rf is not None and r_dest is not None and hand_enter > 0.02:
@@ -1097,17 +1107,17 @@ def _compose_thumb_flip_frame(
             rf_sh = rf_sh.filter(ImageFilter.GaussianBlur(radius=6))
             # Clip shadow cleanly inside book deck bounds so wood doesn't darken weirdly
             sh_clip = Image.new("RGBA", rf.size, (0, 0, 0, 0))
-            clip_x_max = max(0, (base_right_x + right_thick) - (r_dest[0] - 5))
+            clip_x_max = max(0, (ox + base_right_x + right_thick) - (r_dest[0] - 5))
             if clip_x_max > 4:
                 sh_clip.paste(rf_sh.crop((0, 0, min(rf.width, clip_x_max), rf.height)), (0, 0))
                 canvas.alpha_composite(sh_clip, dest=(r_dest[0] - 5, r_dest[1] + 7))
             canvas.alpha_composite(rf, dest=r_dest)
 
     if show_clip and left_fan_w <= 6:
-        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
+        _draw_binder_clip(canvas, ox + base_spine_x, py_c + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
-    if transparent_bg or not apply_handheld_motion:
-        return canvas if transparent_bg else canvas.convert("RGB")
+    if canvas_pad > 0 or transparent_bg or not apply_handheld_motion:
+        return canvas if (transparent_bg or canvas_pad > 0) else canvas.convert("RGB")
 
     # 8. Subtle Unified Handheld Camera Breathing & Natural 1.5° Perspective Feel (book + hands move as ONE!)
     roll_scale = 1.0 if cam_time_sec <= 0.0 else float(np.clip(cam_time_sec / 1.15, 0.0, 1.0))
@@ -1139,27 +1149,123 @@ def _stream_thumb_flip_intro(
     fps: int,
     pad_shape: str = "wide_horizontal",
 ) -> float:
-    """Streams a realistic 1.2s Desk Cover -> Left Hand Pick-Up & Bring-to-Camera -> Right Thumb Lock Intro:
-      - Phase A (0.0 - 0.50s): Closed binder-clipped book resting on desk (left hand already holding spine, slight zoom out)
-      - Phase B (0.50 - 1.20s): Book + left hand smoothly lift closer toward camera together as ONE unit; right thumb locks onto bevel!
+    """Streams a physical 1.30s Desk Book -> Hand Spine Grip -> 3D Lift & Tilt -> Right Thumb Lock Intro:
+      - Desk stays locked (zero camera zoom!).
+      - Phase A (0.00 - 0.28s): Closed binder-clipped book sits flush lower-center on pine wood with tight 4px tabletop shadow & oblique perspective while left hand reaches in & grips the spine.
+      - Phase B (0.28 - 1.00s): Left hand picks the book UP off the table along an upward arc (`+108px -> 0px`), rotating from `+6.2°` resting desk angle to `-1.15°` ergonomic flip angle as tabletop shadow separates and softens underneath.
+      - Phase C (0.72 - 1.30s): Right thumb arcs in smoothly from bottom-right onto the beveled page edge and gently flexes the cover.
     """
-    intro_frames = max(18, int(round(1.20 * fps)))
+    intro_frames = max(20, int(round(1.30 * fps)))
+    is_portrait_canvas = total_h >= total_w * 1.1
+    if pad_shape == "wide_horizontal":
+        base_pad_w = int(round(total_w * (0.685 if is_portrait_canvas else 0.48)))
+        pad_h = int(round(base_pad_w * 0.74))
+        base_spine_x = int(round(total_w * (0.16 if is_portrait_canvas else 0.26)))
+    else:
+        base_pad_w = int(round(total_w * (0.575 if is_portrait_canvas else 0.39)))
+        pad_h = int(round(total_h * (0.54 if is_portrait_canvas else 0.73)))
+        base_spine_x = int(round(total_w * (0.25 if is_portrait_canvas else 0.32)))
+    base_right_x = base_spine_x + base_pad_w
+    py = int(round((total_h - pad_h) * (0.45 if is_portrait_canvas else 0.46)))
+    book_cx = (base_spine_x + base_right_x) * 0.5
+    book_cy = py + pad_h * 0.5
+
+    m_px = max(14, int(round(total_w * 0.026)))
+    target_end_scale = total_w / float(max(1, total_w - 2 * m_px))
+    intro_sec = intro_frames / float(fps)
+    end_roll_deg = -1.15 + 0.55 * math.sin(intro_sec * 1.45)
+    end_dx_cam = -4.2 * math.sin(intro_sec * 1.15 + 0.4) * target_end_scale
+    end_dy_cam = -4.5 * math.cos(intro_sec * 1.65) * target_end_scale
+    pad = 220
+
+    # Extend left forearm downward-left along its natural angle so rotating +6.2° never reveals a chopped bottom wrist tip
+    intro_hands = dict(hands_pack)
+    lb_orig = hands_pack.get("left_back")
+    if lb_orig is not None:
+        lb_arr = np.asarray(lb_orig.convert("RGBA"))
+        lh_h, lh_w, _ = lb_arr.shape
+        extra_h = 280
+        ext_arr = np.zeros((lh_h + extra_h, lh_w, 4), dtype=np.uint8)
+        ext_arr[:lh_h] = lb_arr
+        # Estimate forearm horizontal slope (dx per px down) from lower 120 rows
+        row_a = np.where(lb_arr[max(0, lh_h - 120), :, 3] > 25)[0]
+        row_b = np.where(lb_arr[lh_h - 6, :, 3] > 25)[0]
+        slope_dx = ((float(row_b.mean()) - float(row_a.mean())) / 114.0) if (len(row_a) and len(row_b)) else -0.58
+        sample_strip = lb_arr[max(0, lh_h - 24) : lh_h - 4]
+        for ey in range(extra_h):
+            src_row = sample_strip[ey % len(sample_strip)]
+            shift_x = int(round((ey + 4) * slope_dx))
+            if shift_x < 0:
+                valid = lh_w + shift_x
+                if valid > 0:
+                    ext_arr[lh_h + ey, :valid] = src_row[-shift_x:]
+            elif shift_x > 0:
+                valid = lh_w - shift_x
+                if valid > 0:
+                    ext_arr[lh_h + ey, shift_x:] = src_row[:valid]
+            else:
+                ext_arr[lh_h + ey] = src_row
+        intro_hands["left_back"] = Image.fromarray(ext_arr, mode="RGBA")
+
     for f in range(intro_frames):
         u = f / float(max(1, intro_frames - 1))
-        if u < 0.35:
-            zoom_s = 0.86
-            right_enter = 0.0
-            bend_frac = 0.0
+        # Left hand arrives & settles onto the spine before/during lift (clearly separates hand vs book motion!)
+        if u < 0.22:
+            hu = 1.0 - (1.0 - (u / 0.22)) ** 2.2
+            lh_off = (int(round((1.0 - hu) * -52)), int(round((1.0 - hu) * 34)))
         else:
-            zu = (u - 0.35) / 0.65
-            ease_z = 1.0 - (1.0 - zu) ** 2.3
-            zoom_s = 0.86 + 0.14 * ease_z
-            right_enter = min(1.0, max(0.0, (zu - 0.25) / 0.55))
-            right_enter = 1.0 - (1.0 - right_enter) ** 2.0
-            bend_frac = max(0.0, (zu - 0.55) / 0.45) ** 1.3
+            lh_off = (0, 0)
 
-        # Render full frame with left hand + book together, pinned cleanly at x=0 so wrist never floats cut-off mid-screen
-        composed_rgba = _compose_thumb_flip_frame(
+        # Physical desk-to-hand elevation progress (`lz`: 0.0 resting flat on desk -> 1.0 raised to camera)
+        if u < 0.20:
+            lz = 0.0
+        else:
+            lu = min(1.0, (u - 0.20) / 0.62)
+            lz = 1.0 - (1.0 - lu) ** 2.5
+
+        # Right hand enters along a smooth curved grip trajectory as book rises into place
+        if u < 0.55:
+            right_enter = 0.0
+            rh_off = (0, 0)
+        else:
+            ru = min(1.0, (u - 0.55) / 0.35)
+            rease = 1.0 - (1.0 - ru) ** 2.2
+            right_enter = min(1.0, ru * 1.25)
+            rh_off = (int(round((1.0 - rease) * 145)), int(round((1.0 - rease) * 88)))
+
+        bend_frac = max(0.0, (u - 0.66) / 0.34) ** 1.25
+
+        # Pose parameters interpolating cleanly from lower desk rest -> continuous handoff to Frame 0 of flipping
+        dx_pos = (1.0 - lz) * 16.0 + lz * end_dx_cam
+        dy_pos = (1.0 - lz) * 108.0 + lz * end_dy_cam
+        tilt_deg = (1.0 - lz) * 6.2 + lz * end_roll_deg
+        top_pinch = 0.935 + 0.065 * lz  # Table perspective: top edge slightly narrower while flat on desk
+        scale_now = 0.91 + (target_end_scale - 0.91) * lz
+
+        # 1. Dynamic Tabletop Shadow directly on locked wood planks (tight when touching wood, soft/offset when lifted!)
+        bg_frame = backdrop_pil.copy().convert("RGBA")
+        sh_blur = int(round(4 + 13 * lz))
+        sh_alpha = int(round(178 - 46 * lz))
+        sh_dx = int(round(4 * (1.0 - lz) - 22 * lz))
+        sh_dy = int(round(5 * (1.0 - lz) + 24 * lz))
+        right_thick = int(round(68.0 * (0.85 + 0.15 * bend_frac)))
+        sh_base_w = int(round((base_pad_w + right_thick) * (0.91 + 0.10 * lz))) + 64
+        sh_base_h = int(round(pad_h * (0.91 + 0.10 * lz))) + 64
+        sh_box = Image.new("RGBA", (sh_base_w, sh_base_h), (0, 0, 0, 0))
+        ImageDraw.Draw(sh_box).rounded_rectangle(
+            (32, 32, sh_base_w - 32, sh_base_h - 32), radius=12, fill=(18, 12, 7, sh_alpha)
+        )
+        sh_box = sh_box.filter(ImageFilter.GaussianBlur(radius=sh_blur))
+        sh_rot = sh_box.rotate(tilt_deg, resample=Image.Resampling.BILINEAR, expand=True)
+        sx_center = int(round(book_cx + dx_pos + sh_dx))
+        sy_center = int(round(book_cy + dy_pos + sh_dy))
+        bg_frame.alpha_composite(
+            sh_rot,
+            dest=(sx_center - sh_rot.width // 2, sy_center - sh_rot.height // 2),
+        )
+
+        # 2. Compose padded foreground unit (left hand + book + clip + right hand) with ZERO shadow baked inside
+        fg_padded = _compose_thumb_flip_frame(
             backdrop_pil=backdrop_pil,
             art_rgb=cover_art_rgb,
             next_art_rgb=first_flip_rgb,
@@ -1169,32 +1275,61 @@ def _stream_thumb_flip_intro(
             progress=0.02,
             page_text=cover_text,
             hands_pack={
-                "left_back": hands_pack.get("left_back"),
-                "left_front": hands_pack.get("left_front"),
-                "right_back": hands_pack.get("right_back") if right_enter > 0.02 else None,
-                "right_front": hands_pack.get("right_front") if right_enter > 0.02 else None,
+                "left_back": intro_hands.get("left_back"),
+                "left_front": intro_hands.get("left_front"),
+                "right_back": intro_hands.get("right_back") if right_enter > 0.02 else None,
+                "right_front": intro_hands.get("right_front") if right_enter > 0.02 else None,
             },
-            hand_enter=right_enter if right_enter > 0.02 else 1.0,
+            hand_enter=1.0 if right_enter > 0.02 else 0.0,
             bend_frac=bend_frac,
             show_clip=True,
             flip_phase=0.0,
             card_seed=5,
-            transparent_bg=(zoom_s < 0.995),
+            transparent_bg=True,
             pad_shape=pad_shape,
-            cam_time_sec=f / float(max(1, fps)),
-            apply_handheld_motion=(zoom_s >= 0.995),
+            skip_shadow=True,
+            canvas_pad=pad,
+            left_hand_offset=lh_off,
+            right_hand_offset=rh_off,
         )
-        if zoom_s < 0.995:
-            sw = int(round(total_w * zoom_s))
-            sh = int(round(total_h * zoom_s))
-            fg = composed_rgba.resize((sw, sh), Image.Resampling.BILINEAR)
-            bg = backdrop_pil.copy().convert("RGBA")
-            bg.alpha_composite(fg, dest=(0, int(round((total_h - sh) * 0.65))))
-            out_fr = bg.convert("RGB")
-        else:
-            out_fr = composed_rgba
-        proc_stdin.write(out_fr.tobytes())
-    return intro_frames / float(fps)
+
+        # 3. Rigid Planar Projective Transform around book center (tilt + table perspective pinch + upward lift)
+        rad = math.radians(-tilt_deg)
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        half_w = (base_pad_w + right_thick) * 0.5
+        half_h = pad_h * 0.5
+        src_cx = pad + book_cx
+        src_cy = pad + book_cy
+        src_quad = [
+            (src_cx - half_w, src_cy - half_h),
+            (src_cx + half_w, src_cy - half_h),
+            (src_cx + half_w, src_cy + half_h),
+            (src_cx - half_w, src_cy + half_h),
+        ]
+        # Top corners pinch inward slightly when resting flat on table; straighten at camera
+        local_dst = [
+            (-half_w * top_pinch * scale_now, -half_h * (0.94 + 0.06 * lz) * scale_now),
+            (half_w * top_pinch * scale_now, -half_h * (0.94 + 0.06 * lz) * scale_now),
+            (half_w * scale_now, half_h * scale_now),
+            (-half_w * scale_now, half_h * scale_now),
+        ]
+        dst_quad = []
+        for lx_p, ly_p in local_dst:
+            rx_p = lx_p * cos_a - ly_p * sin_a + book_cx + dx_pos
+            ry_p = lx_p * sin_a + ly_p * cos_a + book_cy + dy_pos
+            dst_quad.append((rx_p, ry_p))
+
+        coeffs = _perspective_coeffs(dst_quad, src_quad)
+        lifted_fg = fg_padded.transform(
+            (total_w, total_h),
+            Image.Transform.PERSPECTIVE,
+            coeffs,
+            resample=Image.Resampling.BILINEAR,
+        )
+        bg_frame.alpha_composite(lifted_fg, dest=(0, 0))
+        proc_stdin.write(bg_frame.convert("RGB").tobytes())
+
+    return intro_sec
 
 
 def _perspective_coeffs(

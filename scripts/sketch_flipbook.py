@@ -706,30 +706,25 @@ def _load_thumb_hands_pack(total_w: int) -> Dict[str, Optional[Image.Image]]:
 
 
 def _draw_binder_clip(canvas: Image.Image, spine_x: int, cy: int, scale: float = 1.0) -> None:
-    """Draws a realistic black metal binder clip + silver wire handles on the left spine."""
+    """Draws a sleek matte-black foldback binder clip clamped flush onto the left spine (Daytona style)."""
     dr = ImageDraw.Draw(canvas)
-    w_clip = int(round(46 * scale))
-    h_clip = int(round(126 * scale))
-    x0 = spine_x - int(round(20 * scale))
+    w_clip = int(round(38 * scale))
+    h_clip = int(round(122 * scale))
+    x0 = spine_x - int(round(10 * scale))
     y0 = cy - h_clip // 2
     x1 = x0 + w_clip
     y1 = y0 + h_clip
 
-    # Silver wire loops extending left
-    loop_x = x0 - int(round(46 * scale))
-    lw = max(2, int(round(5 * scale)))
+    # Folded silver wire handle tucked cleanly against left spine (no wide wire overlapping wrist)
+    wire_x = x0 - int(round(10 * scale))
+    lw = max(2, int(round(4 * scale)))
     dr.line(
-        [(x0 + 4, cy - int(22 * scale)), (loop_x, cy - int(34 * scale)), (loop_x - int(10 * scale), cy), (loop_x, cy + int(34 * scale)), (x0 + 4, cy + int(22 * scale))],
-        fill=(196, 200, 208, 245),
+        [(x0 + 3, cy - int(26 * scale)), (wire_x, cy - int(22 * scale)), (wire_x, cy + int(22 * scale)), (x0 + 3, cy + int(26 * scale))],
+        fill=(198, 202, 210, 240),
         width=lw,
     )
-    dr.line(
-        [(x0 + 4, cy - int(19 * scale)), (loop_x + 3, cy - int(31 * scale)), (loop_x - int(6 * scale), cy), (loop_x + 3, cy + int(31 * scale)), (x0 + 4, cy + int(19 * scale))],
-        fill=(238, 241, 245, 220),
-        width=max(1, lw // 2),
-    )
     # Matte black metal triangular body + metallic edge highlight
-    dr.rounded_rectangle((x0, y0, x1, y1), radius=max(3, int(6 * scale)), fill=(28, 30, 35, 255), outline=(64, 68, 76, 255), width=2)
+    dr.rounded_rectangle((x0, y0, x1, y1), radius=max(3, int(6 * scale)), fill=(26, 28, 33, 255), outline=(64, 68, 76, 255), width=2)
     dr.line([(x0 + 6, y0 + 8), (x0 + 6, y1 - 8)], fill=(86, 92, 102, 210), width=max(2, int(3 * scale)))
 
 
@@ -964,6 +959,10 @@ def _compose_thumb_flip_frame(
     sh = sh.filter(ImageFilter.GaussianBlur(radius=14))
     canvas.alpha_composite(sh, dest=(sh_left - 8, py - 10))
 
+    # 2.5 Black Metal Binder Clip clamped cleanly behind growing open left pages during flips
+    if show_clip and left_fan_w > 6:
+        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
+
     # 3. Left Open Fanned Paper Stack (grows INWARD cleanly between stationary left thumb & active page!)
     if left_fan_w > 6:
         n_fan = min(24, max(6, left_fan_w // 4))
@@ -1026,13 +1025,7 @@ def _compose_thumb_flip_frame(
     # 6. Curved Active Page (100% crisp & opaque!)
     canvas.alpha_composite(warped_card, dest=(spine_x, py - pad_top_off))
 
-    # 7. Black Metal Binder Clip on Left Spine (clearly visible below left thumb during Cover / early flips)
-    if show_clip:
-        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.76), scale=base_pad_w / 640.0)
-
-    # 8. Front Thumb Layer:
-    #    - During closed cover hold (left_fan_w <= 6), left thumb presses ON TOP of front-left edge (Daytona Image 2!).
-    #    - Right single thumb presses cleanly ON TOP of the right stepped bevel (other 4 fingers tucked behind!).
+    # 7. Front Thumb Layer (thumbs rest ON TOP of cover/bevel) + Cover-state binder clip ON TOP of spine
     if hands_pack:
         lf = hands_pack.get("left_front")
         if lf is not None and l_dest is not None and left_fan_w <= 6 and hand_enter > 0.02:
@@ -1040,6 +1033,9 @@ def _compose_thumb_flip_frame(
         rf = hands_pack.get("right_front")
         if rf is not None and r_dest is not None and hand_enter > 0.02:
             canvas.alpha_composite(rf, dest=r_dest)
+
+    if show_clip and left_fan_w <= 6:
+        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.72), scale=base_pad_w / 640.0)
 
     return canvas if transparent_bg else canvas.convert("RGB")
 
@@ -1093,7 +1089,7 @@ def _stream_thumb_flip_intro(
             },
             hand_enter=right_enter if right_enter > 0.02 else 1.0,
             bend_frac=bend_frac,
-            show_clip=(u < 0.65),
+            show_clip=True,
             flip_phase=0.0,
             card_seed=5,
             transparent_bg=(zoom_s < 0.995),
@@ -1961,7 +1957,7 @@ def render_flipbook_video(
                     hands_pack=thumb_hands,
                     hand_enter=1.0,
                     bend_frac=1.0,
-                    show_clip=(k == 0),
+                    show_clip=True,
                     flip_phase=0.45 if k == 1 else 0.0,
                     card_seed=50 + k,
                     pad_shape=pad_shape,
@@ -2074,7 +2070,7 @@ def render_flipbook_video(
                     hands_pack=thumb_hands,
                     hand_enter=1.0,
                     bend_frac=1.0,
-                    show_clip=(prog_now < 0.15),
+                    show_clip=True,
                     flip_phase=0.0,
                     card_seed=20 + (step_idx % 7),
                     pad_shape=pad_shape,
@@ -2092,7 +2088,7 @@ def render_flipbook_video(
                         hands_pack=thumb_hands,
                         hand_enter=1.0,
                         bend_frac=1.0,
-                        show_clip=(prog_now < 0.15),
+                        show_clip=True,
                         flip_phase=0.52,
                         card_seed=20 + (step_idx % 7),
                         pad_shape=pad_shape,
@@ -2137,7 +2133,7 @@ def render_flipbook_video(
                 hands_pack=thumb_hands,
                 hand_enter=1.0,
                 bend_frac=1.0,
-                show_clip=False,
+                show_clip=True,
                 flip_phase=0.0,
                 card_seed=99,
                 pad_shape=pad_shape,

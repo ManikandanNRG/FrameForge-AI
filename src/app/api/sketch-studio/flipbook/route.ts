@@ -13,6 +13,7 @@ import {
   SKETCH_ASPECT_DIMENSIONS,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookPadShape,
   type FlipbookStyle,
   type SketchAspectRatio,
 } from "@/lib/media/sketch-renderer";
@@ -104,6 +105,8 @@ export const POST = apiHandler(async (req) => {
   const includeIntro = formData.get("includeIntro") !== "0" && formData.get("includeIntro") !== "false";
   const coverPhotoHook = formData.get("coverPhotoHook") !== "0" && formData.get("coverPhotoHook") !== "false";
   const pageLyrics = String(formData.get("pageLyrics") || "").slice(0, 1200);
+  const rawPadShape = String(formData.get("padShape") || "wide_horizontal").trim() as FlipbookPadShape;
+  const padShape: FlipbookPadShape = rawPadShape === "tall_portrait" ? "tall_portrait" : "wide_horizontal";
   const rawCropBottom = Number(formData.get("cropBottomPercent") ?? 8);
   const cropBottomPercent = Number.isFinite(rawCropBottom) ? Math.max(0, Math.min(28, rawCropBottom)) : 8;
   const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
@@ -209,6 +212,7 @@ export const POST = apiHandler(async (req) => {
       includeIntro: false,
       coverPhotoHook,
       pageLyrics,
+      padShape,
       cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
       previewOnly: true,
     });
@@ -239,6 +243,7 @@ export const POST = apiHandler(async (req) => {
     includeIntro,
     coverPhotoHook,
     pageLyrics,
+    padShape,
     cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
     audioMode,
     customAudioPath: resolvedCustomAudio,

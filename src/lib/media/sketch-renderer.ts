@@ -211,6 +211,7 @@ export async function renderProgressiveSketchVideo(
 }
 
 export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
+export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
 export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 
@@ -230,6 +231,7 @@ export interface RenderFlipbookOptions {
   includeIntro?: boolean;
   coverPhotoHook?: boolean;
   pageLyrics?: string;
+  padShape?: FlipbookPadShape;
   cropBottomPercent?: number;
   audioMode?: FlipbookAudioMode;
   customAudioPath?: string;
@@ -319,6 +321,7 @@ export async function renderFlipbookVideo(
     "--isolate-subject", opts.isolateSubject === false ? "0" : "1",
     "--include-intro", opts.includeIntro === false ? "0" : "1",
     "--cover-photo-hook", opts.coverPhotoHook === false ? "0" : "1",
+    "--pad-shape", opts.padShape ?? "wide_horizontal",
     ...(lyricsFilePath ? ["--lyrics-file", lyricsFilePath] : []),
     "--crop-bottom", ((Math.max(0, Math.min(28, opts.cropBottomPercent ?? 8))) / 100).toFixed(3),
     "--audio-mode", audioMode,

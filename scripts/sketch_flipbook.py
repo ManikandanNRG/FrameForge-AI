@@ -686,13 +686,13 @@ def _render_thumb_wood_backdrop(width: int, height: int) -> Image.Image:
 
 
 def _load_thumb_hands_pack(total_w: int) -> Dict[str, Optional[Image.Image]]:
-    """Loads & scales real studio hand cutout layers (behind-fingers + front-thumbs) for Thumb-Flip."""
+    """Loads & scales real studio hand cutout layers at equal 1:1 human thumb width (~88-90px on 1080w)."""
     pack: Dict[str, Optional[Image.Image]] = {}
     specs = [
-        ("left_back", "thumb_grip_left.png", int(round(total_w * 0.62))),
-        ("left_front", "thumb_grip_left_front.png", int(round(total_w * 0.62))),
-        ("right_back", "thumb_flick_right.png", int(round(total_w * 0.50))),
-        ("right_front", "thumb_flick_right_front.png", int(round(total_w * 0.50))),
+        ("left_back", "thumb_grip_left.png", int(round(total_w * 0.515))),
+        ("left_front", "thumb_grip_left_front.png", int(round(total_w * 0.515))),
+        ("right_back", "thumb_flick_right.png", int(round(total_w * 0.678))),
+        ("right_front", "thumb_flick_right_front.png", int(round(total_w * 0.678))),
     ]
     for key, fname, tw in specs:
         fp = os.path.join(HANDS_DIR, fname)
@@ -749,14 +749,14 @@ def _prepare_card_page_rgb(
     """Composes one crisp paper card with big clean subject framing + handwritten ink lyrics header."""
     card = _render_card_template(card_w, card_h, BASE_PAPER_RGB, seed=seed)
     clean_txt = _sanitize_ink_text(page_text)
-    top_margin = int(round(card_h * 0.17)) if clean_txt else int(round(card_h * 0.045))
+    is_wide_pad = card_w > card_h * 1.05
+    y_cursor = int(round(card_h * (0.036 if is_wide_pad else 0.032)))
 
     if clean_txt:
-        font_sz = max(24, int(round(card_w * 0.066)))
+        font_sz = max(22, int(round(card_w * (0.046 if is_wide_pad else 0.064))))
         font_hw = _load_handwriting_font(font_sz)
-        wrapped = textwrap.wrap(clean_txt, width=21)[:2]
+        wrapped = textwrap.wrap(clean_txt, width=28 if is_wide_pad else 21)[:2]
         dr_t = ImageDraw.Draw(card)
-        y_cursor = int(round(card_h * 0.032))
         for line in wrapped:
             bbox = dr_t.textbbox((0, 0), line, font=font_hw)
             tw = bbox[2] - bbox[0]
@@ -764,6 +764,9 @@ def _prepare_card_page_rgb(
             tx = max(28, (card_w - tw) // 2 + 6)
             dr_t.text((tx, y_cursor), line, fill=(24, 24, 28), font=font_hw)
             y_cursor += th + 8
+        top_margin = max(int(round(card_h * (0.145 if is_wide_pad else 0.17))), y_cursor + 8)
+    else:
+        top_margin = int(round(card_h * 0.045))
 
     # Crop excess white studio margin if art_rgb sits on clean paper so character fills card boldly
     src_im = Image.fromarray(art_rgb, mode="RGB")
@@ -776,8 +779,8 @@ def _prepare_card_page_rgb(
         if (x1 - x0) * (y1 - y0) < sw * sh * 0.90:
             src_im = src_im.crop((x0, y0, x1, y1))
 
-    avail_w = max(80, card_w - 86)
-    avail_h = max(120, card_h - top_margin - 26)
+    avail_w = max(80, card_w - (100 if is_wide_pad else 86))
+    avail_h = max(120, card_h - top_margin - 20)
     art_pil = ImageOps.contain(src_im, (avail_w, avail_h), method=Image.Resampling.LANCZOS)
     px = max(36, (card_w - art_pil.width) // 2 - 4)
     py = top_margin + max(0, avail_h - art_pil.height) - 4
@@ -887,10 +890,10 @@ def _compose_thumb_flip_frame(
     flip_phase: float = 0.0,
     card_seed: int = 9,
     transparent_bg: bool = False,
+    pad_shape: str = "wide_horizontal",
 ) -> Image.Image:
-    """Handheld 3D Side-Flip Notebook (calibrated from Daytona 500 + Flippist + @realisticflipbook):
-      - Warm wood tabletop + realistic left hand cradling outer spine BEHIND flipped paper fan
-      - Right thumb LOCKED steadily on stepped thick 3D paper bevel (ZERO jerky thumb shake)
+    """Handheld 3D Side-Flip Book (equal 1:1 hands, 90% back-tucked fingers, horizontal classic or tall portrait):
+      - Warm wood tabletop + equal-scale left thumb grip & right thumb-only flick (other 4 fingers tucked behind!)
       - Growing left fanned paper stack + shrinking angled right bevel with natural ink edge ticks
       - Upward-arching translucent white paper wave above top margin during page release (no face haze!)
     """
@@ -900,20 +903,27 @@ def _compose_thumb_flip_frame(
         else backdrop_pil.copy().convert("RGBA")
     )
     is_portrait_canvas = total_h >= total_w * 1.1
-    base_pad_w = int(round(total_w * (0.54 if is_portrait_canvas else 0.37)))
-    pad_h = int(round(total_h * (0.51 if is_portrait_canvas else 0.70)))
-    base_spine_x = int(round(total_w * (0.27 if is_portrait_canvas else 0.33)))
+    if pad_shape == "wide_horizontal":
+        # Wide classic horizontal flipbook pad matching Daytona / Flippist / Bean (1.35:1)
+        base_pad_w = int(round(total_w * (0.64 if is_portrait_canvas else 0.45)))
+        pad_h = int(round(base_pad_w * 0.74))
+        base_spine_x = int(round(total_w * (0.18 if is_portrait_canvas else 0.27)))
+    else:
+        base_pad_w = int(round(total_w * (0.54 if is_portrait_canvas else 0.37)))
+        pad_h = int(round(total_h * (0.51 if is_portrait_canvas else 0.70)))
+        base_spine_x = int(round(total_w * (0.27 if is_portrait_canvas else 0.33)))
     base_right_x = base_spine_x + base_pad_w
-    py = int(round((total_h - pad_h) * (0.44 if is_portrait_canvas else 0.46)))
+    py = int(round((total_h - pad_h) * (0.45 if is_portrait_canvas else 0.46)))
 
     p = float(np.clip(progress, 0.0, 1.0))
-    b_amp = 18.0 * float(np.clip(bend_frac, 0.0, 1.0))
+    # Light realistic book bend (~9px gentle curve, matching Daytona/Flippist natural paper flex)
+    b_amp = 9.0 * float(np.clip(bend_frac, 0.0, 1.0))
     if is_flipping and flip_phase <= 0.0:
         flip_phase = 0.55
 
-    right_thick = int(round((76.0 - p * 58.0) * (0.85 + 0.15 * bend_frac)))
+    right_thick = int(round((68.0 - p * 30.0) * (0.85 + 0.15 * bend_frac)))
     # Flipped left fan grows INWARD from the stationary left thumb toward center spine (Daytona Image 5!)
-    left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.18, 92.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
+    left_fan_w = int(round((0.0 + p * min(base_pad_w * 0.18, 96.0)) * float(np.clip(bend_frac, 0.0, 1.0))))
     spine_x = base_spine_x + int(round(left_fan_w * 0.78))
     pad_w = max(240, base_right_x - spine_x)
 
@@ -925,20 +935,22 @@ def _compose_thumb_flip_frame(
 
     rx_in = int(round((1.0 - hand_enter) * (total_w * 0.22)))
 
-    # Fixed steady anchor positions for BOTH hands (`0px` left drift & `0px` right thumb jump across flips!)
+    # Equal 1:1 fixed anchors for BOTH hands:
+    # - Left thumb presses firmly straight into left spine (palm hugs edge cleanly, other 4 fingers tucked behind)
+    # - Compact right thumbnail tip stops cleanly ON THE STEPPED RIGHT BEVEL (`red arrow in Daytona`), curled fingers behind!
     l_dest: Optional[Tuple[int, int]] = None
     r_dest: Optional[Tuple[int, int]] = None
     if hands_pack:
         lb = hands_pack.get("left_back")
         if lb is not None:
-            l_dest = (base_spine_x - int(lb.width * 0.90), py + int(pad_h * 0.08))
+            l_dest = (base_spine_x - int(lb.width * 0.86), py + int(pad_h * 0.02))
             if hand_enter > 0.02:
                 canvas.alpha_composite(lb, dest=l_dest)
         rb = hands_pack.get("right_back")
         if rb is not None and hand_enter > 0.02:
-            # Anchor single thumb pad right over the stepped bevel/margin (never reaching into center art!)
+            # Thumbnail tip rests cleanly at bevel crease (`base_right_x - 16px`), curled fingers stay behind bevel
             r_dest = (
-                base_right_x + 76 - int(rb.width * 0.30) + rx_in,
+                base_right_x - 16 + rx_in,
                 py + int(pad_h * 0.28),
             )
             canvas.alpha_composite(rb, dest=r_dest)
@@ -1014,9 +1026,9 @@ def _compose_thumb_flip_frame(
     # 6. Curved Active Page (100% crisp & opaque!)
     canvas.alpha_composite(warped_card, dest=(spine_x, py - pad_top_off))
 
-    # 7. Black Metal Binder Clip on Left Spine (only during closed Cover / early pickup)
+    # 7. Black Metal Binder Clip on Left Spine (clearly visible below left thumb during Cover / early flips)
     if show_clip:
-        _draw_binder_clip(canvas, base_spine_x, py + pad_h // 2, scale=base_pad_w / 620.0)
+        _draw_binder_clip(canvas, base_spine_x, py + int(pad_h * 0.76), scale=base_pad_w / 640.0)
 
     # 8. Front Thumb Layer:
     #    - During closed cover hold (left_fan_w <= 6), left thumb presses ON TOP of front-left edge (Daytona Image 2!).
@@ -1042,6 +1054,7 @@ def _stream_thumb_flip_intro(
     total_w: int,
     total_h: int,
     fps: int,
+    pad_shape: str = "wide_horizontal",
 ) -> float:
     """Streams a realistic 1.2s Desk Cover -> Left Hand Pick-Up & Bring-to-Camera -> Right Thumb Lock Intro:
       - Phase A (0.0 - 0.50s): Closed binder-clipped book resting on desk (left hand already holding spine, slight zoom out)
@@ -1084,6 +1097,7 @@ def _stream_thumb_flip_intro(
             flip_phase=0.0,
             card_seed=5,
             transparent_bg=(zoom_s < 0.995),
+            pad_shape=pad_shape,
         )
         if zoom_s < 0.995:
             sw = int(round(total_w * zoom_s))
@@ -1833,6 +1847,7 @@ def render_flipbook_video(
     custom_audio: Optional[str] = None,
     cover_photo_hook: bool = True,
     lyrics_spec: Optional[str] = None,
+    pad_shape: str = "wide_horizontal",
     output_fps: int = 30,
     preview_only: bool = False,
     ffmpeg_bin: str = "ffmpeg",
@@ -1949,6 +1964,7 @@ def render_flipbook_video(
                     show_clip=(k == 0),
                     flip_phase=0.45 if k == 1 else 0.0,
                     card_seed=50 + k,
+                    pad_shape=pad_shape,
                 )
             elif flip_style == "cutout_puppets":
                 fr = _compose_cutout_puppet_frame(
@@ -2017,6 +2033,7 @@ def render_flipbook_video(
                 total_w=width,
                 total_h=height,
                 fps=output_fps,
+                pad_shape=pad_shape,
             )
 
         n_cards = len(cards_art)
@@ -2060,6 +2077,7 @@ def render_flipbook_video(
                     show_clip=(prog_now < 0.15),
                     flip_phase=0.0,
                     card_seed=20 + (step_idx % 7),
+                    pad_shape=pad_shape,
                 )
                 blur_fr = (
                     _compose_thumb_flip_frame(
@@ -2077,6 +2095,7 @@ def render_flipbook_video(
                         show_clip=(prog_now < 0.15),
                         flip_phase=0.52,
                         card_seed=20 + (step_idx % 7),
+                        pad_shape=pad_shape,
                     )
                     if step_count >= 2
                     else base_fr
@@ -2121,6 +2140,7 @@ def render_flipbook_video(
                 show_clip=False,
                 flip_phase=0.0,
                 card_seed=99,
+                pad_shape=pad_shape,
             )
         elif flip_style == "cutout_puppets":
             last_fr = _compose_cutout_puppet_frame(
@@ -2219,6 +2239,7 @@ def main() -> None:
     parser.add_argument("--cover-photo-hook", choices=["0", "1"], default="1")
     parser.add_argument("--lyrics-spec", default=None)
     parser.add_argument("--lyrics-file", default=None)
+    parser.add_argument("--pad-shape", choices=["wide_horizontal", "tall_portrait"], default="wide_horizontal")
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
@@ -2247,6 +2268,7 @@ def main() -> None:
         custom_audio=args.custom_audio,
         cover_photo_hook=(args.cover_photo_hook == "1"),
         lyrics_spec=resolved_lyrics,
+        pad_shape=args.pad_shape,
         preview_only=args.preview_only,
         ffmpeg_bin=args.ffmpeg,
     )

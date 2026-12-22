@@ -235,6 +235,7 @@ export default function SketchStudioPage() {
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
   const [flipCoverPhotoHook, setFlipCoverPhotoHook] = useState<boolean>(true);
+  const [flipPadShape, setFlipPadShape] = useState<"wide_horizontal" | "tall_portrait">("wide_horizontal");
   const [flipPageLyrics, setFlipPageLyrics] = useState<string>("");
   const [flipCropBottomPercent, setFlipCropBottomPercent] = useState<number>(10);
   const [flipPoseVideoFile, setFlipPoseVideoFile] = useState<File | null>(null);
@@ -619,6 +620,7 @@ export default function SketchStudioPage() {
       form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
       form.append("coverPhotoHook", flipCoverPhotoHook ? "1" : "0");
+      form.append("padShape", flipPadShape);
       if (flipPageLyrics.trim()) form.append("pageLyrics", flipPageLyrics.trim());
       form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
@@ -1738,9 +1740,17 @@ export default function SketchStudioPage() {
                     <div className="w-full rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-extrabold text-amber-950">
-                          ✍️ Printed Page Lyrics / Story Captions (Flippist Style — Optional)
+                          ✍️ Printed Page Lyrics &amp; Book Size (Flippist / Daytona Style)
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={flipPadShape}
+                            onChange={(e) => setFlipPadShape(e.target.value as "wide_horizontal" | "tall_portrait")}
+                            className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-800"
+                          >
+                            <option value="wide_horizontal">📖 Horizontal Classic Pad (Wide)</option>
+                            <option value="tall_portrait">📓 Tall Portrait Notebook</option>
+                          </select>
                           {flipSourceType === "video" && (
                             <label className="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-800 cursor-pointer">
                               <input

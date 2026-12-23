@@ -80,54 +80,101 @@ class SubjectIsolator:
                 conf = conf[:, :, 0]
             mask = np.clip(conf.astype(np.float32), 0.0, 1.0)
 
-            # Hysteresis thresholding: strong human core (>0.44) + connected lower saree/limbs (>0.22)
-            core_u8 = ((mask > 0.44).astype(np.uint8)) * 255
-            soft_u8 = ((mask > 0.22).astype(np.uint8)) * 255
-            # Erode core slightly to break thin doorway/railing bridges sticking to arms/saree
-            k_sep = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-            core_sep = cv2.morphologyEx(core_u8, cv2.MORPH_OPEN, k_sep)
-            if int((core_sep > 0).sum()) < int(mask.size * 0.04):
-                core_sep = core_u8
+            # Hybrid MediaPipe + Color GMM GrabCut refinement: trims corner/railing bleeds tightly to hair & arms!
+            h_m, w_m = mask.shape
+            scale_g = min(1.0, 320.0 / max(1, max(h_m, w_m)))
+            rw, rh = max(48, int(round(w_m * scale_g))), max(48, int(round(h_m * scale_g)))
+            small_bgr = cv2.resize(cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR), (rw, rh), interpolation=cv2.INTER_AREA)
+            small_conf = cv2.resize(mask, (rw, rh), interpolation=cv2.INTER_LINEAR)
 
-            # Keep ONLY the single largest primary connected human figure (drops detached railing/chair blobs!)
-            num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(core_sep)
-            if num_c <= 1:
-                return None
-            total_px = float(mask.shape[0] * mask.shape[1])
-            main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
-            max_area = int(stats_c[main_lbl, cv2.CC_STAT_AREA])
-            if max_area < total_px * 0.055:
-                return None
+            # Deep eroded interior core (>0.90) is definite FGD; top 14% & 5% side rims stay probable so corner blur trims!
+            deep_fgd = cv2.erode(((small_conf > 0.90).astype(np.uint8)) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
+            deep_fgd[:int(rh * 0.14), :] = 0
+            deep_fgd[:, :int(rw * 0.05)] = 0
+            deep_fgd[:, -int(rw * 0.05):] = 0
 
-            main_core = ((lbl_c == main_lbl).astype(np.uint8)) * 255
-            # Recover soft-confidence limbs/saree pleats attached within close proximity of primary torso
-            near_core = cv2.dilate(main_core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)))
-            recovered = cv2.bitwise_and(soft_u8, near_core)
-            bin_u8 = cv2.bitwise_or(main_core, recovered)
-            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
-            # Smooth ragged background edge spikes cleanly without shrinking limbs
-            bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+            gc_mask = np.full((rh, rw), cv2.GC_PR_BGD, dtype=np.uint8)
+            gc_mask[small_conf > 0.52] = cv2.GC_PR_FGD
+            gc_mask[:int(rh * 0.04), :] = cv2.GC_PR_BGD
+            gc_mask[deep_fgd > 0] = cv2.GC_FGD
+            gc_mask[small_conf < 0.16] = cv2.GC_BGD
 
-            # Re-verify single largest connected island after hysteresis expansion
-            num_c2, lbl_c2, stats_c2, _ = cv2.connectedComponentsWithStats(bin_u8)
-            if num_c2 <= 1:
-                return None
-            main_lbl2 = 1 + max(range(num_c2 - 1), key=lambda i: int(stats_c2[i + 1, cv2.CC_STAT_AREA]))
-            cleaned = ((lbl_c2 == main_lbl2).astype(np.uint8)) * 255
+            # Seed upper-frame same-hue background shadow pixels (e.g. dark green leaves above dark hair) as BGD prior
+            bg_pts = small_conf < 0.16
+            if int(bg_pts.sum()) > 40:
+                small_lab = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+                bg_med = np.median(small_lab[bg_pts], axis=0)
+                bg_chroma = bg_med[1:] - 128.0
+                bg_cnorm = float(np.linalg.norm(bg_chroma))
+                top_h = int(rh * 0.30)
+                if bg_cnorm > 5.0:
+                    bg_dir = bg_chroma / bg_cnorm
+                    proj = np.sum((small_lab[:top_h, :, 1:] - 128.0) * bg_dir[None, None, :], axis=2)
+                    same_tint_shadow = (proj > 3.2) & (deep_fgd[:top_h, :] == 0)
+                    gc_mask[:top_h, :][same_tint_shadow] = cv2.GC_PR_BGD
+                    strong_tint_edge = (proj > 5.2) & (small_conf[:top_h, :] < 0.96) & (deep_fgd[:top_h, :] == 0)
+                    gc_mask[:top_h, :][strong_tint_edge] = cv2.GC_BGD
+                else:
+                    dist_ab = np.linalg.norm(small_lab[:top_h, :, 1:] - bg_med[1:], axis=2)
+                    dist_l = np.abs(small_lab[:top_h, :, 0] - bg_med[0])
+                    gc_mask[:top_h, :][(dist_ab < 12.0) & (dist_l < 45.0) & (deep_fgd[:top_h, :] == 0)] = cv2.GC_PR_BGD
 
-            # Fill interior dress/body holes (< 4.5% of frame) so skirt pleats & saree folds stay solid
+            used_grabcut = False
+            if int((gc_mask == cv2.GC_FGD).sum()) >= 30 and int((gc_mask == cv2.GC_BGD).sum()) >= 30:
+                bgd_m = np.zeros((1, 65), np.float64)
+                fgd_m = np.zeros((1, 65), np.float64)
+                try:
+                    cv2.grabCut(small_bgr, gc_mask, None, bgd_m, fgd_m, 4, cv2.GC_INIT_WITH_MASK)
+                    bin_gc = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+                    bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+                    bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+                    num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(bin_gc)
+                    if num_c > 1:
+                        main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
+                        if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) >= int(rw * rh * 0.05):
+                            clean_s = ((lbl_c == main_lbl).astype(np.uint8)) * 255
+                            cleaned = cv2.resize(clean_s, (w_m, h_m), interpolation=cv2.INTER_LINEAR)
+                            cleaned = ((cleaned > 127).astype(np.uint8)) * 255
+                            used_grabcut = True
+                except Exception:
+                    used_grabcut = False
+
+            if not used_grabcut:
+                core_u8 = ((mask > 0.44).astype(np.uint8)) * 255
+                soft_u8 = ((mask > 0.22).astype(np.uint8)) * 255
+                core_sep = cv2.morphologyEx(core_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+                if int((core_sep > 0).sum()) < int(mask.size * 0.04):
+                    core_sep = core_u8
+                num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(core_sep)
+                if num_c <= 1:
+                    return None
+                main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
+                if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) < int(mask.size * 0.055):
+                    return None
+                main_core = ((lbl_c == main_lbl).astype(np.uint8)) * 255
+                near_core = cv2.dilate(main_core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
+                bin_u8 = cv2.bitwise_or(main_core, cv2.bitwise_and(soft_u8, near_core))
+                bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+                bin_u8 = cv2.morphologyEx(bin_u8, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+                num_c2, lbl_c2, stats_c2, _ = cv2.connectedComponentsWithStats(bin_u8)
+                if num_c2 <= 1:
+                    return None
+                main_lbl2 = 1 + max(range(num_c2 - 1), key=lambda i: int(stats_c2[i + 1, cv2.CC_STAT_AREA]))
+                cleaned = ((lbl_c2 == main_lbl2).astype(np.uint8)) * 255
+
+            total_px = float(h_m * w_m)
+            # Fill interior dress/body pinholes (< 2.0% of frame) while leaving large arm-to-waist background gaps open
             contours, hierarchy = cv2.findContours(cleaned, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
             if hierarchy is not None and len(hierarchy) > 0:
                 h_arr = hierarchy[0]
                 for c_idx, cnt in enumerate(contours):
-                    if h_arr[c_idx][3] != -1:  # Interior hole contour
-                        if cv2.contourArea(cnt) < total_px * 0.045:
-                            cv2.drawContours(cleaned, [cnt], -1, 255, thickness=-1)
+                    if h_arr[c_idx][3] != -1 and cv2.contourArea(cnt) < total_px * 0.020:
+                        cv2.drawContours(cleaned, [cnt], -1, 255, thickness=-1)
 
             fg_frac = float((cleaned > 0).mean())
             if fg_frac < 0.055 or fg_frac > 0.94:
                 return None
-            soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (7, 7), 1.4)
+            soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (9, 9), 1.8)
             return np.clip(soft, 0.0, 1.0)
         except Exception:
             return None
@@ -321,27 +368,28 @@ def _stylize_to_card_art(
         ).astype(np.uint8)
         rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
 
-    raw_gray = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2GRAY)
-    g_fine = cv2.GaussianBlur(raw_gray.astype(np.float32), (3, 3), 0.65)
-    g_broad = cv2.GaussianBlur(raw_gray.astype(np.float32), (7, 7), 1.8)
-    local_mean = cv2.blur(raw_gray.astype(np.float32), (11, 11))
+    bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
+    smooth = cv2.bilateralFilter(bgr_lit, d=9, sigmaColor=74, sigmaSpace=74)
+    smooth = cv2.bilateralFilter(smooth, d=7, sigmaColor=56, sigmaSpace=56)
+    smooth_rgb = cv2.cvtColor(smooth, cv2.COLOR_BGR2RGB)
 
-    dog_pos = (g_broad - g_fine) > 3.6
-    dark_val = (local_mean - raw_gray.astype(np.float32)) > 7.5
-    very_dark = raw_gray < (22 if (not is_clean_sheet and float(l_ch.mean()) < 90.0) else 28)
+    # Extract contour ink lines from BILATERAL-SMOOTHED luminance (eliminates JPEG noise & saree-fold black dot speckles!)
+    sm_gray = cv2.cvtColor(smooth_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    g_fine = cv2.GaussianBlur(sm_gray, (3, 3), 0.70)
+    g_broad = cv2.GaussianBlur(sm_gray, (7, 7), 1.85)
 
-    raw_ink_u8 = ((dog_pos | dark_val | very_dark).astype(np.uint8)) * 255
+    dog_pos = (g_broad - g_fine) > 4.8
+    very_dark = sm_gray < (20 if (not is_clean_sheet and float(l_ch.mean()) < 90.0) else 24)
+
+    raw_ink_u8 = ((dog_pos | very_dark).astype(np.uint8)) * 255
     num_l, lbl_l, stats_l, _ = cv2.connectedComponentsWithStats(raw_ink_u8)
     clean_lines = np.zeros_like(raw_ink_u8)
     for lid in range(1, num_l):
-        if stats_l[lid, cv2.CC_STAT_AREA] >= 12:
+        area = int(stats_l[lid, cv2.CC_STAT_AREA])
+        lw, lh = int(stats_l[lid, cv2.CC_STAT_WIDTH]), int(stats_l[lid, cv2.CC_STAT_HEIGHT])
+        if area >= 34 or max(lw, lh) >= 18:
             clean_lines[lbl_l == lid] = 255
-    line_dark = cv2.GaussianBlur(clean_lines.astype(np.float32) / 255.0, (3, 3), 0.55)
-
-    bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
-    smooth = cv2.bilateralFilter(bgr_lit, d=9, sigmaColor=75, sigmaSpace=75)
-    smooth = cv2.bilateralFilter(smooth, d=7, sigmaColor=58, sigmaSpace=58)
-    smooth_rgb = cv2.cvtColor(smooth, cv2.COLOR_BGR2RGB)
+    line_dark = cv2.GaussianBlur(clean_lines.astype(np.float32) / 255.0, (3, 3), 0.65)
 
     if fg_mask is not None and not is_clean_sheet:
         fg_bin = (fg_mask > 0.36).astype(np.uint8)
@@ -356,47 +404,36 @@ def _stylize_to_card_art(
     paper_arr = np.full((h, w, 3), np.array(paper_rgb, dtype=np.float32), dtype=np.float32)
 
     if art_style == "pencil_ink":
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        hatch = np.clip(0.5 + 0.5 * np.sin((xx * 0.78 + yy * 0.62) * 0.55), 0.0, 1.0)
-        tone = np.clip((145.0 - g_fine) / 145.0, 0.0, 0.55) * hatch
+        rng_i = np.random.default_rng(7)
+        tooth_i = rng_i.uniform(0.88, 1.08, size=(h, w)).astype(np.float32)
+        tone = np.clip((140.0 - g_fine) / 140.0, 0.0, 0.45) * tooth_i
         if fg_mask is not None and not is_clean_sheet:
             tone = tone * np.clip((fg_mask - 0.18) / 0.55, 0.0, 1.0)
-        ink_col = np.array([22.0, 20.0, 22.0], dtype=np.float32)
-        out = paper_arr * (1.0 - tone[:, :, None] * 0.55) + ink_col * (tone[:, :, None] * 0.55)
-        out = out * (1.0 - line_dark[:, :, None] * 0.94) + ink_col * (line_dark[:, :, None] * 0.94)
+        ink_col = np.array([24.0, 22.0, 24.0], dtype=np.float32)
+        out = paper_arr * (1.0 - tone[:, :, None] * 0.52) + ink_col * (tone[:, :, None] * 0.52)
+        out = out * (1.0 - line_dark[:, :, None] * 0.90) + ink_col * (line_dark[:, :, None] * 0.90)
         return np.clip(out, 0, 255).astype(np.uint8)
 
     if art_style == "color_pencil":
-        # Organic paper tooth + anisotropic hand-stroke pencil grain (zero periodic sine grill bars!)
+        # Clean organic cotton-paper tooth shading (ZERO sine-wave grids & ZERO speckled fabric dots!)
         rng_p = np.random.default_rng(13)
-        raw_tooth = rng_p.normal(0.92, 0.12, size=(h, w)).astype(np.float32)
-        # Directional motion kernel along ~35° pencil stroke angle to create authentic colored-pencil wax grain
-        k_sz = 9
-        k_diag = np.zeros((k_sz, k_sz), dtype=np.float32)
-        for ki in range(k_sz):
-            kj = max(0, min(k_sz - 1, int(round(ki * 0.72 + k_sz * 0.14))))
-            k_diag[k_sz - 1 - kj, ki] = 1.0
-        k_diag /= max(1.0, float(k_diag.sum()))
-        pencil_grain = cv2.filter2D(raw_tooth, -1, k_diag)
-        fine_paper = rng_p.uniform(0.88, 1.06, size=(h, w)).astype(np.float32)
-        hatch_mask = np.clip(pencil_grain * fine_paper, 0.72, 1.04)
+        fine_paper = rng_p.uniform(0.95, 1.03, size=(h, w, 1)).astype(np.float32)
 
         pil = Image.fromarray(smooth_rgb, mode="RGB")
-        pil = ImageEnhance.Color(pil).enhance(1.36)
-        pil = ImageEnhance.Brightness(pil).enhance(1.08 if is_clean_sheet else 1.12)
+        pil = ImageEnhance.Color(pil).enhance(1.34)
+        pil = ImageEnhance.Brightness(pil).enhance(1.08 if is_clean_sheet else 1.11)
         col_f = np.asarray(pil, dtype=np.float32)
-        # Keep cream/white fabric warm-shaded instead of disappearing flat into paper
-        col_shaded = col_f * hatch_mask[:, :, None] + paper_arr * (1.0 - hatch_mask[:, :, None]) * 0.35
+        col_shaded = np.clip(col_f * fine_paper, 0, 255)
         if fg_mask is not None and not is_clean_sheet:
-            fg_blend = np.clip((fg_mask - 0.18) / 0.52, 0.0, 1.0)[:, :, None]
+            fg_blend = np.clip((fg_mask - 0.20) / 0.50, 0.0, 1.0)[:, :, None]
             sketched_col = paper_arr * (1.0 - fg_blend) + col_shaded * fg_blend
         elif is_clean_sheet:
             non_white = np.clip((246.0 - rgb_arr.min(axis=2).astype(np.float32)) / 20.0, 0.0, 1.0)[:, :, None]
             sketched_col = paper_arr * (1.0 - non_white) + col_shaded * non_white
         else:
             sketched_col = col_shaded
-        ink_col = np.array([34.0, 30.0, 32.0], dtype=np.float32)
-        ink_strength = 0.78 if not draw_silhouette_rim else 0.86
+        ink_col = np.array([36.0, 32.0, 34.0], dtype=np.float32)
+        ink_strength = 0.72 if not draw_silhouette_rim else 0.84
         out = sketched_col * (1.0 - line_dark[:, :, None] * ink_strength) + ink_col * (line_dark[:, :, None] * ink_strength)
         return np.clip(out, 0, 255).astype(np.uint8)
 

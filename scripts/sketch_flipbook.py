@@ -50,6 +50,12 @@ SEG_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_segmenter.
 HANDS_DIR = os.path.join(SCRIPT_DIR, "assets", "hands")
 
 BASE_PAPER_RGB = (249, 248, 244)
+_HAAR_FACE_PATH = os.path.join(getattr(cv2.data, "haarcascades", ""), "haarcascade_frontalface_default.xml")
+_HAAR_ALT2_PATH = os.path.join(getattr(cv2.data, "haarcascades", ""), "haarcascade_frontalface_alt2.xml")
+_HAAR_PROF_PATH = os.path.join(getattr(cv2.data, "haarcascades", ""), "haarcascade_profileface.xml")
+_FACE_CASCADE = cv2.CascadeClassifier(_HAAR_FACE_PATH) if os.path.exists(_HAAR_FACE_PATH) else None
+_FACE_ALT2 = cv2.CascadeClassifier(_HAAR_ALT2_PATH) if os.path.exists(_HAAR_ALT2_PATH) else None
+_FACE_PROF = cv2.CascadeClassifier(_HAAR_PROF_PATH) if os.path.exists(_HAAR_PROF_PATH) else None
 
 
 class SubjectIsolator:
@@ -57,6 +63,7 @@ class SubjectIsolator:
 
     def __init__(self, enabled: bool = True) -> None:
         self.segmenter = None
+        self.face_cascade = _FACE_CASCADE
         if enabled and HAS_MEDIAPIPE and os.path.exists(SEG_MODEL_PATH):
             try:
                 options = mp_vision.ImageSegmenterOptions(
@@ -67,7 +74,7 @@ class SubjectIsolator:
             except Exception:
                 self.segmenter = None
 
-    def get_mask(self, rgb_arr: np.ndarray) -> Optional[np.ndarray]:
+    def get_raw_conf(self, rgb_arr: np.ndarray) -> Optional[np.ndarray]:
         if self.segmenter is None:
             return None
         try:
@@ -78,46 +85,312 @@ class SubjectIsolator:
             conf = result.confidence_masks[-1].numpy_view()
             if conf.ndim == 3:
                 conf = conf[:, :, 0]
-            mask = np.clip(conf.astype(np.float32), 0.0, 1.0)
+            return np.clip(conf.astype(np.float32), 0.0, 1.0)
+        except Exception:
+            return None
 
-            # Hybrid MediaPipe + Color GMM GrabCut refinement: trims corner/railing bleeds tightly to hair & arms!
+    def refine_mask(
+        self,
+        rgb_arr: np.ndarray,
+        mask: Optional[np.ndarray],
+        hero_lab_ref: Optional[np.ndarray] = None,
+    ) -> Optional[np.ndarray]:
+        if mask is None:
+            return None
+        try:
+            # Hybrid MediaPipe + Color GMM GrabCut refinement: isolates centered lead dancer & drops flanking backup dancers/wall gaps!
             h_m, w_m = mask.shape
             scale_g = min(1.0, 320.0 / max(1, max(h_m, w_m)))
             rw, rh = max(48, int(round(w_m * scale_g))), max(48, int(round(h_m * scale_g)))
             small_bgr = cv2.resize(cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR), (rw, rh), interpolation=cv2.INTER_AREA)
+            small_lab = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
             small_conf = cv2.resize(mask, (rw, rh), interpolation=cv2.INTER_LINEAR)
+            small_gray = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY)
 
-            # Deep eroded interior core (>0.90) is definite FGD; top 14% & 5% side rims stay probable so corner blur trims!
-            deep_fgd = cv2.erode(((small_conf > 0.90).astype(np.uint8)) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
-            deep_fgd[:int(rh * 0.14), :] = 0
-            deep_fgd[:, :int(rw * 0.05)] = 0
-            deep_fgd[:, -int(rw * 0.05):] = 0
+            fg_bin = (small_conf > 0.48).astype(np.float32)
+            is_skin = (small_lab[:, :, 1] > 131.0) & (small_lab[:, :, 0] > 72.0) & (small_conf > 0.35)
+
+            hero_x = rw // 2
+            ys_all = np.where(small_conf > 0.50)[0]
+            body_top = int(ys_all.min()) if len(ys_all) else int(rh * 0.15)
+            body_bot = int(ys_all.max()) if len(ys_all) else int(rh * 0.90)
+            body_h = max(24, body_bot - body_top)
+
+            has_dark_group = False
+            hero_is_bright = False
+            lab_dist = np.zeros((rh, rw), dtype=np.float32)
+            eff_conf = small_conf
+            saree_rescue = np.zeros((rh, rw), dtype=bool)
+            xs_grid = np.arange(rw)[None, :]
+            ys_grid = np.arange(rh)[:, None]
+
+            if hero_lab_ref is not None:
+                lab_dist = np.linalg.norm(small_lab - hero_lab_ref[None, None, :], axis=2)
+                hero_is_bright = float(hero_lab_ref[0]) > 125.0
+                sb_b0 = small_bgr[:, :, 0].astype(np.int16)
+                sb_r0 = small_bgr[:, :, 2].astype(np.int16)
+                not_blue_wall = (small_lab[:, :, 2] >= 122.0) & ((sb_b0 - sb_r0) <= 10)
+                bright_center_saree = (
+                    hero_is_bright
+                    & not_blue_wall
+                    & (lab_dist < 42.0)
+                    & (small_lab[:, :, 0] > 152.0)
+                    & (ys_grid < int(rh * 0.84))
+                    & (np.abs(xs_grid - rw * 0.50) < rw * 0.32)
+                )
+                fg_plus_saree = np.where((small_conf > 0.48) | bright_center_saree, 1.0, 0.0).astype(np.float32)
+                hero_sim = np.maximum(np.exp(-0.5 * (lab_dist / 48.0) ** 2), is_skin.astype(np.float32) * 0.88) * fg_plus_saree
+                col_h = fg_plus_saree.mean(axis=0)
+                col_smooth = np.convolve(col_h, np.ones(7, dtype=np.float32) / 7.0, mode="same")
+                col_hero = np.convolve(hero_sim.mean(axis=0), np.ones(7, dtype=np.float32) / 7.0, mode="same")
+
+                center_bias = np.exp(-0.5 * ((np.arange(rw) - rw * 0.50) / (rw * 0.22)) ** 2)
+                hero_score = (col_hero * 0.94 + col_smooth * 0.06) * center_bias
+                hero_x = int(np.argmax(hero_score))
+
+                # Rescue bright hero saree fabric connected to torso/blouse if MediaPipe confidence dropped on bright cloth
+                if hero_is_bright:
+                    cand_saree = (
+                        not_blue_wall
+                        & (lab_dist < 40.0)
+                        & (small_lab[:, :, 0] > 152.0)
+                        & (ys_grid < int(rh * 0.84))
+                        & (np.abs(xs_grid - hero_x) <= int(rw * 0.24))
+                    ) | (small_conf > 0.62)
+                    num_sr, lbl_sr, _, _ = cv2.connectedComponentsWithStats(cand_saree.astype(np.uint8))
+                    if num_sr > 1:
+                        x0s, x1s = max(0, hero_x - 14), min(rw, hero_x + 14)
+                        best_sr = 1 + max(
+                            range(num_sr - 1),
+                            key=lambda i: int(((lbl_sr[:, x0s:x1s] == (i + 1)) & (small_lab[:, x0s:x1s, 0] > 140.0)).sum()),
+                        )
+                        saree_rescue = (
+                            (lbl_sr == best_sr)
+                            & not_blue_wall
+                            & (lab_dist < 42.0)
+                            & (small_lab[:, :, 0] > 146.0)
+                            & (np.abs(xs_grid - hero_x) <= int(rw * 0.26))
+                        )
+                        eff_conf = np.where(saree_rescue, np.maximum(small_conf, 0.88), small_conf)
+
+                # Measure flanking dark clothes OUTSIDE center head/hair column so solo long-haired profiles stay intact
+                fg_total = max(1, int((eff_conf > 0.45).sum()))
+                flank_dark = int(
+                    ((small_lab[:, :, 0] < 105.0) & (~is_skin) & (eff_conf > 0.45) & (np.abs(xs_grid - hero_x) > int(rw * 0.15))).sum()
+                )
+                has_dark_group = hero_is_bright and (flank_dark / float(fg_total) > 0.22)
+
+            near_cols = eff_conf[:, max(0, hero_x - 18) : min(rw, hero_x + 18)] > 0.52
+            ys_hero = np.where(near_cols)[0]
+            if len(ys_hero) > 10:
+                body_top = int(ys_hero.min())
+                body_bot = int(ys_hero.max())
+                body_h = max(24, body_bot - body_top)
 
             gc_mask = np.full((rh, rw), cv2.GC_PR_BGD, dtype=np.uint8)
-            gc_mask[small_conf > 0.52] = cv2.GC_PR_FGD
-            gc_mask[:int(rh * 0.04), :] = cv2.GC_PR_BGD
-            gc_mask[deep_fgd > 0] = cv2.GC_FGD
-            gc_mask[small_conf < 0.16] = cv2.GC_BGD
+            gc_mask[eff_conf > 0.52] = cv2.GC_PR_FGD
+            gc_mask[: int(rh * 0.04), :] = cv2.GC_PR_BGD
 
-            # Seed upper-frame same-hue background shadow pixels (e.g. dark green leaves above dark hair) as BGD prior
-            bg_pts = small_conf < 0.16
+            # Estimate frame background LAB across full frame (catches illuminated blue studio gaps trapped under raised arms too)
+            bg_pts = eff_conf < 0.16
+            is_bg_like = np.zeros((rh, rw), dtype=bool)
+            bg_med: Optional[np.ndarray] = None
+            is_blue_studio = np.zeros((rh, rw), dtype=bool)
             if int(bg_pts.sum()) > 40:
-                small_lab = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
                 bg_med = np.median(small_lab[bg_pts], axis=0)
+                dist_bg = np.linalg.norm(small_lab - bg_med[None, None, :], axis=2)
+                blue_room = bool(bg_med[2] < 123.0)
+                if blue_room:
+                    sb_b = small_bgr[:, :, 0].astype(np.int16)
+                    sb_r = small_bgr[:, :, 2].astype(np.int16)
+                    is_blue_studio = (small_lab[:, :, 2] < 123.0) & (small_lab[:, :, 0] < 210.0) & ((sb_b - sb_r) > 12) & (~saree_rescue)
+                is_bg_like = (dist_bg < 26.0) | is_blue_studio
+
+            # Track head center narrowly around white-saree hero_x so adjacent dancers never pull head_center_x off-center
+            head_center_x = hero_x
+            top_band_cols = eff_conf[body_top : min(rh, body_top + max(18, int(body_h * 0.28))), :] > 0.52
+            if int(top_band_cols.sum()) > 15:
+                xs_tb = np.where(top_band_cols)[1]
+                in_c = xs_tb[np.abs(xs_tb - hero_x) <= int(rw * 0.12)]
+                if len(in_c) > 10:
+                    head_center_x = int(round(np.median(in_c)))
+
+            # Detect off-center secondary faces across frontal + alt2 + left/right profile cascades at ~420px width
+            backup_faces = np.zeros((rh, rw), dtype=bool)
+            hero_head_dome = np.zeros((rh, rw), dtype=bool)
+            hero_face_box_rw: Optional[Tuple[int, int, int, int]] = None
+            if hero_lab_ref is not None and self.face_cascade is not None and not self.face_cascade.empty():
+                mw = max(rw, min(420, w_m))
+                mh = max(rh, int(round(h_m * (mw / float(max(1, w_m))))))
+                hi_bgr = cv2.resize(cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR), (mw, mh), interpolation=cv2.INTER_AREA)
+                hi_gray = cv2.cvtColor(hi_bgr, cv2.COLOR_BGR2GRAY)
+                hi_lab = cv2.cvtColor(hi_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+                cand_boxes: List[Tuple[int, int, int, int]] = []
+                det = self.face_cascade.detectMultiScale(hi_gray, scaleFactor=1.06, minNeighbors=4, minSize=(10, 10))
+                if len(det):
+                    cand_boxes.extend((int(fx), int(fy), int(fw), int(fh)) for (fx, fy, fw, fh) in det)
+                if _FACE_ALT2 is not None and not _FACE_ALT2.empty():
+                    det_a = _FACE_ALT2.detectMultiScale(hi_gray, scaleFactor=1.08, minNeighbors=4, minSize=(12, 12))
+                    if len(det_a):
+                        cand_boxes.extend((int(fx), int(fy), int(fw), int(fh)) for (fx, fy, fw, fh) in det_a)
+
+                hx_mw = head_center_x * (mw / float(rw))
+                y_waist_mw = (body_top + body_h * 0.58) * (mh / float(rh))
+                # Identify primary hero face closest to head_center_x in upper body
+                hero_cand = [
+                    (fx, fy, fw, fh)
+                    for (fx, fy, fw, fh) in cand_boxes
+                    if (fy + fh * 0.5) < (body_top + body_h * 0.45) * (mh / float(rh))
+                    and float(((hi_lab[max(0, fy):min(mh, fy+fh), max(0, fx):min(mw, fx+fw), 1] > 129.0)).mean()) >= 0.22
+                ]
+                if hero_cand:
+                    hfx, hfy, hfw, hfh = min(hero_cand, key=lambda b: abs((b[0] + b[2] * 0.5) - hx_mw))
+                    if abs((hfx + hfw * 0.5) - hx_mw) <= mw * 0.20:
+                        head_center_x = int(round((hfx + hfw * 0.5) * rw / float(mw)))
+                        hx_mw = head_center_x * (mw / float(rw))
+                        hero_face_box_rw = (
+                            int(round(hfx * rw / float(mw))),
+                            int(round(hfy * rh / float(mh))),
+                            max(8, int(round(hfw * rw / float(mw)))),
+                            max(8, int(round(hfh * rh / float(mh)))),
+                        )
+                        dx0 = max(0, int((hfx - hfw * 0.22) * rw / float(mw)))
+                        dx1 = min(rw, int((hfx + hfw * 1.22) * rw / float(mw)))
+                        dy0 = max(0, int((hfy - hfh * 0.42) * rh / float(mh)))
+                        dy1 = min(rh, int((hfy + hfh * 0.92) * rh / float(mh)))
+                        hero_head_dome[dy0:dy1, dx0:dx1] = True
+
+                # Only flag off-center secondary faces that have genuine dark hair + skin and ZERO bright hero saree overlap!
+                bf_u8 = np.zeros((rh, rw), dtype=np.uint8)
+                for (fx, fy, fw, fh) in cand_boxes:
+                    fcx = fx + fw * 0.5
+                    fcy = fy + fh * 0.5
+                    min_sep = max(30.0, fw * 1.10)
+                    if abs(fcx - hx_mw) > min_sep and fcy < y_waist_mw:
+                        patch_lab = hi_lab[max(0, fy) : min(mh, fy + fh), max(0, fx) : min(mw, fx + fw)]
+                        if not patch_lab.size:
+                            continue
+                        skin_frac = float(((patch_lab[:, :, 1] > 130.0) & (patch_lab[:, :, 0] > 64.0)).mean())
+                        saree_overlap = float((np.linalg.norm(patch_lab - hero_lab_ref[None, None, :], axis=2) < 38.0).mean())
+                        if skin_frac >= 0.22 and saree_overlap < 0.12:
+                            cx_rw = int(round(fcx * rw / float(mw)))
+                            cy_rw = int(round((fy + fh * 0.60) * rh / float(mh)))
+                            rx_rw = max(6, int(round(fw * 0.72 * rw / float(mw))))
+                            ry_rw = max(8, int(round(fh * 0.95 * rh / float(mh))))
+                            cv2.ellipse(bf_u8, (cx_rw, cy_rw), (rx_rw, ry_rw), 0, 0, 360, 255, -1)
+                backup_faces = bf_u8 > 127
+
+            # Never erase spotlight rim-lit black hair inside the hero's own head dome as blue studio wall!
+            is_blue_studio[hero_head_dome] = False
+
+            deep_fgd = np.zeros((rh, rw), dtype=np.uint8)
+            substantial_backup = np.zeros((rh, rw), dtype=bool)
+            edge_dark_backup = np.zeros((rh, rw), dtype=bool)
+
+            if has_dark_group:
+                # Wide/medium shot with bright hero vs dark-clad backup dancers: use head_center_x for hair_zone (never slices tilted C114!)
+                head_y_max = body_top + int(body_h * 0.30)
+                hair_zone = (np.abs(xs_grid - head_center_x) <= int(rw * 0.195)) & (ys_grid >= max(0, body_top - 4)) & (ys_grid <= head_y_max)
+
+                dark_backup = ((small_lab[:, :, 0] < 112.0) & (~is_skin) & (~hair_zone) & (eff_conf > 0.25)) | (is_bg_like & (~hair_zone))
+                bright_core = ((small_lab[:, :, 0] > 128.0) & (eff_conf > 0.50)).astype(np.uint8) * 255
+                bright_hull = cv2.morphologyEx(bright_core, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) > 0
+                num_db, lbl_db, stats_db, _ = cv2.connectedComponentsWithStats((dark_backup & (~bright_hull)).astype(np.uint8))
+                for did in range(1, num_db):
+                    if int(stats_db[did, cv2.CC_STAT_AREA]) >= 24:
+                        substantial_backup[lbl_db == did] = True
+
+                # Seed ALL bright-saree + center-skin parts overlapping hero column so waistbands/arms never split head from skirt
+                hero_bright_px = (
+                    ((lab_dist < 48.0) & (small_lab[:, :, 0] > 116.0) & (eff_conf > 0.60))
+                    | saree_rescue
+                    | (is_skin & (np.abs(xs_grid - hero_x) <= int(rw * 0.16)) & (eff_conf > 0.55))
+                )
+                num_hb, lbl_hb, stats_hb, _ = cv2.connectedComponentsWithStats(hero_bright_px.astype(np.uint8))
+                hero_fg_core = np.zeros((rh, rw), dtype=np.uint8)
+                x0h, x1h = max(0, hero_x - 16), min(rw, hero_x + 16)
+                for hid in range(1, num_hb):
+                    in_band = int((lbl_hb[:, x0h:x1h] == hid).sum())
+                    if in_band >= 12 and int(stats_hb[hid, cv2.CC_STAT_AREA]) >= 24:
+                        hero_fg_core[lbl_hb == hid] = 255
+                hero_fg_erode = cv2.erode(hero_fg_core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+                head_save = (eff_conf > 0.68) & hair_zone & (~is_bg_like)
+                head_core = cv2.erode((head_save.astype(np.uint8)) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+                hero_reach = cv2.dilate(
+                    cv2.bitwise_or(hero_fg_core, (head_save.astype(np.uint8)) * 255),
+                    cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)),
+                ) > 0
+                backup_skin = is_skin & (~hero_reach)
+                far_backup = substantial_backup | backup_faces | backup_skin
+
+                dark_erode = cv2.erode(substantial_backup.astype(np.uint8) * 255, np.ones((3, 3), np.uint8)) > 0
+                gc_mask[far_backup] = cv2.GC_PR_BGD
+                gc_mask[dark_erode | backup_faces] = cv2.GC_BGD
+                gc_mask[hero_fg_erode > 0] = cv2.GC_FGD
+                gc_mask[head_core > 0] = cv2.GC_FGD
+                gc_mask[eff_conf < 0.16] = cv2.GC_BGD
+            else:
+                # Deep eroded interior core (>0.90) is definite FGD; keep top 3% rim probable & lock centered head against spotlight bites!
+                deep_fgd = cv2.erode(((eff_conf > 0.90).astype(np.uint8)) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)))
+                deep_fgd[: int(rh * 0.03), :] = 0
+                deep_fgd[:, : int(rw * 0.04)] = 0
+                deep_fgd[:, -int(rw * 0.04) :] = 0
+                center_head_lock = (
+                    (
+                        (eff_conf > 0.85)
+                        & (np.abs(xs_grid - head_center_x) <= int(rw * 0.17))
+                        & (ys_grid >= max(2, body_top))
+                        & (ys_grid <= body_top + int(body_h * 0.28))
+                    )
+                    | (hero_head_dome & (eff_conf > 0.55))
+                ) & (~is_blue_studio) & (~backup_faces)
+                deep_fgd[center_head_lock] = 255
+
+                if hero_is_bright:
+                    # In close-ups, dark cool navy backup torsos below shoulder line near outer edges stay separable
+                    below_shoulder = ys_grid > (body_top + int(body_h * 0.34))
+                    far_edge = np.abs(xs_grid - hero_x) > int(rw * 0.25)
+                    cool_dark = (small_lab[:, :, 0] < 84.0) & (small_lab[:, :, 2] <= 128.0) & (small_lab[:, :, 1] <= 133.0)
+                    edge_dark_backup = cool_dark & below_shoulder & far_edge & (~is_skin) & (eff_conf > 0.30)
+                    if hero_face_box_rw is not None and hero_face_box_rw[2] >= int(rw * 0.14):
+                        hfx_r, hfy_r, hfw_r, hfh_r = hero_face_box_rw
+                        # Seed far-corner faces (`outside 1.65x hero_face_w`, strictly near outer frame margins!) as PR_BGD only
+                        far_face_band = (
+                            (np.abs(xs_grid - head_center_x) > hfw_r * 1.65)
+                            & (np.abs(xs_grid - rw * 0.50) > rw * 0.34)
+                            & (ys_grid >= max(0, hfy_r - int(hfh_r * 0.25)))
+                            & (ys_grid <= hfy_r + int(hfh_r * 1.25))
+                            & (lab_dist > 36.0)
+                        )
+                        edge_dark_backup = edge_dark_backup | (far_face_band & (small_lab[:, :, 0] < 190.0) & (eff_conf > 0.30))
+                    if int(edge_dark_backup.sum()) > 100 or bool(backup_faces.any()):
+                        deep_fgd[edge_dark_backup | backup_faces] = 0
+
+                gc_mask[is_bg_like & (deep_fgd == 0)] = cv2.GC_PR_BGD
+                if bool(edge_dark_backup.any()) or bool(backup_faces.any()):
+                    # Seed PR_BGD before GrabCut rather than stamping geometric rectangles!
+                    gc_mask[edge_dark_backup | backup_faces] = cv2.GC_PR_BGD
+                gc_mask[deep_fgd > 0] = cv2.GC_FGD
+                gc_mask[eff_conf < 0.16] = cv2.GC_BGD
+
+            # Seed upper-frame same-hue background shadow pixels (leaves above hair) without biting rim-lit hero skin/hair!
+            if bg_med is not None:
                 bg_chroma = bg_med[1:] - 128.0
                 bg_cnorm = float(np.linalg.norm(bg_chroma))
                 top_h = int(rh * 0.30)
+                top_lock = gc_mask[:top_h, :] == cv2.GC_FGD
                 if bg_cnorm > 5.0:
                     bg_dir = bg_chroma / bg_cnorm
                     proj = np.sum((small_lab[:top_h, :, 1:] - 128.0) * bg_dir[None, None, :], axis=2)
-                    same_tint_shadow = (proj > 3.2) & (deep_fgd[:top_h, :] == 0)
+                    same_tint_shadow = (proj > 3.5) & (~top_lock) & (~is_skin[:top_h, :])
                     gc_mask[:top_h, :][same_tint_shadow] = cv2.GC_PR_BGD
-                    strong_tint_edge = (proj > 5.2) & (small_conf[:top_h, :] < 0.96) & (deep_fgd[:top_h, :] == 0)
+                    strong_tint_edge = (proj > 5.6) & (eff_conf[:top_h, :] < 0.72) & (~top_lock) & (~is_skin[:top_h, :])
                     gc_mask[:top_h, :][strong_tint_edge] = cv2.GC_BGD
                 else:
                     dist_ab = np.linalg.norm(small_lab[:top_h, :, 1:] - bg_med[1:], axis=2)
                     dist_l = np.abs(small_lab[:top_h, :, 0] - bg_med[0])
-                    gc_mask[:top_h, :][(dist_ab < 12.0) & (dist_l < 45.0) & (deep_fgd[:top_h, :] == 0)] = cv2.GC_PR_BGD
+                    gc_mask[:top_h, :][(dist_ab < 12.0) & (dist_l < 45.0) & (~top_lock)] = cv2.GC_PR_BGD
 
             used_grabcut = False
             if int((gc_mask == cv2.GC_FGD).sum()) >= 30 and int((gc_mask == cv2.GC_BGD).sum()) >= 30:
@@ -126,13 +399,35 @@ class SubjectIsolator:
                 try:
                     cv2.grabCut(small_bgr, gc_mask, None, bgd_m, fgd_m, 4, cv2.GC_INIT_WITH_MASK)
                     bin_gc = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-                    bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
-                    bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+                    if has_dark_group:
+                        bin_gc[substantial_backup | is_blue_studio] = 0
+                        bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+                    else:
+                        if bool(is_blue_studio.any()):
+                            bin_gc[is_blue_studio] = 0
+                        bin_gc = cv2.morphologyEx(bin_gc, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
                     num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(bin_gc)
                     if num_c > 1:
-                        main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
-                        if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) >= int(rw * rh * 0.05):
+                        if hero_lab_ref is not None:
+                            x_lo, x_hi = max(0, hero_x - 16), min(rw, hero_x + 16)
+                            main_lbl = 1 + max(
+                                range(num_c - 1),
+                                key=lambda i: int((lbl_c[:, x_lo:x_hi] == (i + 1)).sum()) * 10 + int(stats_c[i + 1, cv2.CC_STAT_AREA]),
+                            )
+                        else:
+                            main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
+                        if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) >= int(rw * rh * 0.018):
                             clean_s = ((lbl_c == main_lbl).astype(np.uint8)) * 255
+                            if has_dark_group and num_c > 2:
+                                # Only reattach disconnected hero upper head/arm fragments on narrow torso centerline (±8% rw)
+                                x_c0, x_c1 = max(0, hero_x - int(rw * 0.08)), min(rw, hero_x + int(rw * 0.08))
+                                for i in range(1, num_c):
+                                    if i != main_lbl and int(stats_c[i, cv2.CC_STAT_AREA]) >= 22:
+                                        if int((lbl_c[:body_bot, x_c0:x_c1] == i).sum()) >= 16:
+                                            clean_s[lbl_c == i] = 255
+                            clean_s = cv2.morphologyEx(clean_s, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+                            if bool(is_blue_studio.any()):
+                                clean_s[is_blue_studio] = 0
                             cleaned = cv2.resize(clean_s, (w_m, h_m), interpolation=cv2.INTER_LINEAR)
                             cleaned = ((cleaned > 127).astype(np.uint8)) * 255
                             used_grabcut = True
@@ -149,7 +444,7 @@ class SubjectIsolator:
                 if num_c <= 1:
                     return None
                 main_lbl = 1 + max(range(num_c - 1), key=lambda i: int(stats_c[i + 1, cv2.CC_STAT_AREA]))
-                if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) < int(mask.size * 0.055):
+                if int(stats_c[main_lbl, cv2.CC_STAT_AREA]) < int(mask.size * 0.018):
                     return None
                 main_core = ((lbl_c == main_lbl).astype(np.uint8)) * 255
                 near_core = cv2.dilate(main_core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
@@ -163,21 +458,78 @@ class SubjectIsolator:
                 cleaned = ((lbl_c2 == main_lbl2).astype(np.uint8)) * 255
 
             total_px = float(h_m * w_m)
-            # Fill interior dress/body pinholes (< 2.0% of frame) while leaving large arm-to-waist background gaps open
             contours, hierarchy = cv2.findContours(cleaned, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
             if hierarchy is not None and len(hierarchy) > 0:
                 h_arr = hierarchy[0]
                 for c_idx, cnt in enumerate(contours):
-                    if h_arr[c_idx][3] != -1 and cv2.contourArea(cnt) < total_px * 0.020:
+                    if h_arr[c_idx][3] != -1 and cv2.contourArea(cnt) < total_px * 0.0022:
                         cv2.drawContours(cleaned, [cnt], -1, 255, thickness=-1)
 
             fg_frac = float((cleaned > 0).mean())
-            if fg_frac < 0.055 or fg_frac > 0.94:
+            if fg_frac < 0.018 or fg_frac > 0.94:
                 return None
+
+            # Protect upper-head hair crown (`conf > 0.50` around head_center_x) & close spotlight glare notches cleanly
+            if hero_lab_ref is not None or float(mask[: int(h_m * 0.35), :].max()) > 0.62:
+                ys_fg = np.where(cleaned > 0)[0]
+                h_top = int(ys_fg.min()) if len(ys_fg) else int(h_m * 0.12)
+                head_y_max = min(int(h_m * 0.45), int(h_top + max(int(h_m * 0.24), int((ys_fg.max() - h_top) * 0.34)))) if len(ys_fg) else int(h_m * 0.40)
+                hx_full = int(round(head_center_x * (w_m / float(rw))))
+                xs_f = np.arange(w_m)[None, :]
+                ys_f = np.arange(h_m)[:, None]
+                half_hw = int(w_m * (0.105 if has_dark_group else 0.165))
+                if hero_face_box_rw is not None:
+                    half_hw = max(half_hw, int(round(hero_face_box_rw[2] * 0.82 * (w_m / float(rw)))))
+                near_head = (np.abs(xs_f - hx_full) <= half_hw) & (ys_f <= head_y_max)
+                r_f, g_f, b_f = rgb_arr[:, :, 0].astype(np.int16), rgb_arr[:, :, 1].astype(np.int16), rgb_arr[:, :, 2].astype(np.int16)
+                not_blue_or_green_bg = ((g_f - r_f) < 8) & ((b_f - r_f) < 12)
+                # Never re-add pruned backup faces/blue walls back during hair-crown restoration!
+                suppress_full = (
+                    cv2.resize((backup_faces | is_blue_studio).astype(np.uint8) * 255, (w_m, h_m), interpolation=cv2.INTER_NEAREST) > 127
+                ) if hero_lab_ref is not None else np.zeros((h_m, w_m), dtype=bool)
+                hair_save = (mask > 0.56) & near_head & not_blue_or_green_bg & (~suppress_full)
+                cand = np.where((cleaned > 0) | hair_save, 255, 0).astype(np.uint8)
+                if bool(suppress_full.any()):
+                    cand[suppress_full] = 0
+                hb_y0, hb_y1 = max(0, h_top - 10), min(h_m, h_top + max(65, int((ys_fg.max() - h_top) * 0.26)) if len(ys_fg) else head_y_max)
+                hb_x0, hb_x1 = max(0, hx_full - half_hw), min(w_m, hx_full + half_hw)
+                if hb_y1 > hb_y0 and hb_x1 > hb_x0:
+                    cand[hb_y0:hb_y1, hb_x0:hb_x1] = cv2.morphologyEx(
+                        cand[hb_y0:hb_y1, hb_x0:hb_x1],
+                        cv2.MORPH_CLOSE,
+                        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)),
+                    )
+                num_hs, lbl_hs, stats_hs, _ = cv2.connectedComponentsWithStats(cand)
+                if num_hs > 1:
+                    ml_hs = 1 + max(range(num_hs - 1), key=lambda i: int(stats_hs[i + 1, cv2.CC_STAT_AREA]))
+                    cleaned = ((lbl_hs == ml_hs).astype(np.uint8)) * 255
+
             soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (9, 9), 1.8)
             return np.clip(soft, 0.0, 1.0)
         except Exception:
             return None
+
+    def get_mask(self, rgb_arr: np.ndarray) -> Optional[np.ndarray]:
+        return self.refine_mask(rgb_arr, self.get_raw_conf(rgb_arr), hero_lab_ref=None)
+
+
+def _compute_hero_lab_ref(
+    frames: List[np.ndarray],
+    confs: List[Optional[np.ndarray]],
+) -> Optional[np.ndarray]:
+    """Learns the median Lab color signature of the centered lead subject across video frames."""
+    hero_labs = []
+    for rgb, conf in zip(frames, confs):
+        if conf is None:
+            continue
+        _, w, _ = rgb.shape
+        c_mid = conf[:, int(w * 0.40) : int(w * 0.60)] > 0.65
+        if int(c_mid.sum()) > 180:
+            lab = cv2.cvtColor(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
+            hero_labs.append(np.median(lab[:, int(w * 0.40) : int(w * 0.60)][c_mid], axis=0))
+    if len(hero_labs) < 2:
+        return None
+    return np.median(np.array(hero_labs, dtype=np.float32), axis=0)
 
 
 def _smooth_video_masks(masks: List[Optional[np.ndarray]]) -> List[Optional[np.ndarray]]:
@@ -197,7 +549,7 @@ def _smooth_video_masks(masks: List[Optional[np.ndarray]]) -> List[Optional[np.n
                 nb = masks[j]
                 inter = float(((cur > 0.4) & (nb > 0.4)).sum())
                 union = float(((cur > 0.4) | (nb > 0.4)).sum())
-                if union > 10 and (inter / union) >= 0.58:
+                if union > 10 and (inter / union) >= 0.86:
                     acc = acc + nb * 0.13
                     w_sum += 0.13
         out[i] = np.clip(acc / w_sum, 0.0, 1.0)
@@ -313,7 +665,15 @@ def _extract_subject_alpha_for_cutout(
     """Builds clean [0..1] foreground mask for either raw video (MediaPipe) or white-paper illustration."""
     h, w, _ = rgb_arr.shape
     if fg_mask is not None and not is_clean_sheet:
-        return np.clip((fg_mask - 0.25) / 0.55, 0.0, 1.0)
+        # Keep ONLY single largest connected foreground body so floating islands from temporal blend never appear (`Card 48/76`)
+        fg_a = np.clip((fg_mask - 0.25) / 0.55, 0.0, 1.0)
+        fg_bin_a = ((fg_a > 0.18).astype(np.uint8)) * 255
+        na, la, sa, _ = cv2.connectedComponentsWithStats(fg_bin_a)
+        if na > 2:
+            ml_a = 1 + max(range(na - 1), key=lambda i: int(sa[i + 1, cv2.CC_STAT_AREA]))
+            keep_dil = cv2.dilate(((la == ml_a).astype(np.uint8)) * 255, np.ones((7, 7), np.uint8)) > 0
+            fg_a = np.where(keep_dil, fg_a, 0.0)
+        return fg_a
     # Clean white paper sheet: isolate drawn subject via non-white ink/color pixels + close gaps
     min_ch = rgb_arr.min(axis=2)
     fg = ((min_ch < 236).astype(np.uint8)) * 255
@@ -404,55 +764,160 @@ def _stylize_to_card_art(
     paper_arr = np.full((h, w, 3), np.array(paper_rgb, dtype=np.float32), dtype=np.float32)
 
     if art_style == "pencil_ink":
-        rng_i = np.random.default_rng(7)
-        tooth_i = rng_i.uniform(0.88, 1.08, size=(h, w)).astype(np.float32)
-        tone = np.clip((140.0 - g_fine) / 140.0, 0.0, 0.45) * tooth_i
+        # Authentic 2B/4B Graphite Portrait Sketch: keeps rich dark hair strokes + facial shading + crisp pleats (zero bald bleach!)
+        l_src = (
+            np.clip(l_eq.astype(np.float32) * 0.35 + l_ch.astype(np.float32) * 0.65, 0, 255).astype(np.uint8)
+            if (not is_clean_sheet and float(l_ch.mean()) >= 75.0)
+            else (l_blend if not is_clean_sheet else raw_gray)
+        )
+        sm_p = cv2.bilateralFilter(l_src, d=7, sigmaColor=36, sigmaSpace=36)
+        sm_pf = sm_p.astype(np.float32)
+
+        inv_blur = cv2.GaussianBlur(255.0 - sm_pf, (25, 25), 0)
+        dodge = np.clip(cv2.divide(sm_pf, np.maximum(1.0, 255.0 - inv_blur), scale=242.0), 0, 255) / 255.0
+        # Blend real dark graphite tone in dark regions (sm_pf < 105) so black hair never bleaches bald white!
+        dark_weight = np.clip((105.0 - sm_pf) / 75.0, 0.0, 1.0)
+        raw_dark_tone = np.clip(sm_pf / 145.0, 0.14, 0.85)
+        base_val = dodge * (1.0 - dark_weight * 0.72) + raw_dark_tone * (dark_weight * 0.72)
+
+        gp1 = cv2.GaussianBlur(sm_pf, (3, 3), 0.60)
+        gp2 = cv2.GaussianBlur(sm_pf, (7, 7), 1.50)
+        gp3 = cv2.GaussianBlur(sm_pf, (13, 13), 3.00)
+        edge_fine = np.clip((gp2 - gp1 - 0.9) / 5.5, 0.0, 1.0)
+        edge_bold = np.clip((gp3 - gp1 - 3.0) / 11.0, 0.0, 1.0)
+
+        rng_i = np.random.default_rng(19)
+        n_grid = rng_i.normal(1.0, 0.18, size=(h, w)).astype(np.float32)
+        k_stroke = np.eye(7, dtype=np.float32) / 7.0
+        pencil_stroke = np.clip(cv2.filter2D(n_grid, -1, k_stroke), 0.72, 1.18)
+        mid_shade = np.clip((195.0 - sm_pf) / 195.0, 0.0, 0.48) * (1.15 - pencil_stroke * 0.35)
+
+        ink_val = np.clip(base_val * (1.0 - mid_shade * 0.42) - edge_fine * 0.48 - edge_bold * 0.38, 0.08, 1.0)
+        ink_col = np.array([28.0, 28.0, 32.0], dtype=np.float32)
+        out = ink_col[None, None, :] * (1.0 - ink_val[:, :, None]) + paper_arr * ink_val[:, :, None]
         if fg_mask is not None and not is_clean_sheet:
-            tone = tone * np.clip((fg_mask - 0.18) / 0.55, 0.0, 1.0)
-        ink_col = np.array([24.0, 22.0, 24.0], dtype=np.float32)
-        out = paper_arr * (1.0 - tone[:, :, None] * 0.52) + ink_col * (tone[:, :, None] * 0.52)
-        out = out * (1.0 - line_dark[:, :, None] * 0.90) + ink_col * (line_dark[:, :, None] * 0.90)
+            fg_b = np.clip((fg_mask - 0.18) / 0.52, 0.0, 1.0)[:, :, None]
+            out = paper_arr * (1.0 - fg_b) + out * fg_b
         return np.clip(out, 0, 255).astype(np.uint8)
 
     if art_style == "color_pencil":
-        # Clean organic cotton-paper tooth shading (ZERO sine-wave grids & ZERO speckled fabric dots!)
-        rng_p = np.random.default_rng(13)
-        fine_paper = rng_p.uniform(0.95, 1.03, size=(h, w, 1)).astype(np.float32)
-
-        pil = Image.fromarray(smooth_rgb, mode="RGB")
-        pil = ImageEnhance.Color(pil).enhance(1.34)
-        pil = ImageEnhance.Brightness(pil).enhance(1.08 if is_clean_sheet else 1.11)
-        col_f = np.asarray(pil, dtype=np.float32)
-        col_shaded = np.clip(col_f * fine_paper, 0, 255)
-        if fg_mask is not None and not is_clean_sheet:
-            fg_blend = np.clip((fg_mask - 0.20) / 0.50, 0.0, 1.0)[:, :, None]
-            sketched_col = paper_arr * (1.0 - fg_blend) + col_shaded * fg_blend
-        elif is_clean_sheet:
+        # Rich Color Pencil (Image 2 style): deep dark hair contrast + warm skin/gold depth + 45deg pencil grain & unbroken outer rim
+        if is_clean_sheet:
+            pil = Image.fromarray(smooth_rgb, mode="RGB")
+            pil = ImageEnhance.Color(pil).enhance(1.30)
+            pil = ImageEnhance.Brightness(pil).enhance(1.06)
+            col_shaded = np.asarray(pil, dtype=np.float32)
             non_white = np.clip((246.0 - rgb_arr.min(axis=2).astype(np.float32)) / 20.0, 0.0, 1.0)[:, :, None]
             sketched_col = paper_arr * (1.0 - non_white) + col_shaded * non_white
-        else:
-            sketched_col = col_shaded
-        ink_col = np.array([36.0, 32.0, 34.0], dtype=np.float32)
-        ink_strength = 0.72 if not draw_silhouette_rim else 0.84
-        out = sketched_col * (1.0 - line_dark[:, :, None] * ink_strength) + ink_col * (line_dark[:, :, None] * ink_strength)
-        return np.clip(out, 0, 255).astype(np.uint8)
+            ink_col = np.array([32.0, 26.0, 24.0], dtype=np.float32)
+            out = sketched_col * (1.0 - line_dark[:, :, None] * 0.78) + ink_col * (line_dark[:, :, None] * 0.78)
+            return np.clip(out, 0, 255).astype(np.uint8)
 
-    # Flat Comic Markers (FASTOCTREE keeps rich blue/gold/skin chroma cleanly)
-    small_rgb = Image.fromarray(smooth_rgb, mode="RGB").resize(
-        (max(64, w // 2), max(64, h // 2)), Image.Resampling.BILINEAR
+        lab0 = cv2.cvtColor(bgr0, cv2.COLOR_BGR2LAB).astype(np.float32)
+        l_f, a_f, b_f = lab0[:, :, 0], lab0[:, :, 1], lab0[:, :, 2]
+        l_scurve = np.clip(np.power(l_f / 255.0, 0.86) * 255.0, 12.0, 248.0)
+        a_warm = np.clip(128.0 + (a_f - 128.0) * 1.26 + 1.6, 20.0, 235.0)
+        b_warm = np.clip(128.0 + (b_f - 128.0) * 1.30 + 3.0, 20.0, 235.0)
+        warm_bgr = cv2.cvtColor(np.stack([l_scurve, a_warm, b_warm], axis=2).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+        sm_cp = cv2.bilateralFilter(warm_bgr, d=9, sigmaColor=54, sigmaSpace=54)
+        sm_cp = cv2.bilateralFilter(sm_cp, d=7, sigmaColor=44, sigmaSpace=44)
+        crisp_rgb = cv2.cvtColor(sm_cp, cv2.COLOR_BGR2RGB).astype(np.float32)
+
+        rng_cp = np.random.default_rng(71)
+        n1 = rng_cp.normal(1.0, 0.22, size=(h, w)).astype(np.float32)
+        k45 = np.eye(9, dtype=np.float32) / 9.0
+        k30 = np.fliplr(np.eye(7, dtype=np.float32)) / 7.0
+        grain = np.clip(cv2.filter2D(n1, -1, k45) * 0.65 + cv2.filter2D(n1, -1, k30) * 0.35, 0.74, 1.20)
+        mid_w = np.clip(1.0 - np.abs(l_scurve - 135.0) / 120.0, 0.22, 1.0)
+        shaded = np.clip(crisp_rgb * (1.0 - (1.0 - grain[:, :, None]) * 0.26 * mid_w[:, :, None]), 0, 255)
+
+        rim_canvas = np.zeros((h, w), dtype=np.uint8)
+        if fg_mask is not None:
+            fg_u8 = (fg_mask > 0.44).astype(np.uint8) * 255
+            cnts, _ = cv2.findContours(fg_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cnts and draw_silhouette_rim:
+                cv2.drawContours(rim_canvas, [max(cnts, key=cv2.contourArea)], -1, 255, thickness=max(2, int(round(w * 0.0028))), lineType=cv2.LINE_AA)
+        # Add clean long pencil sketch lines (brows, lashes, pleats, saree borders — filtered >= 42px so zero noise!)
+        cp_canny = cv2.Canny(cv2.GaussianBlur(cv2.cvtColor(sm_cp, cv2.COLOR_BGR2GRAY), (3, 3), 0.7), 48, 125)
+        ncp, lcp, scp, _ = cv2.connectedComponentsWithStats(cp_canny)
+        for cid_p in range(1, ncp):
+            if int(scp[cid_p, cv2.CC_STAT_AREA]) >= 42 or max(int(scp[cid_p, cv2.CC_STAT_WIDTH]), int(scp[cid_p, cv2.CC_STAT_HEIGHT])) >= 20:
+                rim_canvas[lcp == cid_p] = 255
+        if fg_mask is not None:
+            rim_canvas = cv2.bitwise_and(rim_canvas, cv2.dilate((fg_mask > 0.38).astype(np.uint8), np.ones((5, 5), np.uint8)) * 255)
+        line_alpha = cv2.GaussianBlur(rim_canvas.astype(np.float32) / 255.0, (3, 3), 0.5) * 0.68
+        ink_col = np.array([32.0, 26.0, 24.0], dtype=np.float32)
+        lined = shaded * (1.0 - line_alpha[:, :, None]) + ink_col * line_alpha[:, :, None]
+        if fg_mask is not None:
+            fg_blend = np.clip((fg_mask - 0.18) / 0.50, 0.0, 1.0)[:, :, None]
+            lined = paper_arr * (1.0 - fg_blend) + lined * fg_blend
+        return np.clip(lined, 0, 255).astype(np.uint8)
+
+    # Bold Cartoon / Doodle (`flat_comic`, smooth solid cel fills without grey blotches + crisp unbroken black marker ink):
+    ms = cv2.pyrMeanShiftFiltering(bgr_lit, sp=18, sr=36)
+    ms = cv2.bilateralFilter(ms, d=9, sigmaColor=55, sigmaSpace=55)
+    hsv_c = cv2.cvtColor(ms, cv2.COLOR_BGR2HSV).astype(np.float32)
+    hsv_c[:, :, 1] = np.clip(hsv_c[:, :, 1] * 1.44, 0, 255)
+    hsv_c[:, :, 2] = np.clip(hsv_c[:, :, 2] * 1.12 + 12.0, 0, 255)
+    cel_bgr = cv2.cvtColor(hsv_c.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    # Snap deepest black hair/shadows cleanly to rich ink black (`L* < 46 -> [22, 20, 24]`) while keeping sarees smooth cream
+    cel_lab = cv2.cvtColor(cel_bgr, cv2.COLOR_BGR2LAB)
+    deep_hair = cel_lab[:, :, 0] < 46
+    cel_bgr[deep_hair] = np.array([24, 20, 22], dtype=np.uint8)
+    col_f = cv2.cvtColor(cel_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+
+    line_canvas = np.zeros((h, w), dtype=np.uint8)
+    if fg_mask is not None and not is_clean_sheet:
+        fg_u8 = (fg_mask > 0.42).astype(np.uint8) * 255
+        outer_cnts, _ = cv2.findContours(fg_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if outer_cnts:
+            cv2.drawContours(line_canvas, [max(outer_cnts, key=cv2.contourArea)], -1, 255, thickness=max(3, int(round(w * 0.0042))), lineType=cv2.LINE_AA)
+
+    gray_sm = cv2.cvtColor(ms, cv2.COLOR_BGR2GRAY)
+    faces_c = (
+        _FACE_CASCADE.detectMultiScale(gray_sm, scaleFactor=1.1, minNeighbors=4, minSize=(int(w * 0.08), int(w * 0.08)))
+        if (_FACE_CASCADE is not None and not _FACE_CASCADE.empty())
+        else ()
     )
-    flat_pal = small_rgb.quantize(colors=24, method=Image.Quantize.FASTOCTREE).convert("RGB")
-    flat_pil = flat_pal.resize((w, h), Image.Resampling.NEAREST)
-    flat_pil = ImageEnhance.Color(flat_pil).enhance(1.38)
-    flat_pil = ImageEnhance.Brightness(flat_pil).enhance(1.10)
-    col_f = np.asarray(flat_pil, dtype=np.float32)
+    face_interior = np.zeros((h, w), dtype=bool)
+    for (fx, fy, fw, fh) in faces_c:
+        face_interior[fy + int(fh * 0.08) : fy + int(fh * 0.96), fx + int(fw * 0.12) : fx + int(fw * 0.88)] = True
+
+    canny_src = cv2.GaussianBlur(ms, (3, 3), 0.8)
+    canny_seam = cv2.Canny(canny_src, 82, 175)
+    canny_seam[face_interior] = 0
+    canny_seam = cv2.morphologyEx(canny_seam, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    ns, ls, ss, _ = cv2.connectedComponentsWithStats(canny_seam)
+    seam_kept = np.zeros_like(canny_seam)
+    for sid in range(1, ns):
+        if int(ss[sid, cv2.CC_STAT_AREA]) >= 64 or max(int(ss[sid, cv2.CC_STAT_WIDTH]), int(ss[sid, cv2.CC_STAT_HEIGHT])) >= 30:
+            seam_kept[ls == sid] = 255
+    seam_kept = cv2.dilate(seam_kept, np.ones((2, 2), np.uint8))
+    line_canvas = cv2.bitwise_or(line_canvas, seam_kept)
+
+    for (fx, fy, fw, fh) in faces_c:
+        ex0, ex1 = fx + int(fw * 0.18), fx + int(fw * 0.82)
+        ey0, ey1 = fy + int(fh * 0.24), fy + int(fh * 0.85)
+        roi = gray_sm[ey0:ey1, ex0:ex1]
+        if roi.size > 0:
+            dark_feat = (roi < np.percentile(roi, 16)).astype(np.uint8) * 255
+            dark_feat = cv2.morphologyEx(dark_feat, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            fcnts, _ = cv2.findContours(dark_feat, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for fc in fcnts:
+                if 18 <= cv2.contourArea(fc) <= fw * fh * 0.16:
+                    fc_shift = fc + np.array([[[ex0, ey0]]])
+                    cv2.drawContours(line_canvas, [fc_shift], -1, 255, thickness=-1, lineType=cv2.LINE_AA)
 
     if fg_mask is not None and not is_clean_sheet:
-        fg_hard = np.clip((fg_mask - 0.16) / 0.54, 0.0, 1.0)
+        halo_c = cv2.dilate((fg_mask > 0.36).astype(np.uint8), np.ones((5, 5), np.uint8))
+        line_canvas = cv2.bitwise_and(line_canvas, halo_c * 255)
+        fg_hard = np.clip((fg_mask - 0.18) / 0.50, 0.0, 1.0)
         col_f = paper_arr * (1.0 - fg_hard[:, :, None]) + col_f * fg_hard[:, :, None]
 
-    ink_col = np.array([18.0, 16.0, 18.0], dtype=np.float32)
-    out = col_f * (1.0 - line_dark[:, :, None] * 0.92) + ink_col * (line_dark[:, :, None] * 0.92)
+    line_alpha = cv2.GaussianBlur(line_canvas.astype(np.float32) / 255.0, (3, 3), 0.5)
+    ink_col = np.array([20.0, 18.0, 20.0], dtype=np.float32)
+    out = col_f * (1.0 - line_alpha[:, :, None] * 0.92) + ink_col * (line_alpha[:, :, None] * 0.92)
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -541,27 +1006,27 @@ def _render_cutout_shelf_with_deck(
     for idx_s in range(fan_count - 1, 2, -1):
         c_i = idx_s % n
         depth_t = idx_s / float(fan_count)
-        scale_f = 0.74 - 0.14 * depth_t
+        scale_f = (0.56 - 0.10 * depth_t) if soften_for_dance else (0.70 - 0.14 * depth_t)
         pup_s = _build_cutout_puppet_rgba(
             cards_art[c_i],
             cards_alpha[c_i],
             idx_s + 1,
-            target_w=int(total_w * 0.60 * scale_f),
-            target_h=int(total_h * 0.62 * scale_f),
+            target_w=int(total_w * 0.56 * scale_f),
+            target_h=int(total_h * 0.58 * scale_f),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
         )
-        ang = math.sin(idx_s * 1.15) * (7.0 * depth_t)
+        ang = math.sin(idx_s * 1.15) * (6.0 * depth_t)
         rot_s = pup_s.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
         dx = int(math.sin(idx_s * 1.4) * (total_w * 0.08 * depth_t))
-        dy = -idx_s * 8 - 16
+        dy = -idx_s * 7 - 10
         rear_layer.alpha_composite(
             rot_s,
-            dest=((total_w - rot_s.width) // 2 + dx, shelf_y - rot_s.height + 24 + dy),
+            dest=((total_w - rot_s.width) // 2 + dx, shelf_y - rot_s.height + 30 + dy),
         )
     if soften_for_dance:
-        rear_layer = rear_layer.filter(ImageFilter.GaussianBlur(radius=4.5))
-        r_a = rear_layer.split()[-1].point(lambda p: int(p * 0.42))
+        rear_layer = rear_layer.filter(ImageFilter.GaussianBlur(radius=6.0))
+        r_a = rear_layer.split()[-1].point(lambda p: int(p * 0.28))
         rear_layer.putalpha(r_a)
     base_canvas.alpha_composite(rear_layer)
     return base_canvas.convert("RGB")
@@ -639,14 +1104,18 @@ def _compose_single_paper_card(
     font_num: ImageFont.ImageFont,
     seed: int,
     num_pos: str = "top_right",
+    center_short: bool = False,
 ) -> Image.Image:
     """Builds a physical paper card with exact color-matched cotton texture, zero seam, & crisp card number."""
     card = _render_card_template(card_w, card_h, BASE_PAPER_RGB, seed=seed)
     raw_pil = _crop_paper_art_margin(art_rgb)
     art_pil = ImageOps.contain(raw_pil, (card_w - 44, card_h - 86), method=Image.Resampling.LANCZOS)
     ax = (card_w - art_pil.width) // 2
-    # Anchor near bottom inner edge above small registration margin so dancer stands naturally tall on paper
-    ay = max(46, card_h - art_pil.height - 26)
+    if center_short and art_pil.height < int(card_h * 0.62):
+        ay = max(46, (card_h - art_pil.height) // 2 + 8)
+    else:
+        # Anchor near bottom inner edge above small registration margin so dancer stands naturally tall on paper
+        ay = max(46, card_h - art_pil.height - 26)
 
     # Smooth wide edge feather on top/sides so pasted region melts into cotton grain invisibly
     aw, ah = art_pil.size
@@ -733,10 +1202,11 @@ def _build_cutout_puppet_rgba(
     raw_h, raw_w, _ = art_rgb.shape
     mask_u8 = ((alpha_fg > 0.42).astype(np.uint8)) * 255
 
-    pad = max(18, int(min(raw_w, raw_h) * 0.04))
+    pad = max(8, int(min(raw_w, raw_h) * 0.015))
     padded_art = np.pad(art_rgb, ((pad, pad), (pad, pad), (0, 0)), mode="constant", constant_values=252)
     padded_mask = np.pad(mask_u8, ((pad, pad), (pad, pad)), mode="constant", constant_values=0)
-    paper_cut = cv2.dilate(padded_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
+    # Razor-tight 2-3px hand-cut white scissor rim hugging the actual costume outline (Kalyani Card #17 look!)
+    paper_cut = cv2.dilate(padded_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
 
     # If artwork came from height-normalized uniform grid cards, preserve exact vertical/baseline framing!
     if uniform_canvas:
@@ -1689,7 +2159,7 @@ def _stream_scatter_cards(
     for k in range(n_scatter):
         # Cycle through ALL available dance poses so neighboring cards always differ (zero stuck pose #1!)
         s_idx = (k + (k // max(1, n_cards))) % n_cards
-        card_s = _compose_single_paper_card(cards_art[s_idx], k, cw_s, ch_s, font_sm, seed=300 + k, num_pos="top_left")
+        card_s = _compose_single_paper_card(cards_art[s_idx], k, cw_s, ch_s, font_sm, seed=300 + k, num_pos="top_left", center_short=True)
         ang_s = float(rng_sc.uniform(-46.0, 46.0))
         if k >= n_scatter - 3:
             cx_s = sc_w // 2 + int(rng_sc.uniform(-55, 55))
@@ -2024,13 +2494,13 @@ def _stream_cutout_intro(
             a_full_pil = a_full_pil.crop((bx0, by0, bx1, by1))
     alpha_resized = a_full_pil.resize(art_pil.size, Image.Resampling.BILINEAR)
     a_u8 = ((np.asarray(alpha_resized) > 100).astype(np.uint8)) * 255
-    border_u8 = cv2.dilate(a_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23)))
-    cnts, _ = cv2.findContours(border_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    border_u8 = cv2.dilate(a_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    cnts, _ = cv2.findContours(border_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if cnts:
         main_cnt = max(cnts, key=cv2.contourArea)
-        pts_raw = main_cnt.reshape(-1, 2)
-        step = max(1, len(pts_raw) // 90)
-        contour_pts = [(ax_k + int(px), ay_k + int(py)) for px, py in pts_raw[::step]]
+        smooth_cnt = cv2.approxPolyDP(main_cnt, 0.0025 * cv2.arcLength(main_cnt, True), True)
+        pts_raw = smooth_cnt.reshape(-1, 2)
+        contour_pts = [(ax_k + int(px), ay_k + int(py)) for px, py in pts_raw]
     else:
         contour_pts = [(total_w // 2, total_h // 2)]
 
@@ -2120,7 +2590,7 @@ def _stream_cutout_intro(
     # Pre-Scene 4 (2.0s): 44-Card Cutout Stand + Right Hand Placing 3 Front Cutouts Top-Right -> Bottom
     shelf_y = int(total_h * 0.80)
     base_canvas = _render_cutout_shelf_with_deck(
-        bokeh_bg, cards_art, cards_alpha, font_num, total_w, total_h, uniform_canvas=uniform_canvas, soften_for_dance=False
+        bokeh_bg, cards_art, cards_alpha, font_num, total_w, total_h, uniform_canvas=uniform_canvas, soften_for_dance=True
     ).convert("RGBA")
 
     hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
@@ -2143,7 +2613,7 @@ def _stream_cutout_intro(
     total_stand_f = 0
 
     for step_k, f_pup in enumerate(front_pups):
-        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 4
+        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 10
         dest_y = shelf_y - f_pup.height + 28 + step_k * 4
         grip_target_x = dest_x + int(f_pup.width * 0.68)
         grip_target_y = dest_y + f_pup.height - 28
@@ -2185,11 +2655,13 @@ def _stream_cutout_intro(
             proc_stdin.write(fr.convert("RGB").tobytes())
             total_stand_f += 1
 
-        sh_b = Image.new("RGBA", f_pup.size, (12, 14, 18, 110))
-        sh_b.putalpha(f_pup.split()[-1].point(lambda p: int(p * 0.34)))
+        faded_pup = f_pup.copy().filter(ImageFilter.GaussianBlur(radius=3.5))
+        faded_pup.putalpha(f_pup.split()[-1].point(lambda p: int(p * 0.26)))
+        sh_b = Image.new("RGBA", f_pup.size, (12, 14, 18, 90))
+        sh_b.putalpha(f_pup.split()[-1].point(lambda p: int(p * 0.20)))
         sh_b = sh_b.filter(ImageFilter.GaussianBlur(radius=7))
         placed_canvas.alpha_composite(sh_b, dest=(dest_x + 8, dest_y + 10))
-        placed_canvas.alpha_composite(f_pup, dest=(dest_x, dest_y))
+        placed_canvas.alpha_composite(faded_pup, dest=(dest_x, dest_y))
 
     return dur_1 + dur_2 + dur_3 + (total_stand_f / float(fps))
 
@@ -2397,9 +2869,14 @@ def render_flipbook_video(
     ]
     need_isolator = (isolate_subject or flip_style == "cutout_puppets") and not all(clean_flags)
     isolator = SubjectIsolator(enabled=need_isolator)
-    raw_masks: List[Optional[np.ndarray]] = [
-        (isolator.get_mask(cr) if ((isolate_subject or flip_style == "cutout_puppets") and not is_cln) else None)
+    raw_confs: List[Optional[np.ndarray]] = [
+        (isolator.get_raw_conf(cr) if ((isolate_subject or flip_style == "cutout_puppets") and not is_cln) else None)
         for cr, is_cln in zip(cropped_frames, clean_flags)
+    ]
+    hero_lab_ref = _compute_hero_lab_ref(cropped_frames, raw_confs) if (input_video and need_isolator) else None
+    raw_masks: List[Optional[np.ndarray]] = [
+        (isolator.refine_mask(cr, rc, hero_lab_ref=hero_lab_ref) if rc is not None else None)
+        for cr, rc in zip(cropped_frames, raw_confs)
     ]
     masks = _smooth_video_masks(raw_masks) if input_video else raw_masks
     cards_art: List[np.ndarray] = [

@@ -85,7 +85,9 @@ export const POST = apiHandler(async (req) => {
   const customAudioFile = formData.get("customAudioFile") as File | null;
   const customAudioPathInput = String(formData.get("customAudioPath") || "").trim();
 
-  const titleInput = String(formData.get("title") || "Cinema Flipbook").trim().slice(0, 80);
+  const rawTitleInput = String(formData.get("title") || "Cinema Flipbook").trim();
+  const baseTitle = rawTitleInput.replace(/(\s*\(Flipbook\))+$/i, "").trim() || "Cinema Flipbook";
+  const titleInput = baseTitle.slice(0, 68);
   const rawFlipStyle = String(formData.get("flipStyle") || "desk_cards").trim() as FlipbookStyle;
   const rawArtStyle = String(formData.get("artStyle") || "flat_comic").trim() as FlipbookArtStyle;
   const rawAspect = String(formData.get("aspect") || "9:16").trim() as SketchAspectRatio;

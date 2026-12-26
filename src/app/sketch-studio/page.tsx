@@ -654,7 +654,7 @@ export default function SketchStudioPage() {
                 : "Thumb Pad"
             } · ${
               flipArtStyle === "flat_comic"
-                ? "Flat Comic Markers"
+                ? "Bold Cartoon / Doodle"
                 : flipArtStyle === "color_pencil"
                 ? "Colored Pencil"
                 : "B&W Pencil Ink"
@@ -1665,7 +1665,7 @@ export default function SketchStudioPage() {
                         onChange={(e) => setFlipArtStyle(e.target.value as "flat_comic" | "pencil_ink" | "color_pencil")}
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
-                        <option value="flat_comic">🎨 Flat Comic Markers</option>
+                        <option value="flat_comic">🎨 Bold Cartoon / Doodle</option>
                         <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
                         <option value="color_pencil">🖍️ Colored Pencil</option>
                       </select>

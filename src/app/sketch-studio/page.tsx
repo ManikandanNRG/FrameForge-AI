@@ -233,7 +233,7 @@ export default function SketchStudioPage() {
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
-  const [flipAnonymizeFace, setFlipAnonymizeFace] = useState<boolean>(true);
+  const [flipAnonymizeFace, setFlipAnonymizeFace] = useState<boolean>(false);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
   const [flipCoverPhotoHook, setFlipCoverPhotoHook] = useState<boolean>(true);
   const [flipPadShape, setFlipPadShape] = useState<"wide_horizontal" | "tall_portrait">("wide_horizontal");

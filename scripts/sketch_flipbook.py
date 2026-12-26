@@ -160,6 +160,8 @@ class SubjectIsolator:
 
             scores: List[float] = []
             saree_matches: List[float] = []
+            torso_brights: List[float] = []
+            hero_is_bright = bool(hero_lab_ref is not None and float(hero_lab_ref[0]) > 135.0)
             for i, lm in enumerate(pr.pose_landmarks):
                 vis_pts = [p for p in lm if p.visibility > 0.25]
                 cx = float(np.mean([p.x for p in vis_pts])) if vis_pts else 0.5
@@ -171,8 +173,15 @@ class SubjectIsolator:
                 if hero_lab_ref is not None and int(fg_i.sum()) > 20:
                     ld_i = np.linalg.norm(small_lab[fg_i] - hero_lab_ref[None, :], axis=1)
                     smatch = float((ld_i < 42.0).mean())
+                # Measure bright chest/blouse fraction inside torso quad so dark-shirt backup dancers (`Card 44`) never steal Hero
+                tp_pts = [(int(round(lm[k].x * rw)), int(round(lm[k].y * rh))) for k in (11, 12, 24, 23)]
+                t_poly = np.zeros((rh, rw), dtype=np.uint8)
+                cv2.fillConvexPoly(t_poly, np.array(tp_pts, dtype=np.int32), 255)
+                t_bright = float((small_lab[t_poly > 0, 0] > 116.0).mean()) if (t_poly > 0).any() else 0.5
                 saree_matches.append(smatch)
-                scores.append(area * 2.0 + sw * 1.0 - abs(cx - 0.5) * 1.4 + smatch * 3.5)
+                torso_brights.append(t_bright)
+                dark_pen = -5.0 if (hero_is_bright and t_bright < 0.28) else 0.0
+                scores.append(area * 2.0 + sw * 1.0 - abs(cx - 0.5) * 1.4 + smatch * 3.5 + dark_pen)
             hero_i = int(np.argmax(scores))
 
             hero_m = masks_rw[hero_i].copy()
@@ -205,11 +214,18 @@ class SubjectIsolator:
 
             def pt_xy(p) -> Tuple[int, int]:
                 return (int(round(p.x * rw)), int(round(p.y * rh)))
-            # Reject inverted/horizontal-whip blur or pure dark backup-only frames when hero wears bright outfit
+            # Reject inverted/horizontal-whip blur or dark-shirted backup takeover (`Card 44`) when hero wears bright outfit
             hip_y_norm = (hlm[23].y + hlm[24].y) * 0.5
             if hlm[0].y > hip_y_norm - 0.04:
                 self.last_pose_valid = False
-            elif hero_lab_ref is not None and float(hero_lab_ref[0]) > 135.0 and saree_matches[hero_i] < 0.12:
+            elif hero_is_bright and saree_matches[hero_i] < 0.14 and torso_brights[hero_i] < 0.24:
+                # PoseLandmarker missed Hero and only detected dark backup dancers -> defer to Hybrid center-saree GrabCut
+                self.last_pose_valid = False
+                return None
+            elif hero_is_bright and (
+                torso_brights[hero_i] < 0.26
+                or (saree_matches[hero_i] < 0.43 and (torso_brights[hero_i] < 0.45 or (hip_y_norm - hlm[0].y) < 0.16))
+            ):
                 self.last_pose_valid = False
             else:
                 self.last_pose_valid = True
@@ -259,28 +275,36 @@ class SubjectIsolator:
             if hlm[0].visibility > 0.25 and self.last_pose_valid:
                 self.last_face_info = ((float(f_cx), float(f_cy)), (float(f_rx), float(f_ry)), float(f_ang))
 
-            # Protect core arm/hand bones on wide dance shots (`Card 14`), keep strict gate on tight close-ups (`Card 63/128`)
+            # Protect upper arms (`Card 1` bent bicep), wide-shot forearms (`Card 14`), & close-up edge/bent arms (`Cards 66-76, 104-106`)
             hero_core = np.zeros((rh, rw), dtype=np.uint8)
             hero_skin_guard = np.zeros((rh, rw), dtype=np.uint8)
             is_closeup_arm_gate = body_scale > (rw * 0.22)
             arm_pairs = [
-                (11, 13, 0.54 if is_closeup_arm_gate else 0.28, 0.11, 0.16),
-                (13, 15, 0.58 if is_closeup_arm_gate else 0.34, 0.10, 0.15),
-                (12, 14, 0.54 if is_closeup_arm_gate else 0.28, 0.11, 0.16),
-                (14, 16, 0.58 if is_closeup_arm_gate else 0.34, 0.10, 0.15),
-                (15, 19, 0.60 if is_closeup_arm_gate else 0.36, 0.11, 0.17),
-                (16, 20, 0.60 if is_closeup_arm_gate else 0.36, 0.11, 0.17),
-                (15, 17, 0.60 if is_closeup_arm_gate else 0.36, 0.10, 0.16),
-                (16, 18, 0.60 if is_closeup_arm_gate else 0.36, 0.10, 0.16),
+                (11, 13, 0.24 if is_closeup_arm_gate else 0.26, 0.10, 0.15),
+                (13, 15, 0.28 if is_closeup_arm_gate else 0.32, 0.09, 0.14),
+                (12, 14, 0.24 if is_closeup_arm_gate else 0.26, 0.10, 0.15),
+                (14, 16, 0.28 if is_closeup_arm_gate else 0.32, 0.09, 0.14),
+                (15, 19, 0.42 if is_closeup_arm_gate else 0.36, 0.10, 0.16),
+                (16, 20, 0.42 if is_closeup_arm_gate else 0.36, 0.10, 0.16),
+                (15, 17, 0.42 if is_closeup_arm_gate else 0.36, 0.09, 0.15),
+                (16, 18, 0.42 if is_closeup_arm_gate else 0.36, 0.09, 0.15),
             ]
             for a, b, vis_min, rad_f, g_f in arm_pairs:
+                elbow_fg_ok = False
+                if is_closeup_arm_gate and (a, b) in ((11, 13), (12, 14)) and hlm[a].visibility > 0.65 and hlm[b].visibility > 0.03:
+                    pb0 = pt_xy(hlm[b])
+                    if 0 <= pb0[0] < rw and 0 <= pb0[1] < rh:
+                        elbow_fg_ok = (selfie_rw[pb0[1], pb0[0]] > 0.45) or (hero_m[pb0[1], pb0[0]] > 0.35)
                 if (
-                    hlm[a].visibility > vis_min
-                    and hlm[b].visibility > vis_min
-                    and (not is_closeup_arm_gate or (0.04 <= hlm[b].x <= 0.96 and 0.04 <= hlm[b].y <= 0.96))
+                    (hlm[a].visibility > vis_min and hlm[b].visibility > vis_min or elbow_fg_ok)
+                    and (not is_closeup_arm_gate or (-0.08 <= hlm[b].x <= 1.08 and -0.05 <= hlm[b].y <= 1.05))
                 ):
                     pa, pb = pt_xy(hlm[a]), pt_xy(hlm[b])
-                    if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < body_scale * 3.0:
+                    bx_px = min(rw - 1, max(0, pb[0]))
+                    by_px = min(rh - 1, max(0, pb[1]))
+                    in_other_pose = float(other_max[by_px, bx_px]) > 0.45
+                    max_seg = body_scale * (1.45 if elbow_fg_ok else (2.4 if is_closeup_arm_gate else 2.8))
+                    if (not in_other_pose) and math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < max_seg:
                         _draw_capsule(hero_core, pa, pb, body_scale * rad_f, 255)
                         _draw_capsule(hero_skin_guard, pa, pb, body_scale * g_f, 255)
 
@@ -300,28 +324,26 @@ class SubjectIsolator:
             _draw_capsule(hero_core, nose, sh_mid, body_scale * 0.15, 255)
             _draw_capsule(hero_skin_guard, nose, sh_mid, body_scale * 0.20, 255)
 
-            # Legs, ankles & feet protected inside BOTH hero_core & hero_skin_guard so feet never get Swiss-cheese holes (`Card 21`)
+            # Subtle leg/ankle protection (tight below knees so wooden floor planks under lifted feet aren't grabbed (`Card 22`))
             leg_foot_pairs = [
-                (23, 25, 0.24, 0.26),
-                (24, 26, 0.24, 0.26),
-                (25, 27, 0.20, 0.24),
-                (26, 28, 0.20, 0.24),
-                (27, 29, 0.16, 0.26),
-                (28, 30, 0.16, 0.26),
-                (27, 31, 0.16, 0.26),
-                (28, 32, 0.16, 0.26),
-                (29, 31, 0.15, 0.25),
-                (30, 32, 0.15, 0.25),
+                (23, 25, 0.22, 0.24),
+                (24, 26, 0.22, 0.24),
+                (25, 27, 0.14, 0.16),
+                (26, 28, 0.14, 0.16),
+                (27, 29, 0.09, 0.12),
+                (28, 30, 0.09, 0.12),
+                (27, 31, 0.09, 0.12),
+                (28, 32, 0.09, 0.12),
             ]
             for a, b, rad_f, g_f in leg_foot_pairs:
-                if hlm[a].visibility > 0.16 and hlm[b].visibility > 0.16:
+                if hlm[a].visibility > 0.22 and hlm[b].visibility > 0.22:
                     pa, pb = pt_xy(hlm[a]), pt_xy(hlm[b])
-                    if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < body_scale * 3.8:
+                    if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < body_scale * 3.6:
                         _draw_capsule(hero_core, pa, pb, body_scale * rad_f, 255)
                         _draw_capsule(hero_skin_guard, pa, pb, body_scale * g_f, 255)
             for fk in (27, 28):
-                if hlm[fk].visibility > 0.16:
-                    cv2.circle(hero_skin_guard, pt_xy(hlm[fk]), max(8, int(round(body_scale * 0.26))), 255, -1)
+                if hlm[fk].visibility > 0.25:
+                    cv2.circle(hero_skin_guard, pt_xy(hlm[fk]), max(5, int(round(body_scale * 0.13))), 255, -1)
 
             head_dome = np.zeros((rh, rw), dtype=np.uint8)
             cv2.ellipse(
@@ -390,61 +412,96 @@ class SubjectIsolator:
             vivid_blue = np.zeros((rh, rw), dtype=bool)
             sb_b = small_bgr[:, :, 0].astype(np.int16)
             sb_r = small_bgr[:, :, 2].astype(np.int16)
+            # Detect vivid cyan-blue studio wall reliably even in close-ups where dancers fill most edge pixels
+            vivid_studio_blue = (small_lab[:, :, 2] < 123.5) & (small_lab[:, :, 0] > 74.0) & (small_lab[:, :, 1] < 132.0) & ((sb_b - sb_r) > 22)
             if int(bg_pts.sum()) > 50:
                 bg_med = np.median(small_lab[bg_pts], axis=0)
                 dist_bg = np.linalg.norm(small_lab - bg_med[None, None, :], axis=2)
-                if float(bg_med[2]) < 124.0:
-                    is_blue = (small_lab[:, :, 2] < 124.0) & (small_lab[:, :, 0] < 205.0) & ((sb_b - sb_r) > 10)
-                    # Require non-skin (a* < 130) and strong blue dominance so cool-lit skin/hair is never erased
+                if float(bg_med[2]) < 125.0:
+                    is_blue = ((small_lab[:, :, 2] < 125.5) & (small_lab[:, :, 0] < 205.0) & (small_lab[:, :, 0] > 74.0) & ((sb_b - sb_r) > 8)) | vivid_studio_blue
                     vivid_blue = (
-                        (small_lab[:, :, 2] < 118.0)
+                        (small_lab[:, :, 2] < 119.0)
                         & (small_lab[:, :, 0] < 190.0)
+                        & (small_lab[:, :, 0] > 74.0)
                         & (small_lab[:, :, 1] < 130.0)
-                        & ((sb_b - sb_r) > 22)
-                    )
+                        & ((sb_b - sb_r) > 20)
+                    ) | vivid_studio_blue
                 is_bg_color = (dist_bg < 24.0) | is_blue
+            elif hero_is_bright and int((vivid_studio_blue & (all_pose_m < 0.25)).sum()) > 40:
+                is_blue = vivid_studio_blue
+                vivid_blue = vivid_studio_blue
+                is_bg_color = vivid_studio_blue
 
             bright_saree = np.zeros((rh, rw), dtype=bool)
             if hero_lab_ref is not None:
                 ld = np.linalg.norm(small_lab - hero_lab_ref[None, None, :], axis=2)
+                # Keep bright cream saree intact even when a dark-clad backup dancer passes directly behind Hero (`Card 30`)
                 bright_saree = (
-                    (ld < 36.0)
+                    (ld < 38.0)
                     & (small_lab[:, :, 0] > 142.0)
                     & (small_lab[:, :, 1] < 133.0)
-                    & (hero_m > 0.42)
-                    & (other_max < 0.25)
+                    & (hero_m > 0.28)
                     & (~is_blue)
                 )
 
             backup_zone[bright_saree | (hero_core > 0) | (head_dome > 0) | (hero_skin_guard > 0)] = 0
 
-            # Crown protection strictly for Hero's dark hair inside head_dome (prevents backup hands beside ears on close-ups)
+            # Crown protection for Hero's dark hair (`L*<74`, tolerating blue stage rim B-R<42) & glossy top highlights
+            # while NEVER locking studio blue wall pockets (`L*>74, B-R>8`) beside her ears (`Cards 17, 63, 65, 113`)
             xs_rw = np.arange(rw)[None, :]
-            tight_head_x = np.abs(xs_rw - nose[0]) <= max(10, int(head_r * 0.86))
-            is_dark_hair = small_lab[:, :, 0] < 95.0
+            ys_rw_all = np.arange(rh)[:, None]
+            tight_head_x = np.abs(xs_rw - nose[0]) <= max(10, int(head_r * 0.82))
+            is_dark_hair = (small_lab[:, :, 0] < 74.0) & (small_lab[:, :, 1] < 145.0)
+            hair_highlight = (
+                (small_lab[:, :, 0] < 160.0)
+                & (np.abs(small_lab[:, :, 1] - 128.0) < 12.0)
+                & (np.abs(small_lab[:, :, 2] - 128.0) < 14.0)
+                & (ys_rw_all <= nose[1] + int(head_r * 0.15))
+                & (np.abs(xs_rw - nose[0]) <= max(12, int(head_r * 1.05)))
+                & ((hero_m > 0.28) | (selfie_rw > 0.45))
+            )
+            not_signage_paint = (small_lab[:, :, 1] <= 150.0) & ~(
+                (small_lab[:, :, 0] > 202.0) & (ys_rw_all < nose[1] - int(head_r * 0.25))
+            )
+            dark_rim_hair = is_dark_hair & ((sb_b - sb_r) < 42)
+            non_blue_crown = (hair_highlight | tight_head_x) & (~is_blue) & (~vivid_blue) & ((sb_b - sb_r) < 12)
             crown_lock = (
                 (head_dome > 0)
-                & (is_dark_hair | tight_head_x)
-                & ((hero_m > 0.40) | (selfie_rw > 0.62))
-                & ((sb_b - sb_r) < 30)
+                & (dark_rim_hair | non_blue_crown)
+                & not_signage_paint
+                & ((hero_m > 0.36) | (selfie_rw > 0.56))
                 & (other_max < np.maximum(0.32, hero_m * 0.85))
+            )
+            # Dark non-hair backup garments below shoulder line (`Card 44` navy shirt, `Card 30` black sleeve behind waist)
+            hair_corridor = (np.abs(xs_rw - nose[0]) <= max(14, int(head_r * 1.15))) & (ys_rw_all <= nose[1] + int(head_r * 2.2))
+            dark_backup_garment = (
+                hero_is_bright
+                & (ys_rw_all > sh_mid[1] + max(4, int(head_r * 0.25)))
+                & (small_lab[:, :, 0] < 72.0)
+                & (~hair_corridor)
+                & (~is_bg_color)
             )
             is_skin_thr = 128.0 if (body_scale > rw * 0.22) else 130.0
             is_skin = (small_lab[:, :, 1] > is_skin_thr) & (small_lab[:, :, 0] > 52.0) & (~bright_saree)
             is_closeup_shot = body_scale > (rw * 0.22)
             if is_closeup_shot:
-                peeking_backup_skin = is_skin & (hero_skin_guard == 0) & (hero_core == 0) & (~crown_lock)
+                hero_limb_safe = (
+                    (hero_core > 0)
+                    | (hero_skin_guard > 0)
+                    | ((hero_m > 0.56) & (selfie_rw > 0.52) & (other_max < 0.16) & (backup_zone == 0))
+                )
+                peeking_backup_skin = is_skin & (~hero_limb_safe) & (~crown_lock)
             else:
                 guard_exp = cv2.dilate(hero_skin_guard, np.ones((9, 9), np.uint8))
                 peeking_backup_skin = is_skin & (guard_exp == 0) & (hero_core == 0) & (~crown_lock)
 
             gc_mask = np.full((rh, rw), cv2.GC_PR_BGD, dtype=np.uint8)
             gc_mask[hero_m > 0.45] = cv2.GC_PR_FGD
-            gc_mask[((hero_core > 0) | bright_saree | crown_lock) & ((other_max < 0.45) | is_skin | bright_saree)] = cv2.GC_FGD
+            gc_mask[((hero_core > 0) | bright_saree | crown_lock) & (~is_blue) & (~dark_backup_garment) & ((other_max < 0.45) | is_skin | bright_saree)] = cv2.GC_FGD
             gc_mask[(other_max > hero_m * 1.12) & (~bright_saree) & (hero_core == 0)] = cv2.GC_BGD
             gc_mask[(backup_zone > 0) & (hero_core == 0) & (~bright_saree)] = cv2.GC_BGD
-            gc_mask[(is_blue & (hero_core == 0) & (~crown_lock)) | (vivid_blue & (~crown_lock))] = cv2.GC_BGD
-            gc_mask[is_bg_color & (hero_core == 0) & (~crown_lock) & (~bright_saree) & (hero_m < 0.72)] = cv2.GC_PR_BGD
+            gc_mask[(is_blue & (~crown_lock)) | (vivid_blue & (~crown_lock)) | dark_backup_garment] = cv2.GC_BGD
+            gc_mask[is_bg_color & (~crown_lock) & (~bright_saree) & (hero_m < 0.72)] = cv2.GC_PR_BGD
             gc_mask[peeking_backup_skin] = cv2.GC_BGD
             gc_mask[(hero_m < 0.10) & (~crown_lock) & (hero_core == 0)] = cv2.GC_BGD
 
@@ -455,21 +512,25 @@ class SubjectIsolator:
             else:
                 bin_s = ((hero_m > 0.45).astype(np.uint8)) * 255
 
-            bin_s[(is_blue & (hero_core == 0) & (~crown_lock)) | (vivid_blue & (~bright_saree) & (~crown_lock))] = 0
+            bin_s[(is_blue & (~crown_lock) & (~bright_saree)) | (vivid_blue & (~bright_saree) & (~crown_lock))] = 0
+            bin_s[dark_backup_garment] = 0
             bin_s[peeking_backup_skin] = 0
             bin_s[(backup_zone > 0) & (hero_core == 0) & (~bright_saree)] = 0
-            # Keep connected arms & ankles intact even when crossing in front of dark dancers (`Card 14`, `Card 21`)
-            arm_skin_keep = (hero_core > 0) & (~is_blue) & (~vivid_blue) & (is_skin | bright_saree | (hero_m > 0.25))
+            # Keep connected torso/arms/midriff & ankles intact ONLY on non-blue actual skin/saree
+            arm_skin_keep = (
+                ((hero_core > 0) | ((hero_m > 0.56) & (other_max < 0.15) & (backup_zone == 0) & is_skin))
+                & (~is_blue)
+                & (~vivid_blue)
+                & (~dark_backup_garment)
+                & (is_skin | bright_saree)
+            )
             bin_s[arm_skin_keep] = 255
+            # Force torso_in & neck spine solid where non-background so chest/arms never split head from saree (`Card 20`)
+            torso_solid = (hero_core > 0) & (~is_blue) & (~vivid_blue) & (~is_bg_color) & (~dark_backup_garment) & (other_max < 0.42)
+            bin_s[torso_solid] = 255
             opened_s = cv2.morphologyEx(bin_s, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-            keep_core = (bin_s > 0) & (((hero_core > 0) & (~is_blue)) | crown_lock | bright_saree)
+            keep_core = (bin_s > 0) & (((hero_core > 0) & (~is_blue) & (~dark_backup_garment)) | crown_lock | bright_saree)
             bin_s = np.where(keep_core, 255, opened_s).astype(np.uint8)
-            if 0 <= hip_y_px < rh - 8:
-                bin_s[hip_y_px:, :] = cv2.morphologyEx(
-                    bin_s[hip_y_px:, :],
-                    cv2.MORPH_CLOSE,
-                    cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)),
-                )
 
             num_c, lbl_c, stats_c, _ = cv2.connectedComponentsWithStats(bin_s)
             if num_c <= 1:
@@ -484,7 +545,7 @@ class SubjectIsolator:
                 self.last_pose_valid = False
                 return None
 
-            # Keep primary component PLUS any head/core component overlapping hero_core >= 35% so head never drops!
+            # Keep primary component PLUS any head/core component overlapping hero_core >= 22% so head never drops (`Card 20`)
             clean_bin = ((lbl_c == hero_c).astype(np.uint8)) * 255
             for ci in range(1, num_c):
                 if ci == hero_c:
@@ -492,26 +553,31 @@ class SubjectIsolator:
                 c_area = int(stats_c[ci, cv2.CC_STAT_AREA])
                 if c_area >= int(rw * rh * 0.004):
                     core_hits = int(((lbl_c == ci) & (hero_core > 0)).sum())
-                    if core_hits / float(max(1, c_area)) >= 0.35:
+                    if core_hits / float(max(1, c_area)) >= 0.22:
                         clean_bin[lbl_c == ci] = 255
             bin_s = clean_bin
 
-            # Require intact upper head coverage AND real eye/brow skin visibility (rejects headless `103` & turned-back `Card 1`)
+            # Require intact tight-skull coverage AND eye/profile face skin (accepts clean tilted/side-profile steps)
+            tight_skull = np.zeros((rh, rw), dtype=np.uint8)
+            cv2.circle(tight_skull, (skull_cx, max(0, nose[1] - int(head_r * 0.16))), max(6, int(head_r * 0.65)), 255, -1)
+            tight_skull_cov = float((bin_s[tight_skull > 0] > 0).mean()) if (tight_skull > 0).any() else 1.0
             head_cov = float((bin_s[head_dome > 0] > 0).mean()) if (head_dome > 0).any() else 1.0
             ys_rw_grid = np.arange(rh)[:, None]
-            upper_dome = (head_dome > 0) & (ys_rw_grid <= nose[1] + max(4, int(head_r * 0.18)))
-            upper_head_cov = float((bin_s[upper_dome] > 0).mean()) if upper_dome.any() else head_cov
             eye_cx_px = int(round((ec_x * 0.6 + hlm[0].x * 0.4) * rw))
             eye_cy_px = int(round((ec_y * 0.6 + hlm[0].y * 0.4) * rh))
             eye_core_m = np.zeros((rh, rw), dtype=np.uint8)
             cv2.circle(eye_core_m, (eye_cx_px, eye_cy_px), max(5, int(head_r * 0.45)), 255, -1)
-            strict_eye_skin = (small_lab[:, :, 1] > 130.5) & (small_lab[:, :, 0] > 98.0) & (~bright_saree)
+            face_core_m = np.zeros((rh, rw), dtype=np.uint8)
+            cv2.circle(face_core_m, (nose[0], nose[1]), max(7, int(head_r * 0.72)), 255, -1)
+            strict_eye_skin = (small_lab[:, :, 1] > 130.5) & (small_lab[:, :, 0] > 98.0)
             eye_skin_frac = float(strict_eye_skin[eye_core_m > 0].mean()) if (eye_core_m > 0).any() else 0.0
-            if head_cov < 0.44 or upper_head_cov < 0.36 or float((bin_s > 0).mean()) < 0.04 or eye_skin_frac < 0.16:
+            face_skin_frac = float(strict_eye_skin[face_core_m > 0].mean()) if (face_core_m > 0).any() else 0.0
+            has_face_skin = (eye_skin_frac >= 0.14) or (face_skin_frac >= 0.11 and tight_skull_cov >= 0.45)
+            if tight_skull_cov < 0.42 or head_cov < 0.18 or float((bin_s > 0).mean()) < 0.035 or (not has_face_skin):
                 self.last_pose_valid = False
                 self.last_face_info = None
 
-            # Fill interior body/saree holes cleanly while keeping confirmed blue under-arm pockets open
+            # Fill interior body/saree holes cleanly while NEVER filling confirmed blue under-arm pockets (`C63, C65, C104, C105`)
             cnts, hier = cv2.findContours(bin_s, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
             if hier is not None:
                 for ci, cnt in enumerate(cnts):
@@ -519,10 +585,16 @@ class SubjectIsolator:
                         hole_m = np.zeros_like(bin_s)
                         cv2.drawContours(hole_m, [cnt], -1, 255, -1)
                         area_h = cv2.contourArea(cnt)
-                        blue_frac = float(is_blue[hole_m > 0].mean()) if (hole_m > 0).any() else 0.0
+                        blue_frac = float((is_blue | vivid_blue)[hole_m > 0].mean()) if (hole_m > 0).any() else 0.0
                         in_core = float((hero_core[hole_m > 0] > 0).mean()) if (hole_m > 0).any() else 0.0
-                        if in_core > 0.25 or blue_frac < 0.32 or area_h < rw * rh * 0.0028:
+                        if blue_frac < 0.25 and (in_core > 0.25 or area_h < rw * rh * 0.0028):
                             cv2.drawContours(bin_s, [cnt], -1, 255, -1)
+
+            # Seal small specular hair-highlight V-notches inside upper head dome (`Cards 48, 123, 128`) without touching blue/signage
+            crown_cap_zone = (head_dome > 0) & (ys_rw_grid <= nose[1] + int(head_r * 0.15)) & ((~is_blue) | is_dark_hair) & not_signage_paint
+            if crown_cap_zone.any():
+                crown_closed = cv2.morphologyEx(bin_s, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+                bin_s[crown_cap_zone] = np.maximum(bin_s[crown_cap_zone], crown_closed[crown_cap_zone])
 
             cleaned = cv2.resize(bin_s, (w_m, h_m), interpolation=cv2.INTER_LINEAR)
             return np.clip(cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (5, 5), 1.0), 0.0, 1.0)
@@ -948,6 +1020,10 @@ class SubjectIsolator:
                     cleaned = ((lbl_hs == ml_hs).astype(np.uint8)) * 255
 
             soft = cv2.GaussianBlur(cleaned.astype(np.float32) / 255.0, (9, 9), 1.8)
+            if not self.last_pose_valid and hero_lab_ref is not None:
+                # Hybrid fallback recovered centered bright hero when PoseLandmarker saw only dark backup dancers (`C136/137`)
+                if hero_face_box_rw is not None and fg_frac >= 0.035:
+                    self.last_pose_valid = True
             return np.clip(soft, 0.0, 1.0)
         except Exception:
             return None
@@ -1108,20 +1184,30 @@ def _extract_subject_alpha_for_cutout(
     """Builds clean [0..1] foreground mask for either raw video (MediaPipe) or white-paper illustration."""
     h, w, _ = rgb_arr.shape
     if fg_mask is not None and not is_clean_sheet:
-        # Keep ONLY single largest connected foreground body + seal small ankle/skirt bays so cutouts sit solid
+        # Keep primary subject PLUS substantial attached parts (e.g., upper torso/head across a crease like Card 20)
         fg_a = np.clip((fg_mask - 0.25) / 0.55, 0.0, 1.0)
         fg_bin_a = ((fg_a > 0.22).astype(np.uint8)) * 255
-        na, la, sa, _ = cv2.connectedComponentsWithStats(fg_bin_a)
+        na, la, sa, ca = cv2.connectedComponentsWithStats(fg_bin_a)
         if na > 2:
             ml_a = 1 + max(range(na - 1), key=lambda i: int(sa[i + 1, cv2.CC_STAT_AREA]))
-            keep_dil = cv2.dilate(((la == ml_a).astype(np.uint8)) * 255, np.ones((7, 7), np.uint8)) > 0
+            max_area_a = int(sa[ml_a, cv2.CC_STAT_AREA])
+            mx0 = int(sa[ml_a, cv2.CC_STAT_LEFT])
+            mx1 = mx0 + int(sa[ml_a, cv2.CC_STAT_WIDTH])
+            keep_comp = (la == ml_a)
+            min_keep_area = max(int(h * w * 0.004), int(max_area_a * 0.04))
+            for ci_a in range(1, na):
+                if ci_a == ml_a:
+                    continue
+                if int(sa[ci_a, cv2.CC_STAT_AREA]) >= min_keep_area and (mx0 - int(w * 0.18)) <= float(ca[ci_a][0]) <= (mx1 + int(w * 0.18)):
+                    keep_comp = keep_comp | (la == ci_a)
+            keep_dil = cv2.dilate((keep_comp.astype(np.uint8)) * 255, np.ones((7, 7), np.uint8)) > 0
             fg_a = np.where(keep_dil, fg_a, 0.0)
         fg_solid = ((fg_a > 0.26).astype(np.uint8)) * 255
-        fg_solid = cv2.morphologyEx(fg_solid, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+        fg_solid = cv2.morphologyEx(fg_solid, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
         cnt_f, hier_f = cv2.findContours(fg_solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         if hier_f is not None:
             for ci_f, c_f in enumerate(cnt_f):
-                if hier_f[0][ci_f][3] != -1 and cv2.contourArea(c_f) < (h * w * 0.0032):
+                if hier_f[0][ci_f][3] != -1 and cv2.contourArea(c_f) < (h * w * 0.0012):
                     cv2.drawContours(fg_solid, [c_f], -1, 255, thickness=-1)
         fg_a = np.maximum(fg_a, cv2.GaussianBlur(fg_solid.astype(np.float32) / 255.0, (5, 5), 0.9) * 0.95)
         return np.clip(fg_a, 0.0, 1.0)
@@ -1216,14 +1302,14 @@ def _extract_cinema_sketch_dog_lines(
     """Clean Difference-of-Gaussians + 8-neighbor speckle filter matching Cinema Sketch Plotter (`sketch_renderer.py`)."""
     h, w, _ = rgb_arr.shape
     pil_g = ImageOps.grayscale(Image.fromarray(rgb_arr, mode="RGB"))
-    # Pre-clean with MedianFilter(5) + gentle Gaussian (same denoising stage as load_fitted_layers)
-    clean_g = pil_g.filter(ImageFilter.MedianFilter(size=5)).filter(ImageFilter.GaussianBlur(radius=0.8))
+    # Pre-clean with gentle MedianFilter(3) + light Gaussian so 30px wide-shot faces keep crisp eyes/brows/smile lines without grain
+    clean_g = pil_g.filter(ImageFilter.MedianFilter(size=3)).filter(ImageFilter.GaussianBlur(radius=0.55))
     g_arr = np.asarray(clean_g, dtype=np.float32)
-    g_fine = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=0.75)), dtype=np.float32)
-    g_broad = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=2.3)), dtype=np.float32)
-    local_mean = cv2.blur(g_arr, (11, 11))
+    g_fine = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=0.65)), dtype=np.float32)
+    g_broad = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=2.0)), dtype=np.float32)
+    local_mean = cv2.blur(g_arr, (9, 9))
 
-    ink = ((g_broad - g_fine) > dog_thresh) | ((local_mean - g_arr) > local_diff) | (g_arr < 24.0)
+    ink = ((g_broad - g_fine) > dog_thresh) | ((local_mean - g_arr) > local_diff) | (g_arr < 22.0)
     if face_suppress_mask is not None:
         ink = ink & (~face_suppress_mask)
 
@@ -1240,7 +1326,7 @@ def _extract_cinema_sketch_dog_lines(
     for lid in range(1, num_l):
         area = int(stats_l[lid, cv2.CC_STAT_AREA])
         lw, lh = int(stats_l[lid, cv2.CC_STAT_WIDTH]), int(stats_l[lid, cv2.CC_STAT_HEIGHT])
-        if area >= min_component_area or max(lw, lh) >= 14:
+        if area >= min_component_area or max(lw, lh) >= 10:
             clean[lbl_l == lid] = 255
     if fg_mask is not None and not is_clean_sheet:
         halo = cv2.dilate((fg_mask > 0.34).astype(np.uint8), np.ones((7, 7), np.uint8)) * 255
@@ -1331,21 +1417,25 @@ def _stylize_to_card_art(
         return np.clip(out, 0, 255).astype(np.uint8)
 
     if art_style == "oil_paint":
-        # Clean creamy oil-paint washes + soft dark-umber costume fold ink (no striped bands)
+        # Painterly oil washes preserving drawn eyes/brows/expression + delicate umber sketch ink contours
         bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
-        ms = cv2.pyrMeanShiftFiltering(bgr_lit, sp=16, sr=34)
-        pil_ms = Image.fromarray(cv2.cvtColor(ms, cv2.COLOR_BGR2RGB), mode="RGB").filter(ImageFilter.MedianFilter(size=5))
-        pil_lit = Image.fromarray(rgb_lit, mode="RGB").filter(ImageFilter.MedianFilter(size=5))
-        paint_f = np.asarray(pil_ms, dtype=np.float32) * 0.72 + np.asarray(pil_lit, dtype=np.float32) * 0.28
+        ep_oil = cv2.edgePreservingFilter(bgr_lit, flags=1, sigma_s=34, sigma_r=0.22)
+        ms = cv2.pyrMeanShiftFiltering(bgr_lit, sp=14, sr=28)
+        ep_rgb = cv2.cvtColor(ep_oil, cv2.COLOR_BGR2RGB).astype(np.float32)
+        ms_rgb = np.asarray(
+            Image.fromarray(cv2.cvtColor(ms, cv2.COLOR_BGR2RGB), mode="RGB").filter(ImageFilter.MedianFilter(size=3)),
+            dtype=np.float32,
+        )
+        paint_f = ep_rgb * 0.58 + ms_rgb * 0.42
         p_pil = Image.fromarray(np.clip(paint_f, 0, 255).astype(np.uint8), mode="RGB")
         p_pil = ImageEnhance.Color(p_pil).enhance(1.26)
         p_pil = ImageEnhance.Brightness(p_pil).enhance(1.04)
         p_pil = ImageEnhance.Contrast(p_pil).enhance(1.07)
         col_f = np.asarray(p_pil, dtype=np.float32)
         dog_lines = _extract_cinema_sketch_dog_lines(
-            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=4.6, local_diff=8.2, min_component_area=28
+            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=3.8, local_diff=7.2, min_component_area=14
         )
-        line_alpha = np.maximum(dog_lines * 0.65, rim_alpha * 0.70)
+        line_alpha = np.maximum(dog_lines * 0.58, rim_alpha * 0.68)
         ink_col = np.array([34.0, 26.0, 24.0], dtype=np.float32)
         lined = col_f * (1.0 - line_alpha[:, :, None]) + ink_col * line_alpha[:, :, None]
         if fg_mask is not None and not is_clean_sheet:
@@ -1710,12 +1800,12 @@ def _build_cutout_puppet_rgba(
     raw_h, raw_w, _ = art_rgb.shape
     mask_u8 = ((alpha_fg > 0.36).astype(np.uint8)) * 255
 
-    # Only close small body/ankle pinholes (< 0.0032 of frame), keeping genuine raised-arm elbow loops open
-    mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    # Only close tiny saree/foot pinholes (< 0.0012 of frame), keeping genuine bent-elbow gaps open (`Card 1`)
+    mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     cnt_m, hier_m = cv2.findContours(mask_u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if hier_m is not None:
         for ci_m, c_m in enumerate(cnt_m):
-            if hier_m[0][ci_m][3] != -1 and cv2.contourArea(c_m) < (raw_w * raw_h * 0.0032):
+            if hier_m[0][ci_m][3] != -1 and cv2.contourArea(c_m) < (raw_w * raw_h * 0.0012):
                 cv2.drawContours(mask_u8, [c_m], -1, 255, thickness=-1)
 
     pad = max(16, int(min(raw_w, raw_h) * 0.03))
@@ -1754,8 +1844,10 @@ def _build_cutout_puppet_rgba(
             padded_mask = padded_mask[y0:y1, x0:x1]
             paper_cut = paper_cut[y0:y1, x0:x1]
 
+    # Shrink foreground color mask by 1px before compositing onto cardstock so zero blue/floor fringe leaks onto the white paper rim (`Card 22`)
+    inner_fg_m = cv2.erode(padded_mask, np.ones((3, 3), np.uint8), iterations=1)
     cut_rgb = np.full_like(padded_art, np.array([250, 249, 246], dtype=np.uint8), dtype=np.uint8)
-    fg_f = cv2.GaussianBlur(padded_mask.astype(np.float32) / 255.0, (3, 3), 0.6)[:, :, None]
+    fg_f = cv2.GaussianBlur(inner_fg_m.astype(np.float32) / 255.0, (3, 3), 0.55)[:, :, None]
     comp_rgb = np.clip(cut_rgb.astype(np.float32) * (1.0 - fg_f) + padded_art.astype(np.float32) * fg_f, 0, 255).astype(np.uint8)
 
     rgba = np.dstack([comp_rgb, paper_cut]).astype(np.uint8)
@@ -3365,7 +3457,7 @@ def render_flipbook_video(
     art_style: str = "flat_comic",
     aspect: str = "9:16",
     isolate_subject: bool = True,
-    anonymize_face: bool = True,
+    anonymize_face: bool = False,
     include_intro: bool = True,
     crop_bottom_pct: float = 0.08,
     audio_mode: str = "song_and_flip",
@@ -3445,16 +3537,47 @@ def render_flipbook_video(
             valid_flags.append(True)
             face_infos.append(None)
 
-    # Replace any broken/swapped/headless video frame with nearest clean valid hero neighbor
+    # Replace any broken/swapped/headless video frame with smooth nearby valid hero neighbors (avoids frozen multi-card statues)
     if input_video and need_isolator and any(valid_flags) and not all(valid_flags):
         valid_idxs = [vi for vi, ok_v in enumerate(valid_flags) if ok_v]
+        replacements: List[int] = list(range(len(cropped_frames)))
+        idx_k = 0
+        while idx_k < len(valid_flags):
+            if valid_flags[idx_k]:
+                idx_k += 1
+                continue
+            g0 = idx_k
+            while idx_k < len(valid_flags) and not valid_flags[idx_k]:
+                idx_k += 1
+            g1 = idx_k - 1
+            g_len = g1 - g0 + 1
+            left_pos = max((p for p, vi in enumerate(valid_idxs) if vi < g0), default=-1)
+            right_pos = min((p for p, vi in enumerate(valid_idxs) if vi > g1), default=-1)
+            if g_len == 1 or left_pos == -1 or right_pos == -1:
+                for k_bad in range(g0, g1 + 1):
+                    replacements[k_bad] = min(valid_idxs, key=lambda vi: abs(vi - k_bad))
+            else:
+                # Bridge gap across distinct valid poses around L and R so multi-frame gaps keep dancing smoothly
+                cand_positions = [max(0, left_pos - 1), left_pos, right_pos, min(len(valid_idxs) - 1, right_pos + 1)]
+                for offset in range(g_len):
+                    if g_len == 2:
+                        pos = left_pos if offset == 0 else right_pos
+                    else:
+                        t_frac = offset / float(max(1, g_len - 1))
+                        c_i = min(len(cand_positions) - 1, int(round(t_frac * (len(cand_positions) - 1))))
+                        pos = cand_positions[c_i]
+                    replacements[g0 + offset] = valid_idxs[pos]
+        orig_cropped = list(cropped_frames)
+        orig_masks = list(raw_masks)
+        orig_clean = list(clean_flags)
+        orig_faces = list(face_infos)
         for k_bad in range(len(cropped_frames)):
             if not valid_flags[k_bad]:
-                nearest = min(valid_idxs, key=lambda vi: abs(vi - k_bad))
-                cropped_frames[k_bad] = cropped_frames[nearest]
-                raw_masks[k_bad] = raw_masks[nearest]
-                clean_flags[k_bad] = clean_flags[nearest]
-                face_infos[k_bad] = face_infos[nearest]
+                src_i = replacements[k_bad]
+                cropped_frames[k_bad] = orig_cropped[src_i]
+                raw_masks[k_bad] = orig_masks[src_i]
+                clean_flags[k_bad] = orig_clean[src_i]
+                face_infos[k_bad] = orig_faces[src_i]
 
     # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
     masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
@@ -3816,7 +3939,7 @@ def main() -> None:
     parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--isolate-subject", choices=["0", "1"], default="1")
-    parser.add_argument("--anonymize-face", choices=["0", "1"], default="1")
+    parser.add_argument("--anonymize-face", choices=["0", "1"], default="0")
     parser.add_argument("--include-intro", choices=["0", "1"], default="1")
     parser.add_argument("--crop-bottom", type=float, default=0.08)
     parser.add_argument("--audio-mode", choices=["song_and_flip", "song_only", "paper_asmr", "custom_audio", "mute"], default="song_and_flip")

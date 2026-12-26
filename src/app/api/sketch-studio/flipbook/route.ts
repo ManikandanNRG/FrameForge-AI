@@ -104,7 +104,7 @@ export const POST = apiHandler(async (req) => {
   const gridCols = Math.max(2, Math.min(6, Math.round(Number(formData.get("gridCols") ?? 3) || 3)));
   const gridRows = Math.max(1, Math.min(6, Math.round(Number(formData.get("gridRows") ?? 2) || 2)));
   const isolateSubject = formData.get("isolateSubject") !== "0" && formData.get("isolateSubject") !== "false";
-  const anonymizeFace = formData.get("anonymizeFace") !== "0" && formData.get("anonymizeFace") !== "false";
+  const anonymizeFace = formData.get("anonymizeFace") === "1" || formData.get("anonymizeFace") === "true";
   const includeIntro = formData.get("includeIntro") !== "0" && formData.get("includeIntro") !== "false";
   const coverPhotoHook = formData.get("coverPhotoHook") !== "0" && formData.get("coverPhotoHook") !== "false";
   const pageLyrics = String(formData.get("pageLyrics") || "").slice(0, 1200);

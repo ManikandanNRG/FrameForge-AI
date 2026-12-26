@@ -231,8 +231,9 @@ export default function SketchStudioPage() {
   const [flipEndSec, setFlipEndSec] = useState<number>(8);
   const [flipFps, setFlipFps] = useState<number>(5);
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
-  const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil">("flat_comic");
+  const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
+  const [flipAnonymizeFace, setFlipAnonymizeFace] = useState<boolean>(true);
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
   const [flipCoverPhotoHook, setFlipCoverPhotoHook] = useState<boolean>(true);
   const [flipPadShape, setFlipPadShape] = useState<"wide_horizontal" | "tall_portrait">("wide_horizontal");
@@ -618,6 +619,7 @@ export default function SketchStudioPage() {
       form.append("endSec", String(flipEndSec));
       form.append("flipFps", String(flipFps));
       form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
+      form.append("anonymizeFace", flipAnonymizeFace ? "1" : "0");
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
       form.append("coverPhotoHook", flipCoverPhotoHook ? "1" : "0");
       form.append("padShape", flipPadShape);
@@ -657,6 +659,8 @@ export default function SketchStudioPage() {
                 ? "Bold Cartoon / Doodle"
                 : flipArtStyle === "color_pencil"
                 ? "Colored Pencil"
+                : flipArtStyle === "oil_paint"
+                ? "Oil Paint"
                 : "B&W Pencil Ink"
             }`
           );
@@ -1337,6 +1341,8 @@ export default function SketchStudioPage() {
                             ? "clean crisp black fine-liner ink line-art with light pencil cross-hatching on PURE SOLID WHITE paper (#FFFFFF), NO heavy shadows"
                             : flipArtStyle === "color_pencil"
                             ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on PURE SOLID WHITE paper (#FFFFFF)"
+                            : flipArtStyle === "oil_paint"
+                            ? "luminous hand-painted oil-paint & brush illustration with rich costume colors, clean fine ink outlines on PURE SOLID WHITE paper (#FFFFFF)"
                             : "Chammak Challo viral flipbook style: bold crisp black ink outlines with vibrant flat cel-marker colors (no muddy film shadows, PURE SOLID WHITE #FFFFFF background)";
                         const fallbackPrompt = [
                           poseGridAnalysis
@@ -1662,12 +1668,15 @@ export default function SketchStudioPage() {
                       <label className="block text-[10px] font-bold text-slate-700 mb-1">Sketch Look</label>
                       <select
                         value={flipArtStyle}
-                        onChange={(e) => setFlipArtStyle(e.target.value as "flat_comic" | "pencil_ink" | "color_pencil")}
+                        onChange={(e) =>
+                          setFlipArtStyle(e.target.value as "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint")
+                        }
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
                         <option value="flat_comic">🎨 Bold Cartoon / Doodle</option>
-                        <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
+                        <option value="oil_paint">🖌️ Oil Paint (Cinema Sketch)</option>
                         <option value="color_pencil">🖍️ Colored Pencil</option>
+                        <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
                       </select>
                     </div>
                     <div>
@@ -1693,7 +1702,7 @@ export default function SketchStudioPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="grid gap-2 sm:grid-cols-2 flex-1">
+                    <div className="grid gap-2 sm:grid-cols-3 flex-1">
                       <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                         <input
                           type="checkbox"
@@ -1707,6 +1716,22 @@ export default function SketchStudioPage() {
                           </span>
                           <span className="block text-[9px] text-slate-500 mt-0.5">
                             ON = removes video scenery onto white paper. OFF = keeps white ChatGPT sheets clean.
+                          </span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={flipAnonymizeFace}
+                          onChange={(e) => setFlipAnonymizeFace(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
+                        />
+                        <span className="leading-tight">
+                          <span className="block text-[11px] font-bold text-slate-800">
+                            🛡️ Stylized Safe Face (No Claim)
+                          </span>
+                          <span className="block text-[9px] text-slate-500 mt-0.5">
+                            ON = hides raw actress face with clean skin shading so costume/pose stays claim-safe.
                           </span>
                         </span>
                       </label>

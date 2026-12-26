@@ -23,7 +23,7 @@ const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
 const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 
 const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip", "cutout_puppets"]);
-const VALID_ART_STYLES = new Set<FlipbookArtStyle>(["flat_comic", "pencil_ink", "color_pencil"]);
+const VALID_ART_STYLES = new Set<FlipbookArtStyle>(["flat_comic", "pencil_ink", "color_pencil", "oil_paint"]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_AUDIO_MODES = new Set<FlipbookAudioMode>([
   "song_and_flip",
@@ -104,6 +104,7 @@ export const POST = apiHandler(async (req) => {
   const gridCols = Math.max(2, Math.min(6, Math.round(Number(formData.get("gridCols") ?? 3) || 3)));
   const gridRows = Math.max(1, Math.min(6, Math.round(Number(formData.get("gridRows") ?? 2) || 2)));
   const isolateSubject = formData.get("isolateSubject") !== "0" && formData.get("isolateSubject") !== "false";
+  const anonymizeFace = formData.get("anonymizeFace") !== "0" && formData.get("anonymizeFace") !== "false";
   const includeIntro = formData.get("includeIntro") !== "0" && formData.get("includeIntro") !== "false";
   const coverPhotoHook = formData.get("coverPhotoHook") !== "0" && formData.get("coverPhotoHook") !== "false";
   const pageLyrics = String(formData.get("pageLyrics") || "").slice(0, 1200);
@@ -211,6 +212,7 @@ export const POST = apiHandler(async (req) => {
       artStyle,
       aspect,
       isolateSubject,
+      anonymizeFace,
       includeIntro: false,
       coverPhotoHook,
       pageLyrics,
@@ -242,6 +244,7 @@ export const POST = apiHandler(async (req) => {
     artStyle,
     aspect,
     isolateSubject,
+    anonymizeFace,
     includeIntro,
     coverPhotoHook,
     pageLyrics,

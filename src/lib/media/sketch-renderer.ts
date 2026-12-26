@@ -212,7 +212,7 @@ export async function renderProgressiveSketchVideo(
 
 export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
 export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
-export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil";
+export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 
 export interface RenderFlipbookOptions {
@@ -228,6 +228,7 @@ export interface RenderFlipbookOptions {
   artStyle?: FlipbookArtStyle;
   aspect?: SketchAspectRatio;
   isolateSubject?: boolean;
+  anonymizeFace?: boolean;
   includeIntro?: boolean;
   coverPhotoHook?: boolean;
   pageLyrics?: string;
@@ -319,6 +320,7 @@ export async function renderFlipbookVideo(
     "--art-style", artStyle,
     "--aspect", aspect,
     "--isolate-subject", opts.isolateSubject === false ? "0" : "1",
+    "--anonymize-face", opts.anonymizeFace === false ? "0" : "1",
     "--include-intro", opts.includeIntro === false ? "0" : "1",
     "--cover-photo-hook", opts.coverPhotoHook === false ? "0" : "1",
     "--pad-shape", opts.padShape ?? "wide_horizontal",

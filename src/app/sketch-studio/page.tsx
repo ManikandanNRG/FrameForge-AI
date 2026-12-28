@@ -259,7 +259,7 @@ export default function SketchStudioPage() {
   const [flipAudioMode, setFlipAudioMode] = useState<
     "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
   >("song_and_flip");
-  const [flipIsolationBackend, setFlipIsolationBackend] = useState<"legacy" | "sam2">("legacy");
+  const [flipIsolationBackend, setFlipIsolationBackend] = useState<"legacy" | "sam2">("sam2");
   const [detectingShots, setDetectingShots] = useState<boolean>(false);
   const [detectedShotsResult, setDetectedShotsResult] = useState<{
     sourceVideoPath: string;
@@ -1979,17 +1979,6 @@ export default function SketchStudioPage() {
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setFlipIsolationBackend("legacy")}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
-                              flipIsolationBackend === "legacy"
-                                ? "bg-slate-900 text-white border-slate-900"
-                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
-                            }`}
-                          >
-                            Classic Auto (No Click)
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => setFlipIsolationBackend("sam2")}
                             className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
                               flipIsolationBackend === "sam2"
@@ -1997,7 +1986,18 @@ export default function SketchStudioPage() {
                                 : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
                             }`}
                           >
-                            SAM 2 Click-Tracked (GPU)
+                            SAM 2 Click-Tracked (Default)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFlipIsolationBackend("legacy")}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              flipIsolationBackend === "legacy"
+                                ? "bg-slate-900 text-white border-slate-900"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            Classic Auto (Backup)
                           </button>
                         </div>
                       </div>

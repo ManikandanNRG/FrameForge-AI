@@ -1436,9 +1436,14 @@ def _get_lyric_at_time(entries: List[Tuple[float, float, str]], t_sec: float) ->
 
 
 def _is_dark_or_blank_frame(rgb_arr: np.ndarray) -> bool:
-    """Detects fade-in black or completely blank frames so Card #1 is never black."""
+    """Detects black/blank frames AND washed-out white-flash fade-in frames so Card #1 always has full color."""
     gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
-    return float(gray.mean()) < 22.0 or float(gray.std()) < 9.0
+    mean_v = float(gray.mean())
+    std_v = float(gray.std())
+    if mean_v < 22.0 or std_v < 9.0:
+        return True
+    p10_v = float(np.percentile(gray, 10))
+    return (mean_v > 170.0 and std_v < 36.0) or (p10_v > 115.0 and std_v < 40.0)
 
 
 def _crop_bottom_watermark(rgb_arr: np.ndarray, crop_bottom_pct: float) -> np.ndarray:
@@ -2271,6 +2276,8 @@ def _build_cutout_puppet_positioned(
     font_num: ImageFont.ImageFont,
     uniform_canvas: bool = True,
     shot_layout: Optional[Tuple[float, float, float]] = None,
+    include_stand_tab: bool = True,
+    fixed_tab_w: Optional[int] = None,
 ) -> Tuple[Image.Image, int, int]:
     """Carves a smooth white-bordered die-cut puppet plus its source-aligned (dx, lift) stage offsets."""
     raw_h, raw_w, _ = art_rgb.shape
@@ -2369,9 +2376,12 @@ def _build_cutout_puppet_positioned(
             fig_h = max(80, int(round(fig_h * sc_w)))
         puppet_pil = pup_raw.resize((fig_w, fig_h), Image.Resampling.LANCZOS)
 
+    if not include_stand_tab:
+        return puppet_pil, src_dx, src_lift
+
     pw, ph = puppet_pil.size
     tab_h = 54
-    tab_w = max(int(pw * 0.62), 250)
+    tab_w = fixed_tab_w if fixed_tab_w is not None else max(180, int(round(target_w * 0.61)))
     out = Image.new("RGBA", (max(pw, tab_w) + 20, ph + tab_h + 12), (0, 0, 0, 0))
     tx0 = (out.width - tab_w) // 2
     ty0 = ph - 8
@@ -2393,12 +2403,48 @@ def _build_cutout_puppet_rgba(
     target_h: int,
     font_num: ImageFont.ImageFont,
     uniform_canvas: bool = True,
+    fixed_tab_w: Optional[int] = None,
 ) -> Image.Image:
     """Backward-compatible wrapper returning die-cut puppet RGBA without stage offsets."""
     out, _, _ = _build_cutout_puppet_positioned(
-        art_rgb, alpha_fg, card_idx, target_w, target_h, font_num, uniform_canvas=uniform_canvas, shot_layout=None
+        art_rgb,
+        alpha_fg,
+        card_idx,
+        target_w,
+        target_h,
+        font_num,
+        uniform_canvas=uniform_canvas,
+        shot_layout=None,
+        include_stand_tab=True,
+        fixed_tab_w=fixed_tab_w,
     )
     return out
+
+
+def _draw_fixed_cutout_stand_tab(
+    canvas: Image.Image,
+    total_w: int,
+    stand_top_y: int,
+    tab_w: int,
+    card_idx: int,
+    font_num: ImageFont.ImageFont,
+    tab_h: int = 54,
+) -> Tuple[int, int]:
+    """Draws the locked fixed-width numbered paper stand tab in one stationary stage position."""
+    tx0 = (total_w - tab_w) // 2
+    tx1 = tx0 + tab_w
+    ty0 = stand_top_y
+    ty1 = ty0 + tab_h
+    dr = ImageDraw.Draw(canvas)
+    dr.rounded_rectangle(
+        (tx0, ty0, tx1, ty1),
+        radius=4,
+        fill=(246, 245, 240, 255),
+        outline=(196, 192, 186, 255),
+        width=2,
+    )
+    dr.text((tx0 + 16, ty0 + 11), str(card_idx + 1), fill=(44, 46, 54, 245), font=font_num)
+    return tx0, tx1
 
 
 def _compose_cutout_puppet_frame(
@@ -2413,9 +2459,9 @@ def _compose_cutout_puppet_frame(
     uniform_canvas: bool = True,
     shot_layout: Optional[Tuple[float, float, float]] = None,
 ) -> Image.Image:
-    """Places white-bordered die-cut puppet onto studio shelf at consistent shot scale with zero tilt/shake."""
+    """Places white-bordered die-cut puppet onto one stationary fixed-width shelf stand (zero jitter/width shift)."""
     canvas = bokeh_bg.copy().convert("RGBA")
-    pup, src_dx, src_lift = _build_cutout_puppet_positioned(
+    pup_body, src_dx, src_lift = _build_cutout_puppet_positioned(
         art_rgb,
         alpha_fg,
         card_idx,
@@ -2424,19 +2470,49 @@ def _compose_cutout_puppet_frame(
         font_num=font_num,
         uniform_canvas=uniform_canvas,
         shot_layout=shot_layout,
+        include_stand_tab=False,
     )
 
-    # Zero random tilt and shake; preserve source-frame X position and floor-line/jump height
-    alpha_ch = pup.split()[-1]
-    sh = Image.new("RGBA", pup.size, (14, 14, 18, 120))
+    # Lock stand tab to ONE fixed width & ONE fixed center/baseline on top of the shelf stack
+    tab_h = 54
+    fixed_tab_w = int(round(total_w * 0.44))
+    stand_top_y = int(total_h * 0.80) - 24
+    stand_cx = total_w // 2
+    max_dx = max(40, int(fixed_tab_w * 0.34))
+    clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
+
+    px = stand_cx - (pup_body.width // 2) + clamped_dx
+    px = max(4, min(total_w - pup_body.width - 4, px)) if pup_body.width <= total_w - 8 else (total_w - pup_body.width) // 2
+    py = stand_top_y + 10 - pup_body.height - max(0, src_lift)
+
+    # If the dancer jumps slightly upward, add a slim white cardstock stem into the fixed stand slot
+    body_bottom = py + pup_body.height
+    if body_bottom < stand_top_y + 8:
+        a_arr = np.asarray(pup_body.split()[-1])
+        bot_rows = a_arr[max(0, a_arr.shape[0] - max(12, int(a_arr.shape[0] * 0.10))) :, :] > 120
+        bx_pts = np.where(bot_rows)[1]
+        if len(bx_pts) > 4:
+            sx0 = px + int(np.percentile(bx_pts, 15))
+            sx1 = px + int(np.percentile(bx_pts, 85))
+            if sx1 - sx0 < 48:
+                mid_s = (sx0 + sx1) // 2
+                sx0, sx1 = mid_s - 24, mid_s + 24
+            sx0 = max((total_w - fixed_tab_w) // 2 + 12, sx0)
+            sx1 = min((total_w + fixed_tab_w) // 2 - 12, sx1)
+            if sx1 > sx0 + 16:
+                ImageDraw.Draw(canvas).rectangle(
+                    (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 10),
+                    fill=(250, 249, 246, 255),
+                )
+
+    alpha_ch = pup_body.split()[-1]
+    sh = Image.new("RGBA", pup_body.size, (14, 14, 18, 120))
     sh.putalpha(alpha_ch.point(lambda p: int(p * 0.45)))
     sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
 
-    px = (total_w - pup.width) // 2 + src_dx
-    px = max(4, min(total_w - pup.width - 4, px)) if pup.width <= total_w - 8 else (total_w - pup.width) // 2
-    py = int(total_h * 0.80) - pup.height + 34 - src_lift
     canvas.alpha_composite(sh, dest=(px + 12, py + 16))
-    canvas.alpha_composite(pup, dest=(px, py))
+    _draw_fixed_cutout_stand_tab(canvas, total_w, stand_top_y, fixed_tab_w, card_idx, font_num, tab_h=tab_h)
+    canvas.alpha_composite(pup_body, dest=(px, py))
     return canvas.convert("RGB")
 
 
@@ -3717,6 +3793,7 @@ def _stream_cutout_intro(
 
     hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
     front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
+    fixed_stand_w = int(round(total_w * 0.44))
     front_pups = [
         _build_cutout_puppet_rgba(
             cards_art[ci],
@@ -3726,6 +3803,7 @@ def _stream_cutout_intro(
             target_h=int(total_h * 0.72),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
+            fixed_tab_w=fixed_stand_w,
         )
         for ci in front_indices
     ]

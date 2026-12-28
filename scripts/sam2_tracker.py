@@ -110,6 +110,49 @@ def _resolve_shot_points(
     return np.array(pts, dtype=np.float32), np.array(lbls, dtype=np.int32)
 
 
+def _resolve_shot_box(shot: Dict[str, Any], width: int, height: int) -> Optional[np.ndarray]:
+    """Resolves optional `[x0, y0, x1, y1]` whole-person prompt box for frame 0 of a shot."""
+    raw_box = shot.get("box")
+    if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+        return None
+    x0 = float(np.clip(float(raw_box[0]), 0.0, max(1, width - 1)))
+    y0 = float(np.clip(float(raw_box[1]), 0.0, max(1, height - 1)))
+    x1 = float(np.clip(float(raw_box[2]), 0.0, max(1, width - 1)))
+    y1 = float(np.clip(float(raw_box[3]), 0.0, max(1, height - 1)))
+    if x1 <= x0 + 8.0 or y1 <= y0 + 8.0:
+        return None
+    return np.array([x0, y0, x1, y1], dtype=np.float32)
+
+
+def _select_whole_mask_for_click(
+    image_predictor: Any,
+    frame_path: str,
+    pts_arr: np.ndarray,
+    lbl_arr: np.ndarray,
+) -> Optional[np.ndarray]:
+    """When no skeleton box exists, evaluates 3 SAM 2 mask scales & picks the whole-object mask containing the click."""
+    rgb = np.asarray(Image.open(frame_path).convert("RGB"))
+    image_predictor.set_image(rgb)
+    masks, scores, _ = image_predictor.predict(
+        point_coords=pts_arr,
+        point_labels=lbl_arr,
+        multimask_output=True,
+    )
+    if len(masks) == 0:
+        return None
+    max_sc = float(np.max(scores))
+    valid_cands: List[Tuple[float, float, int]] = []
+    for idx, (mk, sc) in enumerate(zip(masks, scores)):
+        area = float((mk > 0).mean())
+        if float(sc) >= max(0.32, max_sc * 0.55) and 0.025 <= area <= 0.72:
+            valid_cands.append((area, float(sc), idx))
+    if valid_cands:
+        # Prefer whole-body/garment scale (largest valid area) rather than tiny stripe/limb sub-part
+        _, _, pick_idx = max(valid_cands, key=lambda t: (t[0], t[1]))
+        return (masks[pick_idx] > 0).astype(bool)
+    return (masks[int(np.argmax(scores))] > 0).astype(bool)
+
+
 def _write_mask_png(mask_bool: np.ndarray, out_path: str) -> None:
     """Writes a clean uint8 mask PNG (0 or 255)."""
     u8 = (mask_bool.astype(np.uint8) * 255)
@@ -149,6 +192,8 @@ def track_shots_with_sam2(
 
     t_start = time.perf_counter()
     predictor = build_sam2_video_predictor(model_cfg, checkpoint_path, device=device)
+    from sam2.sam2_image_predictor import SAM2ImagePredictor
+    image_predictor = SAM2ImagePredictor(predictor)
     t_loaded = time.perf_counter()
 
     chunks_total = 0
@@ -170,6 +215,21 @@ def track_shots_with_sam2(
                 continue
 
             pts_arr, lbl_arr = _resolve_shot_points(shot, width, height)
+            box_arr = _resolve_shot_box(shot, width, height)
+            prefer_whole = bool(shot.get("preferWholeMask", False)) and box_arr is None
+            init_whole_mask: Optional[np.ndarray] = None
+            if prefer_whole:
+                with torch.inference_mode():
+                    ctx_im = (
+                        torch.autocast("cuda", dtype=torch.float16)
+                        if device == "cuda"
+                        else torch.inference_mode()
+                    )
+                    with ctx_im:
+                        init_whole_mask = _select_whole_mask_for_click(
+                            image_predictor, frame_paths[f_start], pts_arr, lbl_arr
+                        )
+
             chunks = split_shot_into_chunks(f_start, f_end, chunk_frames=chunk_frames, overlap=1)
             shots_tracked += 1
 
@@ -195,13 +255,22 @@ def track_shots_with_sam2(
                                 offload_state_to_cpu=offload_to_cpu,
                             )
                             if c_idx == 0:
-                                predictor.add_new_points_or_box(
-                                    inference_state=state,
-                                    frame_idx=0,
-                                    obj_id=1,
-                                    points=pts_arr,
-                                    labels=lbl_arr,
-                                )
+                                if init_whole_mask is not None and bool(init_whole_mask.any()):
+                                    predictor.add_new_mask(
+                                        inference_state=state,
+                                        frame_idx=0,
+                                        obj_id=1,
+                                        mask=init_whole_mask.astype(bool),
+                                    )
+                                else:
+                                    predictor.add_new_points_or_box(
+                                        inference_state=state,
+                                        frame_idx=0,
+                                        obj_id=1,
+                                        points=pts_arr,
+                                        labels=lbl_arr,
+                                        box=box_arr,
+                                    )
                             elif carry_mask is not None and bool(carry_mask.any()):
                                 predictor.add_new_mask(
                                     inference_state=state,
@@ -261,6 +330,7 @@ def track_shots_with_sam2(
                     if device == "cuda":
                         torch.cuda.empty_cache()
     finally:
+        del image_predictor
         del predictor
         gc.collect()
         if device == "cuda":

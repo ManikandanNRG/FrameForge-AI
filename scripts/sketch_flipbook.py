@@ -1284,6 +1284,135 @@ def detect_shots_for_video(
                 shutil.rmtree(d, ignore_errors=True)
 
 
+def _create_pose_only_landmarker():
+    """Creates a MediaPipe PoseLandmarker solely for expanding 1-click SAM 2 shot prompts to whole-person boxes."""
+    if HAS_MEDIAPIPE and os.path.exists(POSE_MODEL_PATH):
+        try:
+            opts = mp_vision.PoseLandmarkerOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=POSE_MODEL_PATH),
+                num_poses=6,
+                min_pose_detection_confidence=0.30,
+                min_pose_presence_confidence=0.30,
+                output_segmentation_masks=True,
+            )
+            return mp_vision.PoseLandmarker.create_from_options(opts)
+        except Exception:
+            return None
+    return None
+
+
+def _expand_sam2_shot_prompts(
+    frame0_rgb: np.ndarray,
+    base_clicks: List[Dict],
+    pose_landmarker,
+) -> Tuple[List[Dict], Optional[List[float]], bool]:
+    """Turns 1 user click into whole-person guidance (head+torso+hips+box & negative backup clicks).
+
+    Prevents SAM 2 from selecting only an isolated arm, white saree, or gold stripe on close-ups.
+    Never attaches a pose skeleton unless the user's click actually falls inside that person's body.
+    """
+    h, w = frame0_rgb.shape[:2]
+    if not base_clicks:
+        return [{"x": w * 0.5, "y": h * 0.45, "label": 1}], None, True
+
+    if len(base_clicks) > 1 or pose_landmarker is None:
+        return base_clicks, None, len(base_clicks) == 1
+
+    ck0 = base_clicks[0]
+    if "xNorm" in ck0 and "yNorm" in ck0:
+        cx_px = float(np.clip(float(ck0["xNorm"]), 0.0, 1.0)) * max(1, w - 1)
+        cy_px = float(np.clip(float(ck0["yNorm"]), 0.0, 1.0)) * max(1, h - 1)
+    else:
+        cx_px = float(np.clip(float(ck0.get("x", w * 0.5)), 0.0, max(1, w - 1)))
+        cy_px = float(np.clip(float(ck0.get("y", h * 0.45)), 0.0, max(1, h - 1)))
+
+    pts_out: List[Dict] = [{"x": cx_px, "y": cy_px, "label": 1}]
+    box_out: Optional[List[float]] = None
+
+    try:
+        mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame0_rgb))
+        pr = pose_landmarker.detect(mp_img)
+    except Exception:
+        return pts_out, None, True
+
+    if not pr or not pr.pose_landmarks or not pr.segmentation_masks:
+        return pts_out, None, True
+
+    ix = max(0, min(w - 1, int(round(cx_px))))
+    iy = max(0, min(h - 1, int(round(cy_px))))
+    r_pad = 18
+    y_lo, y_hi = max(0, iy - r_pad), min(h, iy + r_pad + 1)
+    x_lo, x_hi = max(0, ix - r_pad), min(w, ix + r_pad + 1)
+
+    matched_idx: Optional[int] = None
+    best_score = 1e9
+    segs_hw: List[np.ndarray] = []
+    for pi, (lm, seg) in enumerate(zip(pr.pose_landmarks, pr.segmentation_masks)):
+        seg_arr = cv2.resize(np.squeeze(seg.numpy_view()).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+        segs_hw.append(seg_arr)
+        click_inside = (seg_arr[iy, ix] > 0.35) or (float(seg_arr[y_lo:y_hi, x_lo:x_hi].max()) > 0.48)
+        if not click_inside:
+            continue
+        tx = float(np.mean([lm[k].x * w for k in (0, 11, 12, 23, 24)]))
+        ty = float(np.mean([lm[k].y * h for k in (0, 11, 12, 23, 24)]))
+        d = math.hypot(tx - cx_px, ty - cy_px) - (500.0 if seg_arr[iy, ix] > 0.45 else 0.0)
+        if d < best_score:
+            best_score = d
+            matched_idx = pi
+
+    if matched_idx is None:
+        # Fast crouch/spin where Pose missed hero: keep user's 1 click cleanly, push away distinct backup dancers
+        for lm_o, seg_o in zip(pr.pose_landmarks, segs_hw):
+            ox = float(np.mean([lm_o[k].x * w for k in (11, 12, 23, 24)]))
+            oy = float(np.mean([lm_o[k].y * h for k in (11, 12, 23, 24)]))
+            if 0 <= ox < w and 0 <= oy < h and math.hypot(ox - cx_px, oy - cy_px) > max(70.0, w * 0.14):
+                if seg_o[int(round(oy)), int(round(ox))] > 0.45:
+                    pts_out.append({"x": ox, "y": oy, "label": 0})
+        return pts_out, None, True
+
+    hlm = pr.pose_landmarks[matched_idx]
+    hseg = segs_hw[matched_idx] > 0.38
+    ys, xs = np.where(hseg)
+    if len(xs) > 50 and len(ys) > 50:
+        px_pad = max(12, int((xs.max() - xs.min()) * 0.05))
+        py_pad = max(16, int((ys.max() - ys.min()) * 0.07))
+        cand_x0 = float(max(0, int(xs.min()) - px_pad))
+        cand_y0 = float(max(0, int(ys.min()) - py_pad))
+        cand_x1 = float(min(w - 1, int(xs.max()) + px_pad))
+        cand_y1 = float(min(h - 1, int(ys.max()) + py_pad))
+        # Avoid full-frame boxes that sweep over flanking backup dancers on multi-person shots
+        if (cand_x1 - cand_x0) < w * 0.88:
+            box_out = [cand_x0, cand_y0, cand_x1, cand_y1]
+
+    # Add head/nose, chest midpoint, hip midpoint + visible elbows/wrists inside whole-body prompt
+    for k_group, min_vis in (([0], 0.25), ([11, 12], 0.20), ([23, 24], 0.20)):
+        gx = float(np.mean([hlm[k].x * w for k in k_group]))
+        gy = float(np.mean([hlm[k].y * h for k in k_group]))
+        gvis = float(np.mean([hlm[k].visibility for k in k_group]))
+        if gvis >= min_vis and 0.0 <= gx < w and 0.0 <= gy < h:
+            if math.hypot(gx - cx_px, gy - cy_px) > 14.0:
+                pts_out.append({"x": gx, "y": gy, "label": 1})
+
+    for j_idx in (13, 14, 15, 16):
+        jx, jy = float(hlm[j_idx].x * w), float(hlm[j_idx].y * h)
+        if hlm[j_idx].visibility > 0.50 and 4.0 <= jx < w - 4 and 4.0 <= jy < h - 4:
+            if hseg[int(round(jy)), int(round(jx))]:
+                pts_out.append({"x": jx, "y": jy, "label": 1})
+
+    for pj, (lm_o, seg_o) in enumerate(zip(pr.pose_landmarks, segs_hw)):
+        if pj == matched_idx:
+            continue
+        if math.hypot((lm_o[0].x - hlm[0].x) * w, (lm_o[0].y - hlm[0].y) * h) < 42.0:
+            continue
+        ox = float(np.mean([lm_o[k].x * w for k in (11, 12, 23, 24)]))
+        oy = float(np.mean([lm_o[k].y * h for k in (11, 12, 23, 24)]))
+        oix, oiy = max(0, min(w - 1, int(round(ox)))), max(0, min(h - 1, int(round(oy))))
+        if 0.0 <= ox < w and 0.0 <= oy < h and (not hseg[oiy, oix]) and seg_o[oiy, oix] > 0.40:
+            pts_out.append({"x": ox, "y": oy, "label": 0})
+
+    return pts_out, box_out, False
+
+
 def _run_sam2_isolation(
     cropped_frames: List[np.ndarray],
     clicks_spec: Optional[str],
@@ -1306,6 +1435,7 @@ def _run_sam2_isolation(
                     clicks_by_shot[int(entry["shotIndex"])] = entry
 
     shot_starts = _detect_visual_shot_boundaries(cropped_frames, min_shot_len=min_shot_len)
+    pose_landmarker = _create_pose_only_landmarker()
     work_dir = tempfile.mkdtemp(prefix="flipbook_sam2_")
     frames_dir = os.path.join(work_dir, "frames")
     masks_dir = os.path.join(work_dir, "masks")
@@ -1328,12 +1458,24 @@ def _run_sam2_isolation(
                 clicks_list = [{"xNorm": float(c_entry["xNorm"]), "yNorm": float(c_entry["yNorm"]), "label": 1}]
             elif "x" in c_entry and "y" in c_entry:
                 clicks_list = [{"x": float(c_entry["x"]), "y": float(c_entry["y"]), "label": 1}]
+
+            is_skip = bool(c_entry.get("skip", False))
+            exp_clicks = clicks_list
+            exp_box: Optional[List[float]] = None
+            prefer_whole = False
+            if (not is_skip) and i0 < len(cropped_frames):
+                exp_clicks, exp_box, prefer_whole = _expand_sam2_shot_prompts(
+                    cropped_frames[i0], clicks_list, pose_landmarker
+                )
+
             shots_payload.append({
                 "shotIndex": s_idx,
                 "startFrame": i0,
                 "endFrame": i1,
-                "skip": bool(c_entry.get("skip", False)),
-                "clicks": clicks_list,
+                "skip": is_skip,
+                "clicks": exp_clicks,
+                "box": exp_box,
+                "preferWholeMask": prefer_whole,
             })
 
         with open(shots_json, "w", encoding="utf-8") as sf:

@@ -13,8 +13,10 @@ import {
   SKETCH_ASPECT_DIMENSIONS,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookIsolationBackend,
   type FlipbookPadShape,
   type FlipbookStyle,
+  type Sam2ShotClick,
   type SketchAspectRatio,
 } from "@/lib/media/sketch-renderer";
 
@@ -113,6 +115,42 @@ export const POST = apiHandler(async (req) => {
   const rawCropBottom = Number(formData.get("cropBottomPercent") ?? 8);
   const cropBottomPercent = Number.isFinite(rawCropBottom) ? Math.max(0, Math.min(28, rawCropBottom)) : 8;
   const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
+
+  const rawBackend = String(formData.get("isolationBackend") || "legacy").trim();
+  const isolationBackend: FlipbookIsolationBackend = rawBackend === "sam2" ? "sam2" : "legacy";
+  const sam2ClicksRaw = String(formData.get("sam2Clicks") || "").trim();
+  let sam2Clicks: Sam2ShotClick[] | undefined;
+  if (isolationBackend === "sam2" && sam2ClicksRaw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(sam2ClicksRaw);
+    } catch {
+      throw badRequest("Invalid sam2Clicks JSON format.");
+    }
+    if (!Array.isArray(parsed)) {
+      throw badRequest("sam2Clicks must be a JSON array.");
+    }
+    sam2Clicks = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const shotIndex = Number(rec.shotIndex);
+      const xNorm = Number(rec.xNorm);
+      const yNorm = Number(rec.yNorm);
+      if (!Number.isInteger(shotIndex) || shotIndex < 0) {
+        throw badRequest("Each SAM 2 shot click must have a non-negative integer shotIndex.");
+      }
+      if (!rec.skip && (!Number.isFinite(xNorm) || !Number.isFinite(yNorm))) {
+        throw badRequest(`Missing valid coordinates for shot #${shotIndex + 1}.`);
+      }
+      sam2Clicks.push({
+        shotIndex,
+        xNorm: Number.isFinite(xNorm) ? Math.max(0, Math.min(1, xNorm)) : 0.5,
+        yNorm: Number.isFinite(yNorm) ? Math.max(0, Math.min(1, yNorm)) : 0.45,
+        skip: Boolean(rec.skip),
+      });
+    }
+  }
 
   if (
     sourceType !== "grid" &&
@@ -252,6 +290,8 @@ export const POST = apiHandler(async (req) => {
     cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
     audioMode,
     customAudioPath: resolvedCustomAudio,
+    isolationBackend: sourceType === "video" ? isolationBackend : "legacy",
+    sam2Clicks: sourceType === "video" ? sam2Clicks : undefined,
   });
 
   if (!rendered.success || !existsSync(outputVideoPath)) {

@@ -259,6 +259,28 @@ export default function SketchStudioPage() {
   const [flipAudioMode, setFlipAudioMode] = useState<
     "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute"
   >("song_and_flip");
+  const [flipIsolationBackend, setFlipIsolationBackend] = useState<"legacy" | "sam2">("legacy");
+  const [detectingShots, setDetectingShots] = useState<boolean>(false);
+  const [detectedShotsResult, setDetectedShotsResult] = useState<{
+    sourceVideoPath: string;
+    frameCount: number;
+    width: number;
+    height: number;
+    shots: Array<{
+      shotIndex: number;
+      startFrame: number;
+      endFrame: number;
+      frameCount: number;
+      startSec: number;
+      endSec: number;
+      previewImagePath: string;
+      width: number;
+      height: number;
+    }>;
+  } | null>(null);
+  const [sam2ClicksByShot, setSam2ClicksByShot] = useState<
+    Record<number, { xNorm: number; yNorm: number; skip?: boolean }>
+  >({});
   const [flipPreviewPath, setFlipPreviewPath] = useState<string | null>(null);
   const [flipPreviewVersion, setFlipPreviewVersion] = useState<number>(0);
   const [flipPreviewLabel, setFlipPreviewLabel] = useState<string>("");
@@ -578,9 +600,49 @@ export default function SketchStudioPage() {
     }
   }
 
+  function resetDetectedShots() {
+    setDetectedShotsResult(null);
+    setSam2ClicksByShot({});
+  }
+
+  async function detectFlipbookShotsUi() {
+    const reuseVideoPath =
+      detectedShotsResult?.sourceVideoPath || extractedVideo?.sourceVideoPath;
+    if (!flipVideoFile && !reuseVideoPath) {
+      setError("Upload a short dance/action MP4 clip (or extract a video in Step 0 first).");
+      return;
+    }
+    setDetectingShots(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      if (flipVideoFile) form.append("video", flipVideoFile);
+      else if (reuseVideoPath) form.append("existingVideoPath", reuseVideoPath);
+      form.append("startSec", String(flipStartSec));
+      form.append("endSec", String(flipEndSec));
+      form.append("flipFps", String(flipFps));
+      form.append("cropBottomPercent", String(flipCropBottomPercent));
+
+      const r = await fetch("/api/sketch-studio/detect-shots", {
+        method: "POST",
+        body: form,
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Could not detect camera shots.");
+      setDetectedShotsResult(d.data);
+      setSam2ClicksByShot({});
+    } catch (err: any) {
+      setError(err?.message || "Shot detection error");
+    } finally {
+      setDetectingShots(false);
+    }
+  }
+
   async function runFlipbook(previewOnly: boolean) {
     const reuseVideoPath =
-      flipSourceType === "video" && !flipVideoFile ? extractedVideo?.sourceVideoPath : undefined;
+      flipSourceType === "video" && !flipVideoFile
+        ? (detectedShotsResult?.sourceVideoPath || extractedVideo?.sourceVideoPath)
+        : undefined;
 
     if (flipSourceType === "video" && !flipVideoFile && !reuseVideoPath) {
       setError("Upload a short dance/action MP4 clip (or extract a video in Step 0 first).");
@@ -591,6 +653,29 @@ export default function SketchStudioPage() {
       return;
     }
 
+    const useSam2Now =
+      flipSourceType === "video" &&
+      (flipIsolateSubject || flipStyle === "cutout_puppets") &&
+      flipIsolationBackend === "sam2" &&
+      !previewOnly;
+
+    if (useSam2Now) {
+      if (!detectedShotsResult || detectedShotsResult.shots.length === 0) {
+        setError('Click "Detect Shots" first and click the lead dancer in each shot.');
+        return;
+      }
+      const missingShot = detectedShotsResult.shots.find((s) => {
+        const c = sam2ClicksByShot[s.shotIndex];
+        return !c || (!c.skip && (typeof c.xNorm !== "number" || typeof c.yNorm !== "number"));
+      });
+      if (missingShot) {
+        setError(
+          `Please click on the lead dancer in Shot #${missingShot.shotIndex + 1} (or mark Skip Shot).`
+        );
+        return;
+      }
+    }
+
     if (previewOnly) setFlipPreviewing(true);
     else setFlipRendering(true);
     setError(null);
@@ -599,8 +684,13 @@ export default function SketchStudioPage() {
       const form = new FormData();
       form.append("sourceType", flipSourceType);
       if (flipSourceType === "video") {
-        if (flipVideoFile) form.append("video", flipVideoFile);
-        else if (reuseVideoPath) form.append("existingVideoPath", reuseVideoPath);
+        if (flipVideoFile && !detectedShotsResult?.sourceVideoPath) {
+          form.append("video", flipVideoFile);
+        } else if (reuseVideoPath) {
+          form.append("existingVideoPath", reuseVideoPath);
+        } else if (flipVideoFile) {
+          form.append("video", flipVideoFile);
+        }
       } else if (flipGridFile) {
         form.append("gridImage", flipGridFile);
         form.append("gridCols", String(flipGridCols));
@@ -626,6 +716,19 @@ export default function SketchStudioPage() {
       if (flipPageLyrics.trim()) form.append("pageLyrics", flipPageLyrics.trim());
       form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
+      form.append("isolationBackend", useSam2Now ? "sam2" : "legacy");
+      if (useSam2Now && detectedShotsResult) {
+        const clicksList = detectedShotsResult.shots.map((s) => {
+          const c = sam2ClicksByShot[s.shotIndex];
+          return {
+            shotIndex: s.shotIndex,
+            xNorm: c?.xNorm ?? 0.5,
+            yNorm: c?.yNorm ?? 0.45,
+            skip: Boolean(c?.skip),
+          };
+        });
+        form.append("sam2Clicks", JSON.stringify(clicksList));
+      }
       if (
         flipAudioMode === "custom_audio" ||
         flipAudioMode === "song_and_flip" ||
@@ -1253,6 +1356,7 @@ export default function SketchStudioPage() {
                             const f = e.target.files?.[0] || null;
                             setFlipVideoFile(f);
                             setFlipPreviewPath(null);
+                            resetDetectedShots();
                           }}
                         />
                         <div className="h-9 w-9 rounded-lg bg-white border border-amber-200 flex items-center justify-center shrink-0">
@@ -1282,7 +1386,10 @@ export default function SketchStudioPage() {
                             min={0}
                             step={0.5}
                             value={flipStartSec}
-                            onChange={(e) => setFlipStartSec(Math.max(0, Number(e.target.value) || 0))}
+                            onChange={(e) => {
+                              setFlipStartSec(Math.max(0, Number(e.target.value) || 0));
+                              resetDetectedShots();
+                            }}
                             className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
                           />
                         </div>
@@ -1295,7 +1402,10 @@ export default function SketchStudioPage() {
                             min={2}
                             step={0.5}
                             value={flipEndSec}
-                            onChange={(e) => setFlipEndSec(Math.max(flipStartSec + 2, Number(e.target.value) || 8))}
+                            onChange={(e) => {
+                              setFlipEndSec(Math.max(flipStartSec + 2, Number(e.target.value) || 8));
+                              resetDetectedShots();
+                            }}
                             className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
                           />
                         </div>
@@ -1309,7 +1419,10 @@ export default function SketchStudioPage() {
                                 <button
                                   key={preset}
                                   type="button"
-                                  onClick={() => setFlipFps(preset)}
+                                  onClick={() => {
+                                    setFlipFps(preset);
+                                    resetDetectedShots();
+                                  }}
                                   className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition ${
                                     flipFps === preset
                                       ? "bg-amber-600 text-white"
@@ -1326,7 +1439,10 @@ export default function SketchStudioPage() {
                             min={4}
                             max={14}
                             value={flipFps}
-                            onChange={(e) => setFlipFps(Number(e.target.value))}
+                            onChange={(e) => {
+                              setFlipFps(Number(e.target.value));
+                              resetDetectedShots();
+                            }}
                             className="w-full accent-amber-600 mt-1"
                           />
                         </div>
@@ -1339,7 +1455,10 @@ export default function SketchStudioPage() {
                             min={0}
                             max={22}
                             value={flipCropBottomPercent}
-                            onChange={(e) => setFlipCropBottomPercent(Number(e.target.value))}
+                            onChange={(e) => {
+                              setFlipCropBottomPercent(Number(e.target.value));
+                              resetDetectedShots();
+                            }}
                             className="w-full accent-amber-600 mt-1.5"
                           />
                         </div>
@@ -1843,6 +1962,167 @@ export default function SketchStudioPage() {
                         placeholder={"Add song lyrics or captions printed cleanly on top of the flipping paper pages (e.g.\n0-1.1: GUESS THIS SONG!\n1.1-4.0: Venmathi venmathiye nillu\n4.0-8.0: Nee vaanathu megathukku sollu\n— or leave blank for clean art pages)"}
                         className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none"
                       />
+                    </div>
+                  )}
+
+                  {flipSourceType === "video" && (flipIsolateSubject || flipStyle === "cutout_puppets") && (
+                    <div className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-extrabold text-slate-900">
+                            🎯 Cutout Tracking Method
+                          </p>
+                          <p className="text-[9px] text-slate-500">
+                            Classic Auto needs no clicks; SAM 2 Click-Tracked follows the dancer you click across each camera shot cleanly.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setFlipIsolationBackend("legacy")}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              flipIsolationBackend === "legacy"
+                                ? "bg-slate-900 text-white border-slate-900"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            Classic Auto (No Click)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFlipIsolationBackend("sam2")}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              flipIsolationBackend === "sam2"
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            SAM 2 Click-Tracked (GPU)
+                          </button>
+                        </div>
+                      </div>
+
+                      {flipIsolationBackend === "sam2" && (
+                        <div className="space-y-2 border-t border-slate-200 pt-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[10px] text-slate-700">
+                              <b>Step 1:</b> Detect camera cuts → <b>Step 2:</b> Click the lead dancer once in each shot below.
+                            </p>
+                            <button
+                              type="button"
+                              disabled={detectingShots || flipRendering}
+                              onClick={() => void detectFlipbookShotsUi()}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1 text-[10px] font-extrabold text-white transition disabled:opacity-50"
+                            >
+                              {detectingShots ? (
+                                <>
+                                  <RefreshCw className="h-3 w-3 animate-spin" />
+                                  Detecting Shots...
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="h-3 w-3" />
+                                  {detectedShotsResult ? "Re-Detect Shots" : "Detect Camera Shots"}
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {detectedShotsResult && detectedShotsResult.shots.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[10px] font-bold text-emerald-900">
+                                Found {detectedShotsResult.shots.length} shot(s) ({detectedShotsResult.frameCount} cards) · Clicked{" "}
+                                {
+                                  detectedShotsResult.shots.filter((s) => {
+                                    const c = sam2ClicksByShot[s.shotIndex];
+                                    return Boolean(c && (c.skip || (typeof c.xNorm === "number" && typeof c.yNorm === "number")));
+                                  }).length
+                                }
+                                /{detectedShotsResult.shots.length}
+                              </p>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                                {detectedShotsResult.shots.map((shot) => {
+                                  const ck = sam2ClicksByShot[shot.shotIndex];
+                                  const hasPoint = Boolean(ck && !ck.skip && typeof ck.xNorm === "number");
+                                  const isSkipped = Boolean(ck?.skip);
+                                  return (
+                                    <div
+                                      key={shot.shotIndex}
+                                      className={`rounded-lg border p-1.5 bg-white space-y-1 ${
+                                        isSkipped
+                                          ? "border-slate-300 opacity-60"
+                                          : hasPoint
+                                          ? "border-emerald-500 ring-1 ring-emerald-400"
+                                          : "border-amber-300"
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1 text-[9px] font-bold text-slate-700">
+                                        <span>
+                                          Shot #{shot.shotIndex + 1} ({shot.startSec.toFixed(1)}–{shot.endSec.toFixed(1)}s)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSam2ClicksByShot((prev) => ({
+                                              ...prev,
+                                              [shot.shotIndex]: {
+                                                xNorm: prev[shot.shotIndex]?.xNorm ?? 0.5,
+                                                yNorm: prev[shot.shotIndex]?.yNorm ?? 0.45,
+                                                skip: !prev[shot.shotIndex]?.skip,
+                                              },
+                                            }))
+                                          }
+                                          className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                        >
+                                          {isSkipped ? "Include" : "Skip"}
+                                        </button>
+                                      </div>
+                                      <div
+                                        className="relative w-full max-h-56 overflow-hidden rounded border border-slate-200 bg-slate-900 cursor-crosshair select-none mx-auto"
+                                        style={{ aspectRatio: `${Math.max(1, shot.width)} / ${Math.max(1, shot.height)}` }}
+                                        onClick={(e) => {
+                                          const rect = e.currentTarget.getBoundingClientRect();
+                                          const xNorm = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                                          const yNorm = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+                                          setSam2ClicksByShot((prev) => ({
+                                            ...prev,
+                                            [shot.shotIndex]: { xNorm, yNorm, skip: false },
+                                          }));
+                                        }}
+                                      >
+                                        <img
+                                          src={fileUrl(shot.previewImagePath, `shot-${shot.shotIndex}`)}
+                                          alt={`Shot ${shot.shotIndex + 1} first frame`}
+                                          draggable={false}
+                                          className="w-full h-full object-fill pointer-events-none"
+                                        />
+                                        {hasPoint && ck && (
+                                          <div
+                                            className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                                            style={{
+                                              left: `${ck.xNorm * 100}%`,
+                                              top: `${ck.yNorm * 100}%`,
+                                            }}
+                                          >
+                                            <div className="h-4 w-4 rounded-full bg-emerald-500 border-2 border-white shadow-md" />
+                                          </div>
+                                        )}
+                                      </div>
+                                      <p className="text-[9px] text-center font-semibold text-slate-600">
+                                        {isSkipped
+                                          ? "Skipped"
+                                          : hasPoint
+                                          ? "✓ Dancer selected"
+                                          : "Click dancer above"}
+                                      </p>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 

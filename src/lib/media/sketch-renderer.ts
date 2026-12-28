@@ -214,6 +214,46 @@ export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
 export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
 export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
+export type FlipbookIsolationBackend = "legacy" | "sam2";
+
+export interface Sam2ShotClick {
+  shotIndex: number;
+  xNorm: number;
+  yNorm: number;
+  skip?: boolean;
+}
+
+export interface DetectedFlipbookShot {
+  shotIndex: number;
+  startFrame: number;
+  endFrame: number;
+  frameCount: number;
+  startSec: number;
+  endSec: number;
+  previewImagePath: string;
+  width: number;
+  height: number;
+}
+
+export interface DetectFlipbookShotsOptions {
+  inputVideoPath: string;
+  outputJsonPath: string;
+  previewDir: string;
+  startSec?: number;
+  endSec?: number;
+  flipFps?: number;
+  cropBottomPercent?: number;
+}
+
+export interface DetectFlipbookShotsResult {
+  success: boolean;
+  frameCount: number;
+  width: number;
+  height: number;
+  flipFps: number;
+  shots: DetectedFlipbookShot[];
+  error?: string;
+}
 
 export interface RenderFlipbookOptions {
   outputPath: string;
@@ -237,6 +277,115 @@ export interface RenderFlipbookOptions {
   audioMode?: FlipbookAudioMode;
   customAudioPath?: string;
   previewOnly?: boolean;
+  isolationBackend?: FlipbookIsolationBackend;
+  sam2Clicks?: Sam2ShotClick[];
+  sam2ChunkFrames?: number;
+}
+
+/**
+ * Spawns `scripts/sketch_flipbook.py --detect-shots-json` to split camera cuts
+ * and extract one preview frame per shot for one-click-per-shot SAM 2 tracking.
+ */
+export async function detectFlipbookShots(
+  opts: DetectFlipbookShotsOptions,
+): Promise<DetectFlipbookShotsResult> {
+  const pythonBin = findPython();
+  if (!pythonBin) {
+    return {
+      success: false,
+      frameCount: 0,
+      width: 0,
+      height: 0,
+      flipFps: opts.flipFps ?? 10,
+      shots: [],
+      error: "Python 3 executable not found on system PATH.",
+    };
+  }
+
+  const ffmpegBin = findFfmpeg();
+  if (!ffmpegBin) {
+    return {
+      success: false,
+      frameCount: 0,
+      width: 0,
+      height: 0,
+      flipFps: opts.flipFps ?? 10,
+      shots: [],
+      error: "FFmpeg binary not found on system.",
+    };
+  }
+
+  const scriptPath = path.resolve(process.cwd(), "scripts", "sketch_flipbook.py");
+  if (!existsSync(scriptPath)) {
+    return {
+      success: false,
+      frameCount: 0,
+      width: 0,
+      height: 0,
+      flipFps: opts.flipFps ?? 10,
+      shots: [],
+      error: `Missing flipbook script at ${scriptPath}`,
+    };
+  }
+
+  await mkdir(path.dirname(opts.outputJsonPath), { recursive: true });
+  await mkdir(opts.previewDir, { recursive: true });
+
+  const startSec = Math.max(0, opts.startSec ?? 0);
+  const endSec = Math.max(startSec + 2, opts.endSec ?? 12);
+  const flipFps = Math.max(3, Math.min(15, opts.flipFps ?? 10));
+
+  const pyArgs = [
+    ...(pythonBin === "py" ? ["-3"] : []),
+    scriptPath,
+    "--input-video", opts.inputVideoPath,
+    "--start-sec", String(startSec),
+    "--end-sec", String(endSec),
+    "--flip-fps", String(flipFps),
+    "--crop-bottom", ((Math.max(0, Math.min(28, opts.cropBottomPercent ?? 8))) / 100).toFixed(3),
+    "--ffmpeg", ffmpegBin,
+    "--detect-shots-json", opts.outputJsonPath,
+    "--detect-shots-dir", opts.previewDir,
+  ];
+
+  const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
+    const child = spawn(pythonBin, pyArgs, { windowsHide: true });
+    let stderr = "";
+    child.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+    child.on("error", (err) => resolve({ code: 1, stderr: err.message }));
+  });
+
+  if (result.code !== 0 || !existsSync(opts.outputJsonPath)) {
+    return {
+      success: false,
+      frameCount: 0,
+      width: 0,
+      height: 0,
+      flipFps,
+      shots: [],
+      error: result.stderr.slice(-600) || "Shot detection failed.",
+    };
+  }
+
+  const { readFile } = await import("node:fs/promises");
+  const raw = JSON.parse(await readFile(opts.outputJsonPath, "utf-8")) as {
+    frameCount?: number;
+    width?: number;
+    height?: number;
+    flipFps?: number;
+    shots?: DetectedFlipbookShot[];
+  };
+  return {
+    success: true,
+    frameCount: Number(raw.frameCount ?? 0),
+    width: Number(raw.width ?? 0),
+    height: Number(raw.height ?? 0),
+    flipFps: Number(raw.flipFps ?? flipFps),
+    shots: Array.isArray(raw.shots) ? raw.shots : [],
+  };
 }
 
 /**
@@ -298,6 +447,14 @@ export async function renderFlipbookVideo(
     await writeFile(lyricsFilePath, opts.pageLyrics.trim(), "utf-8");
   }
 
+  const isolationBackend: FlipbookIsolationBackend = opts.isolationBackend === "sam2" ? "sam2" : "legacy";
+  let sam2ClicksFilePath: string | undefined;
+  if (isolationBackend === "sam2" && opts.sam2Clicks && opts.sam2Clicks.length > 0) {
+    const { writeFile } = await import("node:fs/promises");
+    sam2ClicksFilePath = path.join(path.dirname(opts.outputPath), "sam2_clicks.json");
+    await writeFile(sam2ClicksFilePath, JSON.stringify({ clicks: opts.sam2Clicks }), "utf-8");
+  }
+
   const pyArgs = [
     ...(pythonBin === "py" ? ["-3"] : []),
     scriptPath,
@@ -330,6 +487,9 @@ export async function renderFlipbookVideo(
     ...(opts.customAudioPath && audioMode !== "paper_asmr" && audioMode !== "mute"
       ? ["--custom-audio", opts.customAudioPath]
       : []),
+    "--isolation-backend", isolationBackend,
+    ...(sam2ClicksFilePath ? ["--sam2-clicks-json", sam2ClicksFilePath] : []),
+    ...(opts.sam2ChunkFrames ? ["--sam2-chunk-frames", String(Math.max(4, Math.round(opts.sam2ChunkFrames)))] : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),
   ];

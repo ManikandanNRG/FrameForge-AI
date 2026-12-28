@@ -1112,6 +1112,259 @@ def _smooth_video_masks(masks: List[Optional[np.ndarray]]) -> List[Optional[np.n
     return out
 
 
+def _detect_visual_shot_boundaries(
+    frames: List[np.ndarray],
+    min_shot_len: int = 4,
+) -> List[int]:
+    """Detects camera-cut boundaries `[0, ..., n]` purely from frame histograms & spatial changes."""
+    n = len(frames)
+    if n <= 1:
+        return [0, n] if n == 1 else [0]
+
+    shot_starts: List[int] = [0]
+    prev_hsv: Optional[np.ndarray] = None
+    prev_small: Optional[np.ndarray] = None
+    min_gap = max(2, int(min_shot_len))
+    for i, fr in enumerate(frames):
+        sm = cv2.resize(cv2.GaussianBlur(fr, (5, 5), 0), (64, 64), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
+        cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
+        if prev_hsv is not None and prev_small is not None and (i - shot_starts[-1]) >= min_gap:
+            bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
+            mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
+            if (bhat > 0.30 and mae > 18.0) or mae > 34.0:
+                shot_starts.append(i)
+        prev_hsv = hist
+        prev_small = sm
+    shot_starts.append(n)
+    return shot_starts
+
+
+def _create_face_only_detector():
+    """Creates a lightweight MediaPipe face detector (no segmentation/pose) for SAM 2 small-face clarity."""
+    if HAS_MEDIAPIPE and os.path.exists(FACE_MODEL_PATH):
+        try:
+            opts = mp_vision.FaceDetectorOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=FACE_MODEL_PATH),
+                min_detection_confidence=0.35,
+            )
+            return mp_vision.FaceDetector.create_from_options(opts)
+        except Exception:
+            return None
+    return None
+
+
+def _detect_face_box_in_mask(
+    rgb_arr: np.ndarray,
+    fg_mask: Optional[np.ndarray],
+    face_detector,
+) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]:
+    """Finds the lead subject's normalized face oval `((cx_n, cy_n), (rx_n, ry_n), angle)` inside `fg_mask`."""
+    h_m, w_m, _ = rgb_arr.shape
+    cands: List[Tuple[float, float, float, float]] = []
+    if face_detector is not None:
+        try:
+            mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb_arr))
+            fr = face_detector.detect(mp_img)
+            if fr and fr.detections:
+                for det in fr.detections:
+                    bb = det.bounding_box
+                    cands.append((float(bb.origin_x), float(bb.origin_y), float(bb.width), float(bb.height)))
+        except Exception:
+            pass
+    if not cands and _FACE_CASCADE is not None:
+        gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
+        for fx, fy, fw, fh in _FACE_CASCADE.detectMultiScale(gray, 1.12, 3, minSize=(20, 20)):
+            cands.append((float(fx), float(fy), float(fw), float(fh)))
+    if not cands:
+        return None
+
+    best_box = None
+    best_score = -1.0
+    for fx, fy, fw, fh in cands:
+        cx_px = fx + fw * 0.5
+        cy_px = fy + fh * 0.5
+        ix = max(0, min(w_m - 1, int(round(cx_px))))
+        iy = max(0, min(h_m - 1, int(round(cy_px))))
+        if fg_mask is not None and float(fg_mask[iy, ix]) < 0.25:
+            x0, x1 = max(0, int(fx)), min(w_m, int(fx + fw))
+            y0, y1 = max(0, int(fy)), min(h_m, int(fy + fh))
+            if x1 <= x0 or y1 <= y0 or float((fg_mask[y0:y1, x0:x1] > 0.30).mean()) < 0.30:
+                continue
+        sc = (fw * fh) - abs((cx_px / max(1, w_m)) - 0.5) * 400.0
+        if sc > best_score:
+            best_score = sc
+            best_box = (cx_px / max(1, w_m), cy_px / max(1, h_m), (fw * 0.55) / max(1, w_m), (fh * 0.65) / max(1, h_m))
+    if best_box is None:
+        return None
+    return ((best_box[0], best_box[1]), (best_box[2], best_box[3]), 0.0)
+
+
+def _resolve_sam2_python() -> str:
+    """Resolves the Python interpreter that has CUDA PyTorch + SAM 2 installed (`.venv_sam2`)."""
+    repo_root = os.path.dirname(SCRIPT_DIR)
+    candidates = [
+        os.environ.get("SAM2_PYTHON_PATH"),
+        os.path.join(repo_root, ".venv_sam2", "Scripts", "python.exe"),
+        os.path.join(repo_root, ".venv_sam2", "bin", "python"),
+    ]
+    for cand in candidates:
+        if cand and os.path.exists(cand):
+            return cand
+    raise RuntimeError(
+        "SAM 2 environment not found (.venv_sam2). Create `.venv_sam2` with PyTorch CUDA + SAM 2 or switch to Legacy Auto."
+    )
+
+
+def detect_shots_for_video(
+    ffmpeg_bin: str,
+    input_video: str,
+    out_json_path: str,
+    preview_dir: Optional[str] = None,
+    start_sec: float = 0.0,
+    end_sec: float = 12.0,
+    flip_fps: float = 10.0,
+    crop_bottom_pct: float = 0.08,
+) -> Dict:
+    """Extracts flipbook frames, splits camera cuts, writes per-shot frame-0 previews + manifest JSON."""
+    cleanup_dirs: List[str] = []
+    try:
+        raw_frames, _ = extract_cards_from_video(
+            ffmpeg_bin=ffmpeg_bin,
+            video_path=input_video,
+            start_sec=max(0.0, start_sec),
+            end_sec=max(start_sec + 2.0, end_sec),
+            flip_fps=max(3.0, min(15.0, flip_fps)),
+            cleanup_dirs=cleanup_dirs,
+        )
+        if not raw_frames:
+            raise ValueError("No usable frames found in selected video range.")
+        cropped = [_crop_bottom_watermark(fr, crop_bottom_pct) for fr in raw_frames]
+        shot_starts = _detect_visual_shot_boundaries(cropped, min_shot_len=max(3, int(round(flip_fps * 0.4))))
+        ch, cw = cropped[0].shape[:2]
+
+        out_dir = preview_dir or os.path.join(os.path.dirname(os.path.abspath(out_json_path)), "shot_previews")
+        os.makedirs(out_dir, exist_ok=True)
+        span = max(2.0, end_sec - start_sec)
+        n_total = len(cropped)
+        shots_meta = []
+        for s_idx in range(len(shot_starts) - 1):
+            i0, i1 = shot_starts[s_idx], shot_starts[s_idx + 1]
+            prev_path = os.path.join(out_dir, f"shot_{s_idx:03d}_frame0.jpg")
+            Image.fromarray(cropped[i0], mode="RGB").save(prev_path, quality=92)
+            t0 = start_sec + (i0 / float(max(1, n_total))) * span
+            t1 = start_sec + (i1 / float(max(1, n_total))) * span
+            shots_meta.append({
+                "shotIndex": s_idx,
+                "startFrame": i0,
+                "endFrame": i1,
+                "frameCount": i1 - i0,
+                "startSec": round(t0, 2),
+                "endSec": round(t1, 2),
+                "previewImagePath": prev_path,
+                "width": cw,
+                "height": ch,
+            })
+
+        payload = {
+            "frameCount": n_total,
+            "width": cw,
+            "height": ch,
+            "flipFps": flip_fps,
+            "shots": shots_meta,
+        }
+        os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)
+        with open(out_json_path, "w", encoding="utf-8") as jf:
+            json.dump(payload, jf, indent=2)
+        return payload
+    finally:
+        for d in cleanup_dirs:
+            if d and os.path.isdir(d):
+                shutil.rmtree(d, ignore_errors=True)
+
+
+def _run_sam2_isolation(
+    cropped_frames: List[np.ndarray],
+    clicks_spec: Optional[str],
+    chunk_frames: int = 60,
+    min_shot_len: int = 4,
+) -> Tuple[List[Optional[np.ndarray]], List[int]]:
+    """Tracks the user-clicked subject per shot via `.venv_sam2/scripts/sam2_tracker.py`."""
+    sam2_py = _resolve_sam2_python()
+    tracker_script = os.path.join(SCRIPT_DIR, "sam2_tracker.py")
+    if not os.path.exists(tracker_script):
+        raise RuntimeError(f"Missing SAM 2 tracker script: {tracker_script}")
+
+    clicks_by_shot: Dict[int, Dict] = {}
+    if clicks_spec:
+        parsed = json.loads(clicks_spec)
+        items = parsed.get("clicks", parsed) if isinstance(parsed, dict) else parsed
+        if isinstance(items, list):
+            for entry in items:
+                if isinstance(entry, dict) and "shotIndex" in entry:
+                    clicks_by_shot[int(entry["shotIndex"])] = entry
+
+    shot_starts = _detect_visual_shot_boundaries(cropped_frames, min_shot_len=min_shot_len)
+    work_dir = tempfile.mkdtemp(prefix="flipbook_sam2_")
+    frames_dir = os.path.join(work_dir, "frames")
+    masks_dir = os.path.join(work_dir, "masks")
+    shots_json = os.path.join(work_dir, "shots.json")
+    os.makedirs(frames_dir, exist_ok=True)
+    os.makedirs(masks_dir, exist_ok=True)
+
+    try:
+        for idx, fr in enumerate(cropped_frames):
+            Image.fromarray(fr, mode="RGB").save(os.path.join(frames_dir, f"{idx + 1:05d}.jpg"), quality=95)
+
+        shots_payload = []
+        for s_idx in range(len(shot_starts) - 1):
+            i0, i1 = shot_starts[s_idx], shot_starts[s_idx + 1]
+            c_entry = clicks_by_shot.get(s_idx, {})
+            clicks_list = []
+            if isinstance(c_entry.get("clicks"), list):
+                clicks_list = c_entry["clicks"]
+            elif "xNorm" in c_entry and "yNorm" in c_entry:
+                clicks_list = [{"xNorm": float(c_entry["xNorm"]), "yNorm": float(c_entry["yNorm"]), "label": 1}]
+            elif "x" in c_entry and "y" in c_entry:
+                clicks_list = [{"x": float(c_entry["x"]), "y": float(c_entry["y"]), "label": 1}]
+            shots_payload.append({
+                "shotIndex": s_idx,
+                "startFrame": i0,
+                "endFrame": i1,
+                "skip": bool(c_entry.get("skip", False)),
+                "clicks": clicks_list,
+            })
+
+        with open(shots_json, "w", encoding="utf-8") as sf:
+            json.dump({"shots": shots_payload}, sf)
+
+        cmd = [
+            sam2_py,
+            tracker_script,
+            "--frames-dir", frames_dir,
+            "--shots-json", shots_json,
+            "--out-masks-dir", masks_dir,
+            "--chunk-frames", str(max(4, int(chunk_frames))),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"SAM 2 tracker failed ({res.returncode}): {res.stderr[-600:]}")
+
+        masks: List[Optional[np.ndarray]] = []
+        for idx in range(len(cropped_frames)):
+            m_path = os.path.join(masks_dir, f"{idx + 1:05d}.png")
+            if not os.path.exists(m_path):
+                masks.append(None)
+                continue
+            m_arr = np.asarray(Image.open(m_path).convert("L"), dtype=np.float32) / 255.0
+            m_soft = np.clip(cv2.GaussianBlur(m_arr, (5, 5), 1.0), 0.0, 1.0)
+            masks.append(m_soft)
+        return masks, shot_starts
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def _load_card_font(size: int) -> ImageFont.ImageFont:
     for fname in ("segoesc.ttf", "arialbd.ttf", "arial.ttf"):
         try:
@@ -1921,34 +2174,38 @@ def _compute_cutout_shot_layouts(
     target_w: int,
     target_h: int,
     uniform_canvas: bool = False,
+    forced_shot_starts: Optional[List[int]] = None,
 ) -> List[Optional[Tuple[float, float, float]]]:
     """Detects camera cuts and computes one constant scale + reference anchor (scale, ref_cx, floor_y) per shot."""
     n = len(cropped_frames)
     if uniform_canvas or n == 0 or len(cards_alpha) != n:
         return [None] * n
 
-    # Detect camera shot boundaries via global HSV histogram jump + blurred downsampled pixel diff
-    shot_starts: List[int] = [0]
-    prev_hsv: Optional[np.ndarray] = None
-    prev_small: Optional[np.ndarray] = None
-    prev_h_frac: Optional[float] = None
-    for i, (fr, al) in enumerate(zip(cropped_frames, cards_alpha)):
-        sm = cv2.resize(cv2.GaussianBlur(fr, (5, 5), 0), (64, 64), interpolation=cv2.INTER_AREA)
-        hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
-        cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
-        ys_fg = np.where(al > 0.36)[0]
-        h_frac_i = float(ys_fg.max() - ys_fg.min() + 1) / float(max(1, fr.shape[0])) if len(ys_fg) > 10 else 0.5
-        if prev_hsv is not None and prev_small is not None and prev_h_frac is not None:
-            bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
-            mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
-            ratio = max(h_frac_i, prev_h_frac) / max(0.05, min(h_frac_i, prev_h_frac))
-            if (bhat > 0.30 and mae > 20.0) or (bhat > 0.22 and ratio > 1.55) or mae > 34.0:
-                shot_starts.append(i)
-        prev_hsv = hist
-        prev_small = sm
-        prev_h_frac = h_frac_i
-    shot_starts.append(n)
+    if forced_shot_starts is not None and len(forced_shot_starts) >= 2 and forced_shot_starts[-1] == n:
+        shot_starts = forced_shot_starts
+    else:
+        # Detect camera shot boundaries via global HSV histogram jump + blurred downsampled pixel diff
+        shot_starts = [0]
+        prev_hsv: Optional[np.ndarray] = None
+        prev_small: Optional[np.ndarray] = None
+        prev_h_frac: Optional[float] = None
+        for i, (fr, al) in enumerate(zip(cropped_frames, cards_alpha)):
+            sm = cv2.resize(cv2.GaussianBlur(fr, (5, 5), 0), (64, 64), interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV)
+            hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
+            cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
+            ys_fg = np.where(al > 0.36)[0]
+            h_frac_i = float(ys_fg.max() - ys_fg.min() + 1) / float(max(1, fr.shape[0])) if len(ys_fg) > 10 else 0.5
+            if prev_hsv is not None and prev_small is not None and prev_h_frac is not None:
+                bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
+                mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
+                ratio = max(h_frac_i, prev_h_frac) / max(0.05, min(h_frac_i, prev_h_frac))
+                if (bhat > 0.30 and mae > 20.0) or (bhat > 0.22 and ratio > 1.55) or mae > 34.0:
+                    shot_starts.append(i)
+            prev_hsv = hist
+            prev_small = sm
+            prev_h_frac = h_frac_i
+        shot_starts.append(n)
 
     avail_h = max(80.0, float(target_h - 90))
     layouts: List[Optional[Tuple[float, float, float]]] = [None] * n
@@ -3711,6 +3968,9 @@ def render_flipbook_video(
     output_fps: int = 30,
     preview_only: bool = False,
     ffmpeg_bin: str = "ffmpeg",
+    isolation_backend: str = "legacy",
+    sam2_clicks_spec: Optional[str] = None,
+    sam2_chunk_frames: int = 60,
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
     cleanup_dirs: List[str] = []
@@ -3760,70 +4020,95 @@ def render_flipbook_video(
         for cr in cropped_frames
     ]
     need_isolator = (isolate_subject or flip_style == "cutout_puppets") and not all(clean_flags)
-    isolator = SubjectIsolator(enabled=need_isolator)
-    raw_confs: List[Optional[np.ndarray]] = [
-        (isolator.get_raw_conf(cr) if ((isolate_subject or flip_style == "cutout_puppets") and not is_cln) else None)
-        for cr, is_cln in zip(cropped_frames, clean_flags)
-    ]
-    hero_lab_ref = _compute_hero_lab_ref(cropped_frames, raw_confs) if (input_video and need_isolator) else None
-    raw_masks: List[Optional[np.ndarray]] = []
-    valid_flags: List[bool] = []
-    face_infos: List[Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]] = []
-    for cr, rc in zip(cropped_frames, raw_confs):
-        if rc is not None:
-            iso_m = isolator.refine_mask(cr, rc, hero_lab_ref=hero_lab_ref)
-            raw_masks.append(iso_m)
-            valid_flags.append(bool(iso_m is not None and isolator.last_pose_valid))
-            face_infos.append(isolator.last_face_info)
-        else:
-            raw_masks.append(None)
-            valid_flags.append(True)
-            face_infos.append(None)
+    use_sam2 = (isolation_backend == "sam2") and bool(input_video) and need_isolator and (not preview_only)
+    forced_shot_starts: Optional[List[int]] = None
 
-    # Replace any broken/swapped/headless video frame with smooth nearby valid hero neighbors (avoids frozen multi-card statues)
-    if input_video and need_isolator and any(valid_flags) and not all(valid_flags):
-        valid_idxs = [vi for vi, ok_v in enumerate(valid_flags) if ok_v]
-        replacements: List[int] = list(range(len(cropped_frames)))
-        idx_k = 0
-        while idx_k < len(valid_flags):
-            if valid_flags[idx_k]:
-                idx_k += 1
-                continue
-            g0 = idx_k
-            while idx_k < len(valid_flags) and not valid_flags[idx_k]:
-                idx_k += 1
-            g1 = idx_k - 1
-            g_len = g1 - g0 + 1
-            left_pos = max((p for p, vi in enumerate(valid_idxs) if vi < g0), default=-1)
-            right_pos = min((p for p, vi in enumerate(valid_idxs) if vi > g1), default=-1)
-            if g_len == 1 or left_pos == -1 or right_pos == -1:
-                for k_bad in range(g0, g1 + 1):
-                    replacements[k_bad] = min(valid_idxs, key=lambda vi: abs(vi - k_bad))
+    if use_sam2:
+        raw_masks, forced_shot_starts = _run_sam2_isolation(
+            cropped_frames,
+            sam2_clicks_spec,
+            chunk_frames=sam2_chunk_frames,
+            min_shot_len=max(3, int(round(flip_fps * 0.4))),
+        )
+        # Drop any skipped-shot frames cleanly if user explicitly skipped them
+        keep_indices = [idx for idx, m in enumerate(raw_masks) if m is None or (m > 0.36).sum() > 200]
+        if keep_indices and len(keep_indices) < len(cropped_frames):
+            cropped_frames = [cropped_frames[i] for i in keep_indices]
+            raw_masks = [raw_masks[i] for i in keep_indices]
+            clean_flags = [clean_flags[i] for i in keep_indices]
+            forced_shot_starts = _detect_visual_shot_boundaries(
+                cropped_frames, min_shot_len=max(3, int(round(flip_fps * 0.4)))
+            )
+        face_detector = _create_face_only_detector()
+        face_infos: List[Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]] = [
+            _detect_face_box_in_mask(cr, mk, face_detector) for cr, mk in zip(cropped_frames, raw_masks)
+        ]
+        masks = raw_masks
+    else:
+        isolator = SubjectIsolator(enabled=need_isolator)
+        raw_confs: List[Optional[np.ndarray]] = [
+            (isolator.get_raw_conf(cr) if ((isolate_subject or flip_style == "cutout_puppets") and not is_cln) else None)
+            for cr, is_cln in zip(cropped_frames, clean_flags)
+        ]
+        hero_lab_ref = _compute_hero_lab_ref(cropped_frames, raw_confs) if (input_video and need_isolator) else None
+        raw_masks = []
+        valid_flags: List[bool] = []
+        face_infos = []
+        for cr, rc in zip(cropped_frames, raw_confs):
+            if rc is not None:
+                iso_m = isolator.refine_mask(cr, rc, hero_lab_ref=hero_lab_ref)
+                raw_masks.append(iso_m)
+                valid_flags.append(bool(iso_m is not None and isolator.last_pose_valid))
+                face_infos.append(isolator.last_face_info)
             else:
-                # Bridge gap across distinct valid poses around L and R so multi-frame gaps keep dancing smoothly
-                cand_positions = [max(0, left_pos - 1), left_pos, right_pos, min(len(valid_idxs) - 1, right_pos + 1)]
-                for offset in range(g_len):
-                    if g_len == 2:
-                        pos = left_pos if offset == 0 else right_pos
-                    else:
-                        t_frac = offset / float(max(1, g_len - 1))
-                        c_i = min(len(cand_positions) - 1, int(round(t_frac * (len(cand_positions) - 1))))
-                        pos = cand_positions[c_i]
-                    replacements[g0 + offset] = valid_idxs[pos]
-        orig_cropped = list(cropped_frames)
-        orig_masks = list(raw_masks)
-        orig_clean = list(clean_flags)
-        orig_faces = list(face_infos)
-        for k_bad in range(len(cropped_frames)):
-            if not valid_flags[k_bad]:
-                src_i = replacements[k_bad]
-                cropped_frames[k_bad] = orig_cropped[src_i]
-                raw_masks[k_bad] = orig_masks[src_i]
-                clean_flags[k_bad] = orig_clean[src_i]
-                face_infos[k_bad] = orig_faces[src_i]
+                raw_masks.append(None)
+                valid_flags.append(True)
+                face_infos.append(None)
 
-    # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
-    masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
+        # Replace any broken/swapped/headless video frame with smooth nearby valid hero neighbors (avoids frozen multi-card statues)
+        if input_video and need_isolator and any(valid_flags) and not all(valid_flags):
+            valid_idxs = [vi for vi, ok_v in enumerate(valid_flags) if ok_v]
+            replacements: List[int] = list(range(len(cropped_frames)))
+            idx_k = 0
+            while idx_k < len(valid_flags):
+                if valid_flags[idx_k]:
+                    idx_k += 1
+                    continue
+                g0 = idx_k
+                while idx_k < len(valid_flags) and not valid_flags[idx_k]:
+                    idx_k += 1
+                g1 = idx_k - 1
+                g_len = g1 - g0 + 1
+                left_pos = max((p for p, vi in enumerate(valid_idxs) if vi < g0), default=-1)
+                right_pos = min((p for p, vi in enumerate(valid_idxs) if vi > g1), default=-1)
+                if g_len == 1 or left_pos == -1 or right_pos == -1:
+                    for k_bad in range(g0, g1 + 1):
+                        replacements[k_bad] = min(valid_idxs, key=lambda vi: abs(vi - k_bad))
+                else:
+                    # Bridge gap across distinct valid poses around L and R so multi-frame gaps keep dancing smoothly
+                    cand_positions = [max(0, left_pos - 1), left_pos, right_pos, min(len(valid_idxs) - 1, right_pos + 1)]
+                    for offset in range(g_len):
+                        if g_len == 2:
+                            pos = left_pos if offset == 0 else right_pos
+                        else:
+                            t_frac = offset / float(max(1, g_len - 1))
+                            c_i = min(len(cand_positions) - 1, int(round(t_frac * (len(cand_positions) - 1))))
+                            pos = cand_positions[c_i]
+                        replacements[g0 + offset] = valid_idxs[pos]
+            orig_cropped = list(cropped_frames)
+            orig_masks = list(raw_masks)
+            orig_clean = list(clean_flags)
+            orig_faces = list(face_infos)
+            for k_bad in range(len(cropped_frames)):
+                if not valid_flags[k_bad]:
+                    src_i = replacements[k_bad]
+                    cropped_frames[k_bad] = orig_cropped[src_i]
+                    raw_masks[k_bad] = orig_masks[src_i]
+                    clean_flags[k_bad] = orig_clean[src_i]
+                    face_infos[k_bad] = orig_faces[src_i]
+
+        # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
+        masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
     cards_art: List[np.ndarray] = []
     for cr, mk, is_cln, finfo in zip(cropped_frames, masks, clean_flags, face_infos):
         src_for_art = cr
@@ -3881,6 +4166,7 @@ def render_flipbook_video(
             target_w=int(width * 0.72),
             target_h=int(height * 0.74),
             uniform_canvas=bool(input_grid),
+            forced_shot_starts=forced_shot_starts,
         )
         if flip_style == "cutout_puppets"
         else []
@@ -4211,7 +4497,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input-video", default=None)
     parser.add_argument("--input-grid", default=None)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output", required=False, default=None)
     parser.add_argument("--grid-cols", type=int, default=3)
     parser.add_argument("--grid-rows", type=int, default=2)
     parser.add_argument("--start-sec", type=float, default=0.0)
@@ -4230,14 +4516,42 @@ def main() -> None:
     parser.add_argument("--lyrics-spec", default=None)
     parser.add_argument("--lyrics-file", default=None)
     parser.add_argument("--pad-shape", choices=["wide_horizontal", "tall_portrait"], default="wide_horizontal")
+    parser.add_argument("--isolation-backend", choices=["legacy", "sam2"], default="legacy")
+    parser.add_argument("--sam2-clicks-json", default=None)
+    parser.add_argument("--sam2-chunk-frames", type=int, default=60)
+    parser.add_argument("--detect-shots-json", default=None)
+    parser.add_argument("--detect-shots-dir", default=None)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
+
+    if args.detect_shots_json:
+        if not args.input_video:
+            raise ValueError("--detect-shots-json requires --input-video")
+        detect_shots_for_video(
+            ffmpeg_bin=args.ffmpeg,
+            input_video=args.input_video,
+            out_json_path=args.detect_shots_json,
+            preview_dir=args.detect_shots_dir,
+            start_sec=args.start_sec,
+            end_sec=args.end_sec,
+            flip_fps=args.flip_fps,
+            crop_bottom_pct=max(0.0, min(0.28, args.crop_bottom)),
+        )
+        return
+
+    if not args.output:
+        raise ValueError("--output is required unless --detect-shots-json is specified")
 
     resolved_lyrics = args.lyrics_spec
     if args.lyrics_file and os.path.exists(args.lyrics_file):
         with open(args.lyrics_file, "r", encoding="utf-8") as lf:
             resolved_lyrics = lf.read()
+
+    resolved_sam2_clicks = args.sam2_clicks_json
+    if args.sam2_clicks_json and os.path.exists(args.sam2_clicks_json):
+        with open(args.sam2_clicks_json, "r", encoding="utf-8") as cf:
+            resolved_sam2_clicks = cf.read()
 
     render_flipbook_video(
         output_path=args.output,
@@ -4262,6 +4576,9 @@ def main() -> None:
         pad_shape=args.pad_shape,
         preview_only=args.preview_only,
         ffmpeg_bin=args.ffmpeg,
+        isolation_backend=args.isolation_backend,
+        sam2_clicks_spec=resolved_sam2_clicks,
+        sam2_chunk_frames=max(4, args.sam2_chunk_frames),
     )
 
 

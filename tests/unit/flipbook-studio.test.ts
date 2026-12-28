@@ -86,4 +86,46 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     );
     expect(traversalRes.status).toBe(403);
   });
+
+  it("includes scripts/sam2_tracker.py and validates detect-shots & sam2Clicks inputs", async () => {
+    expect(existsSync(path.resolve(process.cwd(), "scripts", "sam2_tracker.py"))).toBe(true);
+
+    const { POST: detectShotsPost } = await import("@/app/api/sketch-studio/detect-shots/route");
+    const emptyDetect = new FormData();
+    const emptyDetectRes = await detectShotsPost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/detect-shots", {
+        method: "POST",
+        body: emptyDetect,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    expect(emptyDetectRes.status).toBe(422);
+
+    const escapeDetect = new FormData();
+    escapeDetect.append("existingVideoPath", "C:/Windows/System32/cmd.exe");
+    const escapeDetectRes = await detectShotsPost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/detect-shots", {
+        method: "POST",
+        body: escapeDetect,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    expect(escapeDetectRes.status).toBe(403);
+
+    const { POST: flipbookPost } = await import("@/app/api/sketch-studio/flipbook/route");
+    const badJsonForm = new FormData();
+    badJsonForm.append("sourceType", "video");
+    badJsonForm.append("existingVideoPath", path.resolve(process.cwd(), "scripts", "sketch_flipbook.py"));
+    badJsonForm.append("isolationBackend", "sam2");
+    badJsonForm.append("sam2Clicks", "{bad-json");
+    const badPathOrJsonRes = await flipbookPost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook", {
+        method: "POST",
+        body: badJsonForm,
+      }),
+      { params: Promise.resolve({}) }
+    );
+    // Rejects invalid clicks JSON (422) or outside media root (403) — wait: sam2Clicks validates before media root!
+    expect(badPathOrJsonRes.status).toBe(422);
+  });
 });

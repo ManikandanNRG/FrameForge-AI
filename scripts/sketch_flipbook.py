@@ -1340,18 +1340,30 @@ def _extract_cinema_sketch_dog_lines(
     dog_thresh: float = 4.2,
     local_diff: float = 7.5,
     min_component_area: int = 22,
+    face_box_mask: Optional[np.ndarray] = None,
+    small_face_mode: bool = False,
 ) -> np.ndarray:
-    """Clean Difference-of-Gaussians + 8-neighbor speckle filter matching Cinema Sketch Plotter (`sketch_renderer.py`)."""
+    """Clean Difference-of-Gaussians + component filter preserving face/hair/main folds while suppressing noisy fabric dashes."""
     h, w, _ = rgb_arr.shape
     pil_g = ImageOps.grayscale(Image.fromarray(rgb_arr, mode="RGB"))
-    # Pre-clean with gentle MedianFilter(3) + light Gaussian so 30px wide-shot faces keep crisp eyes/brows/smile lines without grain
     clean_g = pil_g.filter(ImageFilter.MedianFilter(size=3)).filter(ImageFilter.GaussianBlur(radius=0.55))
     g_arr = np.asarray(clean_g, dtype=np.float32)
     g_fine = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=0.65)), dtype=np.float32)
     g_broad = np.asarray(clean_g.filter(ImageFilter.GaussianBlur(radius=2.0)), dtype=np.float32)
     local_mean = cv2.blur(g_arr, (9, 9))
 
-    ink = ((g_broad - g_fine) > dog_thresh) | ((local_mean - g_arr) > local_diff) | (g_arr < 22.0)
+    dog_diff = g_broad - g_fine
+    loc_diff = local_mean - g_arr
+    ink = (dog_diff > dog_thresh) | (loc_diff > local_diff) | (g_arr < 22.0)
+
+    # Suppress scattered short dashes inside high-luminance fabric (`L* > 145` outside face/hair) while preserving strong main folds
+    if (not is_clean_sheet) and dog_thresh >= 3.8:
+        bright_cloth = (g_arr > 152.0)
+        if face_box_mask is not None:
+            bright_cloth = bright_cloth & (face_box_mask < 0.25)
+        strong_fold = (dog_diff > max(dog_thresh * 1.65, 8.2)) | (loc_diff > max(local_diff * 1.55, 13.5))
+        ink = np.where(bright_cloth, ink & strong_fold, ink)
+
     if face_suppress_mask is not None:
         ink = ink & (~face_suppress_mask)
 
@@ -1365,15 +1377,26 @@ def _extract_cinema_sketch_dog_lines(
     ink_u8 = ((u8 > 0) & (nbr >= 2)).astype(np.uint8) * 255
     num_l, lbl_l, stats_l, _ = cv2.connectedComponentsWithStats(ink_u8)
     clean = np.zeros_like(ink_u8)
+    min_dim = 14 if dog_thresh >= 4.5 else 10
     for lid in range(1, num_l):
         area = int(stats_l[lid, cv2.CC_STAT_AREA])
         lw, lh = int(stats_l[lid, cv2.CC_STAT_WIDTH]), int(stats_l[lid, cv2.CC_STAT_HEIGHT])
-        if area >= min_component_area or max(lw, lh) >= 10:
+        if area >= min_component_area or max(lw, lh) >= min_dim:
             clean[lbl_l == lid] = 255
+
+    # Extract crisp un-blurred ink features directly inside small/wide-shot faces without MedianFilter(3) smearing
+    if face_box_mask is not None and float(face_box_mask.max()) > 0.25 and face_suppress_mask is None:
+        raw_g = np.asarray(pil_g.filter(ImageFilter.GaussianBlur(radius=0.30 if small_face_mode else 0.45)), dtype=np.float32)
+        f_fine = cv2.GaussianBlur(raw_g, (3, 3), 0.55)
+        f_broad = cv2.GaussianBlur(raw_g, (7, 7), 1.6)
+        f_loc = cv2.blur(raw_g, (7, 7))
+        f_ink = (((f_broad - f_fine) > 3.6) | ((f_loc - raw_g) > 6.8) | (raw_g < 24.0)) & (face_box_mask > 0.30)
+        clean[f_ink] = 255
+
     if fg_mask is not None and not is_clean_sheet:
         halo = cv2.dilate((fg_mask > 0.34).astype(np.uint8), np.ones((7, 7), np.uint8)) * 255
         clean = cv2.bitwise_and(clean, halo)
-    return cv2.GaussianBlur(clean.astype(np.float32) / 255.0, (3, 3), 0.55)
+    return cv2.GaussianBlur(clean.astype(np.float32) / 255.0, (3, 3), 0.50)
 
 
 def _stylize_to_card_art(
@@ -1384,6 +1407,7 @@ def _stylize_to_card_art(
     is_clean_sheet: bool = False,
     draw_silhouette_rim: bool = True,
     face_suppress_mask: Optional[np.ndarray] = None,
+    face_info: Optional[Tuple[Tuple[float, float], Tuple[float, float], float]] = None,
 ) -> np.ndarray:
     """Converts a video frame or grid cell into crisp Cinema-Sketch artwork (Oil Paint, Color Pencil, Pencil, Comic)."""
     h, w, _ = rgb_arr.shape
@@ -1399,23 +1423,61 @@ def _stylize_to_card_art(
         out = arr_c * (1.0 - bg_blend) + paper_f * bg_blend
         return np.clip(out, 0, 255).astype(np.uint8)
 
+    # Build normalized face/hair protection region & detect small faces (`face_px_w < 85px`) so fine facial details aren't smeared
+    face_box_mask: Optional[np.ndarray] = None
+    small_face_blend = np.zeros((h, w), dtype=np.float32)
+    is_small_face = False
+    if face_info is not None and face_suppress_mask is None:
+        (fcx_n, fcy_n), (frx_n, fry_n), f_ang_deg = face_info
+        face_px_w = max(8.0, frx_n * 2.0 * w)
+        fb_u8 = np.zeros((h, w), dtype=np.uint8)
+        cv2.ellipse(
+            fb_u8,
+            (int(round(fcx_n * w)), int(round(fcy_n * h))),
+            (max(8, int(round(frx_n * w * 1.45))), max(10, int(round(fry_n * h * 1.50)))),
+            f_ang_deg,
+            0,
+            360,
+            255,
+            -1,
+        )
+        face_box_mask = cv2.GaussianBlur(fb_u8.astype(np.float32) / 255.0, (9, 9), 2.5)
+        if face_px_w < 88.0:
+            is_small_face = True
+            small_strength = float(np.clip((92.0 - face_px_w) / 48.0, 0.35, 0.88))
+            small_face_blend = face_box_mask * small_strength
+
     bgr0 = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
     lab = cv2.cvtColor(bgr0, cv2.COLOR_BGR2LAB)
     l_ch, a_ch, b_ch = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=1.8, tileGridSize=(6, 6))
+    clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(6, 6))
     l_eq = clahe.apply(l_ch)
     if is_clean_sheet:
         rgb_lit = rgb_arr
     else:
-        dark_frame = float(l_ch.mean()) < 90.0
-        gamma_lift = 0.60 if dark_frame else 0.80
-        l_blend = np.clip(
-            l_eq.astype(np.float32) * (0.48 if dark_frame else 0.40)
-            + np.power(l_ch.astype(np.float32) / 255.0, gamma_lift) * 255.0 * (0.52 if dark_frame else 0.60),
-            0,
-            255,
-        ).astype(np.uint8)
-        rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
+        # Judge exposure on foreground subject pixels (not dark stage wall) so already-bright subjects aren't over-brightened
+        if fg_mask is not None and (fg_mask > 0.40).any():
+            subject_lum = float(l_ch[fg_mask > 0.40].mean())
+        else:
+            subject_lum = float(l_ch.mean())
+        if subject_lum >= 125.0:
+            # Already bright subject: keep natural highlights/folds without washing out light costumes
+            rgb_lit = rgb_arr
+            l_blend = l_ch
+        elif subject_lum >= 92.0:
+            l_blend = np.clip(
+                l_eq.astype(np.float32) * 0.16 + np.power(l_ch.astype(np.float32) / 255.0, 0.90) * 255.0 * 0.84,
+                0,
+                255,
+            ).astype(np.uint8)
+            rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
+        else:
+            l_blend = np.clip(
+                l_eq.astype(np.float32) * 0.38 + np.power(l_ch.astype(np.float32) / 255.0, 0.72) * 255.0 * 0.62,
+                0,
+                255,
+            ).astype(np.uint8)
+            rgb_lit = cv2.cvtColor(cv2.cvtColor(cv2.merge([l_blend, a_ch, b_ch]), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
 
     paper_arr = np.full((h, w, 3), np.array(paper_rgb, dtype=np.float32), dtype=np.float32)
     rim_alpha = np.zeros((h, w), dtype=np.float32)
@@ -1429,7 +1491,7 @@ def _stylize_to_card_art(
 
     if art_style == "pencil_ink":
         l_src = (
-            np.clip(l_eq.astype(np.float32) * 0.35 + l_ch.astype(np.float32) * 0.65, 0, 255).astype(np.uint8)
+            np.clip(l_eq.astype(np.float32) * 0.25 + l_ch.astype(np.float32) * 0.75, 0, 255).astype(np.uint8)
             if (not is_clean_sheet and float(l_ch.mean()) >= 75.0)
             else l_blend if not is_clean_sheet else l_ch
         )
@@ -1441,7 +1503,9 @@ def _stylize_to_card_art(
         raw_dark_tone = np.clip(sm_pf / 145.0, 0.14, 0.85)
         base_val = dodge * (1.0 - dark_weight * 0.72) + raw_dark_tone * (dark_weight * 0.72)
         dog_lines = _extract_cinema_sketch_dog_lines(
-            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=3.2, local_diff=6.2, min_component_area=14
+            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask,
+            dog_thresh=3.6, local_diff=7.0, min_component_area=20,
+            face_box_mask=face_box_mask, small_face_mode=is_small_face,
         )
         rng_i = np.random.default_rng(19)
         n_grid = rng_i.normal(1.0, 0.18, size=(h, w)).astype(np.float32)
@@ -1459,7 +1523,7 @@ def _stylize_to_card_art(
         return np.clip(out, 0, 255).astype(np.uint8)
 
     if art_style == "oil_paint":
-        # Painterly oil washes preserving drawn eyes/brows/expression + delicate umber sketch ink contours
+        # Painterly oil washes preserving bright-costume tone, small-face clarity, & clean face/hair/main-fold ink
         bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
         ep_oil = cv2.edgePreservingFilter(bgr_lit, flags=1, sigma_s=34, sigma_r=0.22)
         ms = cv2.pyrMeanShiftFiltering(bgr_lit, sp=14, sr=28)
@@ -1469,15 +1533,22 @@ def _stylize_to_card_art(
             dtype=np.float32,
         )
         paint_f = ep_rgb * 0.58 + ms_rgb * 0.42
+        if is_small_face and float(small_face_blend.max()) > 0.05:
+            # Less smoothing inside small wide-shot faces so eyes, brows, and mouth stay sharp
+            fine_bgr = cv2.bilateralFilter(bgr_lit, d=5, sigmaColor=20, sigmaSpace=20)
+            fine_rgb = cv2.cvtColor(fine_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+            sb = small_face_blend[:, :, None]
+            paint_f = paint_f * (1.0 - sb) + fine_rgb * sb
         p_pil = Image.fromarray(np.clip(paint_f, 0, 255).astype(np.uint8), mode="RGB")
-        p_pil = ImageEnhance.Color(p_pil).enhance(1.26)
-        p_pil = ImageEnhance.Brightness(p_pil).enhance(1.04)
-        p_pil = ImageEnhance.Contrast(p_pil).enhance(1.07)
+        p_pil = ImageEnhance.Color(p_pil).enhance(1.20)
+        p_pil = ImageEnhance.Contrast(p_pil).enhance(1.04)
         col_f = np.asarray(p_pil, dtype=np.float32)
         dog_lines = _extract_cinema_sketch_dog_lines(
-            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=3.8, local_diff=7.2, min_component_area=14
+            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask,
+            dog_thresh=5.2, local_diff=9.8, min_component_area=32,
+            face_box_mask=face_box_mask, small_face_mode=is_small_face,
         )
-        line_alpha = np.maximum(dog_lines * 0.58, rim_alpha * 0.68)
+        line_alpha = np.maximum(dog_lines * 0.56, rim_alpha * 0.68)
         ink_col = np.array([34.0, 26.0, 24.0], dtype=np.float32)
         lined = col_f * (1.0 - line_alpha[:, :, None]) + ink_col * line_alpha[:, :, None]
         if fg_mask is not None and not is_clean_sheet:
@@ -1486,27 +1557,35 @@ def _stylize_to_card_art(
         return np.clip(lined, 0, 255).astype(np.uint8)
 
     if art_style == "color_pencil":
-        # Cinema Sketch Textured Colored Pencil: Median-cleaned smooth pigment + 42-deg pastel strokes + clean DoG fold lines
+        # Textured Colored Pencil: smooth pigment + subtle grain + clean main folds + crisp small-face protection
         if is_clean_sheet:
             pil = Image.fromarray(rgb_lit, mode="RGB").filter(ImageFilter.MedianFilter(size=3))
-            pil = ImageEnhance.Color(pil).enhance(1.28)
-            pil = ImageEnhance.Brightness(pil).enhance(1.06)
+            pil = ImageEnhance.Color(pil).enhance(1.26)
             col_shaded = np.asarray(pil, dtype=np.float32)
             non_white = np.clip((246.0 - rgb_arr.min(axis=2).astype(np.float32)) / 20.0, 0.0, 1.0)[:, :, None]
             sketched_col = paper_arr * (1.0 - non_white) + col_shaded * non_white
-            dog_lines = _extract_cinema_sketch_dog_lines(rgb_lit, fg_mask, True, face_suppress_mask)
+            dog_lines = _extract_cinema_sketch_dog_lines(
+                rgb_lit, fg_mask, True, face_suppress_mask,
+                face_box_mask=face_box_mask, small_face_mode=is_small_face,
+            )
             ink_col = np.array([32.0, 26.0, 24.0], dtype=np.float32)
             out = sketched_col * (1.0 - dog_lines[:, :, None] * 0.75) + ink_col * (dog_lines[:, :, None] * 0.75)
             return np.clip(out, 0, 255).astype(np.uint8)
 
-        ep = cv2.edgePreservingFilter(bgr0, flags=1, sigma_s=38, sigma_r=0.22)
+        bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
+        ep = cv2.edgePreservingFilter(bgr_lit, flags=1, sigma_s=38, sigma_r=0.22)
         ep_med = Image.fromarray(cv2.cvtColor(ep, cv2.COLOR_BGR2RGB), mode="RGB").filter(ImageFilter.MedianFilter(size=5))
         mix_rgb = np.asarray(ep_med, dtype=np.float32) * 0.68 + cv2.cvtColor(ep, cv2.COLOR_BGR2RGB).astype(np.float32) * 0.32
+        if is_small_face and float(small_face_blend.max()) > 0.05:
+            fine_rgb = cv2.cvtColor(cv2.bilateralFilter(bgr_lit, d=5, sigmaColor=20, sigmaSpace=20), cv2.COLOR_BGR2RGB).astype(np.float32)
+            sb = small_face_blend[:, :, None]
+            mix_rgb = mix_rgb * (1.0 - sb) + fine_rgb * sb
         lab0 = cv2.cvtColor(cv2.cvtColor(np.clip(mix_rgb, 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
         l_f, a_f, b_f = lab0[:, :, 0], lab0[:, :, 1], lab0[:, :, 2]
-        l_scurve = np.clip(np.power(l_f / 255.0, 0.80) * 255.0 + 10.0, 18.0, 250.0)
-        a_warm = np.clip(128.0 + (a_f - 128.0) * 1.28 + 1.5, 20.0, 235.0)
-        b_warm = np.clip(128.0 + (b_f - 128.0) * 1.32 + 3.0, 20.0, 235.0)
+        bright_sub = float(l_f[fg_mask > 0.40].mean()) if (fg_mask is not None and (fg_mask > 0.40).any()) else float(l_f.mean())
+        l_scurve = l_f if bright_sub >= 128.0 else np.clip(np.power(l_f / 255.0, 0.88) * 255.0 + 4.0, 18.0, 248.0)
+        a_warm = np.clip(128.0 + (a_f - 128.0) * 1.24 + 1.0, 20.0, 235.0)
+        b_warm = np.clip(128.0 + (b_f - 128.0) * 1.28 + 2.0, 20.0, 235.0)
         crisp_rgb = cv2.cvtColor(
             cv2.cvtColor(np.stack([l_scurve, a_warm, b_warm], axis=2).astype(np.uint8), cv2.COLOR_LAB2BGR),
             cv2.COLOR_BGR2RGB,
@@ -1518,13 +1597,15 @@ def _stylize_to_card_art(
         mid_w = np.clip(1.0 - np.abs(l_scurve - 150.0) / 140.0, 0.26, 1.0)
         if face_suppress_mask is not None:
             mid_w = np.where(face_suppress_mask, 0.14, mid_w)
-        valley = np.clip((1.0 - grain) * 0.48 * mid_w, 0.0, 0.38)[:, :, None]
+        valley = np.clip((1.0 - grain) * 0.44 * mid_w, 0.0, 0.34)[:, :, None]
         shaded = np.clip(crisp_rgb * (1.0 - valley) + paper_arr * valley, 0, 255)
 
         dog_lines = _extract_cinema_sketch_dog_lines(
-            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=4.4, local_diff=7.8, min_component_area=24
+            rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask,
+            dog_thresh=5.2, local_diff=9.8, min_component_area=32,
+            face_box_mask=face_box_mask, small_face_mode=is_small_face,
         )
-        line_alpha = np.maximum(dog_lines * 0.66, rim_alpha * 0.65)
+        line_alpha = np.maximum(dog_lines * 0.64, rim_alpha * 0.65)
         ink_col = np.array([38.0, 30.0, 28.0], dtype=np.float32)
         lined = shaded * (1.0 - line_alpha[:, :, None]) + ink_col * line_alpha[:, :, None]
         if fg_mask is not None:
@@ -1532,24 +1613,29 @@ def _stylize_to_card_art(
             lined = paper_arr * (1.0 - fg_blend) + lined * fg_blend
         return np.clip(lined, 0, 255).astype(np.uint8)
 
-    # Bold Cartoon / Doodle (`flat_comic`): Kalyani-style clean solid costume/skin regions + crisp DoG ink lines (zero blotchy eye scribbles)
+    # Bold Cartoon / Doodle (`flat_comic`): clean solid costume/skin regions + crisp DoG ink lines
     bgr_lit = cv2.cvtColor(rgb_lit, cv2.COLOR_RGB2BGR)
     ms = cv2.pyrMeanShiftFiltering(bgr_lit, sp=20, sr=38)
     ms = cv2.bilateralFilter(ms, d=9, sigmaColor=55, sigmaSpace=55)
     hsv_c = cv2.cvtColor(ms, cv2.COLOR_BGR2HSV).astype(np.float32)
-    hsv_c[:, :, 1] = np.clip(hsv_c[:, :, 1] * 1.40, 0, 255)
-    hsv_c[:, :, 2] = np.clip(hsv_c[:, :, 2] * 1.12 + 10.0, 0, 255)
+    hsv_c[:, :, 1] = np.clip(hsv_c[:, :, 1] * 1.35, 0, 255)
+    hsv_c[:, :, 2] = np.clip(hsv_c[:, :, 2] * 1.06 + 4.0, 0, 255)
     cel_bgr = cv2.cvtColor(hsv_c.astype(np.uint8), cv2.COLOR_HSV2BGR)
     cel_lab = cv2.cvtColor(cel_bgr, cv2.COLOR_BGR2LAB)
     cel_bgr[cel_lab[:, :, 0] < 46] = np.array([24, 20, 22], dtype=np.uint8)
-    # Soft 16-color flat cel quantization inside smooth regions
     cel_pil = Image.fromarray(cv2.cvtColor(cel_bgr, cv2.COLOR_BGR2RGB), mode="RGB").filter(ImageFilter.MedianFilter(size=3))
     small_cel = cel_pil.resize((max(64, w // 2), max(64, h // 2)), Image.Resampling.BILINEAR)
     flat_rgb = small_cel.quantize(colors=16, method=Image.Quantize.FASTOCTREE).convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
     col_f = np.asarray(flat_rgb, dtype=np.float32) * 0.65 + np.asarray(cel_pil, dtype=np.float32) * 0.35
+    if is_small_face and float(small_face_blend.max()) > 0.05:
+        fine_rgb = cv2.cvtColor(cv2.bilateralFilter(bgr_lit, d=5, sigmaColor=20, sigmaSpace=20), cv2.COLOR_BGR2RGB).astype(np.float32)
+        sb = small_face_blend[:, :, None]
+        col_f = col_f * (1.0 - sb) + fine_rgb * sb
 
     dog_lines = _extract_cinema_sketch_dog_lines(
-        rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask, dog_thresh=4.0, local_diff=7.2, min_component_area=26
+        rgb_lit, fg_mask, is_clean_sheet, face_suppress_mask,
+        dog_thresh=5.2, local_diff=9.6, min_component_area=32,
+        face_box_mask=face_box_mask, small_face_mode=is_small_face,
     )
     if fg_mask is not None and not is_clean_sheet:
         fg_hard = np.clip((fg_mask - 0.18) / 0.50, 0.0, 1.0)
@@ -1829,7 +1915,97 @@ def _compose_desk_card_frame(
     return canvas.convert("RGB")
 
 
-def _build_cutout_puppet_rgba(
+def _compute_cutout_shot_layouts(
+    cropped_frames: List[np.ndarray],
+    cards_alpha: List[np.ndarray],
+    target_w: int,
+    target_h: int,
+    uniform_canvas: bool = False,
+) -> List[Optional[Tuple[float, float, float]]]:
+    """Detects camera cuts and computes one constant scale + reference anchor (scale, ref_cx, floor_y) per shot."""
+    n = len(cropped_frames)
+    if uniform_canvas or n == 0 or len(cards_alpha) != n:
+        return [None] * n
+
+    # Detect camera shot boundaries via global HSV histogram jump + blurred downsampled pixel diff
+    shot_starts: List[int] = [0]
+    prev_hsv: Optional[np.ndarray] = None
+    prev_small: Optional[np.ndarray] = None
+    prev_h_frac: Optional[float] = None
+    for i, (fr, al) in enumerate(zip(cropped_frames, cards_alpha)):
+        sm = cv2.resize(cv2.GaussianBlur(fr, (5, 5), 0), (64, 64), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
+        cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
+        ys_fg = np.where(al > 0.36)[0]
+        h_frac_i = float(ys_fg.max() - ys_fg.min() + 1) / float(max(1, fr.shape[0])) if len(ys_fg) > 10 else 0.5
+        if prev_hsv is not None and prev_small is not None and prev_h_frac is not None:
+            bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
+            mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
+            ratio = max(h_frac_i, prev_h_frac) / max(0.05, min(h_frac_i, prev_h_frac))
+            if (bhat > 0.30 and mae > 20.0) or (bhat > 0.22 and ratio > 1.55) or mae > 34.0:
+                shot_starts.append(i)
+        prev_hsv = hist
+        prev_small = sm
+        prev_h_frac = h_frac_i
+    shot_starts.append(n)
+
+    avail_h = max(80.0, float(target_h - 90))
+    layouts: List[Optional[Tuple[float, float, float]]] = [None] * n
+    for s_idx in range(len(shot_starts) - 1):
+        i0, i1 = shot_starts[s_idx], shot_starts[s_idx + 1]
+        widths: List[float] = []
+        heights: List[float] = []
+        by1s: List[float] = []
+        touches: List[bool] = []
+        min_x0 = 1e9
+        max_x1 = -1e9
+        raw_w0 = float(cropped_frames[i0].shape[1])
+        raw_h0 = float(cropped_frames[i0].shape[0])
+        for k in range(i0, i1):
+            al = cards_alpha[k]
+            rh_k, rw_k = al.shape[:2]
+            pad_k = max(16, int(min(rw_k, rh_k) * 0.03)) + 7
+            ys_k, xs_k = np.where(al > 0.36)
+            if len(xs_k) > 10 and len(ys_k) > 10:
+                bx0 = float(xs_k.min()) - pad_k
+                bx1 = float(xs_k.max()) + 1.0 + pad_k
+                by0 = float(ys_k.min()) - pad_k
+                by1 = float(ys_k.max()) + 1.0 + pad_k
+                widths.append(bx1 - bx0)
+                heights.append(by1 - by0)
+                by1s.append(float(ys_k.max()) + 1.0)
+                touches.append(int(ys_k.max()) >= rh_k - 10)
+                min_x0 = min(min_x0, bx0)
+                max_x1 = max(max_x1, bx1)
+        if not heights:
+            continue
+        is_closeup = (sum(1 for t in touches if t) >= max(1, len(touches) // 2)) and (float(np.median(heights)) / max(1.0, raw_h0) > 0.62)
+        des_fac = 0.72 if is_closeup else 0.90
+        base_h = float(np.percentile(heights, 75))
+        shot_max_h = float(max(heights))
+        shot_max_w = float(max(widths))
+        shot_scale = min(
+            (avail_h * des_fac) / max(1.0, base_h),
+            (avail_h * 0.96) / max(1.0, shot_max_h),
+            (float(target_w) * 1.12) / max(1.0, shot_max_w),
+        )
+        # Keep true source-frame horizontal center; nudge only if extreme shot swing would exceed stage width
+        ref_cx = raw_w0 * 0.5
+        if max_x1 > min_x0:
+            shot_span = (max_x1 - min_x0) * shot_scale
+            if shot_span <= float(target_w) * 1.28:
+                mid_x = (min_x0 + max_x1) * 0.5
+                if abs(mid_x - ref_cx) * shot_scale > float(target_w) * 0.16:
+                    ref_cx = ref_cx * 0.4 + mid_x * 0.6
+        floor_y = raw_h0 if is_closeup else float(np.percentile(by1s, 85))
+        lay = (float(shot_scale), float(ref_cx), float(floor_y))
+        for k in range(i0, i1):
+            layouts[k] = lay
+    return layouts
+
+
+def _build_cutout_puppet_positioned(
     art_rgb: np.ndarray,
     alpha_fg: np.ndarray,
     card_idx: int,
@@ -1837,8 +2013,9 @@ def _build_cutout_puppet_rgba(
     target_h: int,
     font_num: ImageFont.ImageFont,
     uniform_canvas: bool = True,
-) -> Image.Image:
-    """Carves a smooth hand-cut white-bordered die-cut paper puppet with numbered bottom tab strip."""
+    shot_layout: Optional[Tuple[float, float, float]] = None,
+) -> Tuple[Image.Image, int, int]:
+    """Carves a smooth white-bordered die-cut puppet plus its source-aligned (dx, lift) stage offsets."""
     raw_h, raw_w, _ = art_rgb.shape
     mask_u8 = ((alpha_fg > 0.36).astype(np.uint8)) * 255
 
@@ -1868,15 +2045,18 @@ def _build_cutout_puppet_rgba(
     # Soft anti-aliased cut paper edge (zero staircase pixelation)
     paper_cut = np.clip(cv2.GaussianBlur(paper_bin.astype(np.float32), (3, 3), 0.65), 0, 255).astype(np.uint8)
 
-    # If artwork came from height-normalized uniform grid cards, preserve exact vertical/baseline framing!
+    x0, x1 = 0, raw_w + pad * 2
+    y0, y1 = 0, raw_h + pad * 2
+    ys_m, xs_m = np.where(padded_mask > 0)
+    fg_y1_src = float(ys_m.max() - pad + 1) if len(ys_m) > 0 else float(raw_h)
     if uniform_canvas:
         ys, xs = np.where(paper_cut > 0)
         if len(xs) > 10:
             x0, x1 = int(xs.min()), int(xs.max()) + 1
-            # Keep vertical span anchored consistently across poses so wide arms don't shrink character!
-            padded_art = padded_art[pad : pad + raw_h, x0:x1]
-            padded_mask = padded_mask[pad : pad + raw_h, x0:x1]
-            paper_cut = paper_cut[pad : pad + raw_h, x0:x1]
+            y0, y1 = pad, pad + raw_h
+            padded_art = padded_art[y0:y1, x0:x1]
+            padded_mask = padded_mask[y0:y1, x0:x1]
+            paper_cut = paper_cut[y0:y1, x0:x1]
     else:
         ys, xs = np.where(paper_cut > 0)
         if len(xs) > 10 and len(ys) > 10:
@@ -1886,7 +2066,7 @@ def _build_cutout_puppet_rgba(
             padded_mask = padded_mask[y0:y1, x0:x1]
             paper_cut = paper_cut[y0:y1, x0:x1]
 
-    # Shrink foreground color mask by 1px before compositing onto cardstock so zero blue/floor fringe leaks onto the white paper rim (`Card 22`)
+    # Shrink foreground color mask by 1px before compositing onto cardstock so zero blue/floor fringe leaks onto the white paper rim
     inner_fg_m = cv2.erode(padded_mask, np.ones((3, 3), np.uint8), iterations=1)
     cut_rgb = np.full_like(padded_art, np.array([250, 249, 246], dtype=np.uint8), dtype=np.uint8)
     fg_f = cv2.GaussianBlur(inner_fg_m.astype(np.float32) / 255.0, (3, 3), 0.55)[:, :, None]
@@ -1894,8 +2074,9 @@ def _build_cutout_puppet_rgba(
 
     rgba = np.dstack([comp_rgb, paper_cut]).astype(np.uint8)
     pup_raw = Image.fromarray(rgba, mode="RGBA")
+    src_dx = 0
+    src_lift = 0
     if uniform_canvas:
-        # Scale STRICTLY by height so arms stretched out horizontally never shrink head/body size!
         fig_h = max(60, target_h - 90)
         fig_w = max(40, int(round(pup_raw.width * (fig_h / max(1, pup_raw.height)))))
         if fig_w > target_w + 140:
@@ -1903,14 +2084,20 @@ def _build_cutout_puppet_rgba(
             fig_w = int(round(fig_w * scale_clamp))
             fig_h = int(round(fig_h * scale_clamp))
         puppet_pil = pup_raw.resize((fig_w, fig_h), Image.Resampling.LANCZOS)
+    elif shot_layout is not None:
+        shot_scale, ref_cx, floor_y = shot_layout
+        fig_w = max(36, int(round(pup_raw.width * shot_scale)))
+        fig_h = max(48, int(round(pup_raw.height * shot_scale)))
+        puppet_pil = pup_raw.resize((fig_w, fig_h), Image.Resampling.LANCZOS)
+        crop_cx_src = ((x0 - pad) + (x1 - x0) * 0.5)
+        src_dx = int(round((crop_cx_src - ref_cx) * shot_scale))
+        src_lift = int(round(max(-12.0, min(95.0, (floor_y - fg_y1_src) * shot_scale))))
     else:
-        # Height-consistent video cutout scaling: keeps wide-arm poses tall & prevents cropped bust close-ups from swallowing the stand
         avail_h = max(80, target_h - 90)
         crop_aspect = pup_raw.width / float(max(1, pup_raw.height))
-        h_frac = (pup_raw.height / float(max(1, raw_h)))
-        touches_bottom = (y1 >= raw_h + pad - 6) if "y1" in locals() else False
+        h_frac = pup_raw.height / float(max(1, raw_h))
+        touches_bottom = y1 >= raw_h + pad - 6
         if touches_bottom and h_frac > 0.65:
-            # Close-up waist/bust crop: keep proportional ~66% height so paper stand stays clearly visible
             des_h = int(round(avail_h * 0.66))
         elif h_frac < 0.45:
             des_h = int(round(avail_h * 0.78))
@@ -1938,6 +2125,22 @@ def _build_cutout_puppet_rgba(
     label = str(card_idx + 1)
     dr2 = ImageDraw.Draw(out)
     dr2.text((tx0 + 16, ty0 + 11), label, fill=(44, 46, 54, 245), font=font_num)
+    return out, src_dx, src_lift
+
+
+def _build_cutout_puppet_rgba(
+    art_rgb: np.ndarray,
+    alpha_fg: np.ndarray,
+    card_idx: int,
+    target_w: int,
+    target_h: int,
+    font_num: ImageFont.ImageFont,
+    uniform_canvas: bool = True,
+) -> Image.Image:
+    """Backward-compatible wrapper returning die-cut puppet RGBA without stage offsets."""
+    out, _, _ = _build_cutout_puppet_positioned(
+        art_rgb, alpha_fg, card_idx, target_w, target_h, font_num, uniform_canvas=uniform_canvas, shot_layout=None
+    )
     return out
 
 
@@ -1951,11 +2154,11 @@ def _compose_cutout_puppet_frame(
     font_num: ImageFont.ImageFont,
     seed: int,
     uniform_canvas: bool = True,
+    shot_layout: Optional[Tuple[float, float, float]] = None,
 ) -> Image.Image:
-    """Places white-bordered die-cut puppet onto blurred bokeh studio shelf with gentle stop-motion bounce."""
-    rng = np.random.default_rng(seed)
+    """Places white-bordered die-cut puppet onto studio shelf at consistent shot scale with zero tilt/shake."""
     canvas = bokeh_bg.copy().convert("RGBA")
-    pup = _build_cutout_puppet_rgba(
+    pup, src_dx, src_lift = _build_cutout_puppet_positioned(
         art_rgb,
         alpha_fg,
         card_idx,
@@ -1963,22 +2166,20 @@ def _compose_cutout_puppet_frame(
         target_h=int(total_h * 0.74),
         font_num=font_num,
         uniform_canvas=uniform_canvas,
+        shot_layout=shot_layout,
     )
-    angle = float(rng.uniform(-2.0, 2.0))
-    jx = int(round(rng.uniform(-12.0, 12.0)))
-    jy = int(round(rng.uniform(-8.0, 8.0)))
-    rot_p = pup.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
 
-    # Silhouette drop shadow onto backdrop
-    alpha_ch = rot_p.split()[-1]
-    sh = Image.new("RGBA", rot_p.size, (14, 14, 18, 120))
+    # Zero random tilt and shake; preserve source-frame X position and floor-line/jump height
+    alpha_ch = pup.split()[-1]
+    sh = Image.new("RGBA", pup.size, (14, 14, 18, 120))
     sh.putalpha(alpha_ch.point(lambda p: int(p * 0.45)))
     sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
 
-    px = (total_w - rot_p.width) // 2 + jx
-    py = int(total_h * 0.80) - rot_p.height + 34 + jy
+    px = (total_w - pup.width) // 2 + src_dx
+    px = max(4, min(total_w - pup.width - 4, px)) if pup.width <= total_w - 8 else (total_w - pup.width) // 2
+    py = int(total_h * 0.80) - pup.height + 34 - src_lift
     canvas.alpha_composite(sh, dest=(px + 12, py + 16))
-    canvas.alpha_composite(rot_p, dest=(px, py))
+    canvas.alpha_composite(pup, dest=(px, py))
     return canvas.convert("RGB")
 
 
@@ -3386,7 +3587,7 @@ def extract_cards_from_video(
             "-ss", f"{start_sec:.3f}",
             "-t", f"{span:.3f}",
             "-i", video_path,
-            "-vf", f"fps={eff_fps:.4f},scale=720:-2",
+            "-vf", f"fps={eff_fps:.4f},scale='min(1080,iw)':-2",
             os.path.join(tmp_dir, "card_%04d.png"),
         ],
         check=True,
@@ -3638,6 +3839,7 @@ def render_flipbook_video(
                 is_clean_sheet=is_cln,
                 draw_silhouette_rim=(flip_style != "cutout_puppets"),
                 face_suppress_mask=face_sup,
+                face_info=finfo,
             )
         )
 
@@ -3669,6 +3871,17 @@ def render_flipbook_video(
     bokeh_bg = _render_bokeh_shelf_backdrop(width, height) if flip_style == "cutout_puppets" else backdrop_pil
     cards_alpha: List[np.ndarray] = (
         [_extract_subject_alpha_for_cutout(cr, mk, is_cln) for cr, mk, is_cln in zip(cropped_frames, masks, clean_flags)]
+        if flip_style == "cutout_puppets"
+        else []
+    )
+    shot_layouts: List[Optional[Tuple[float, float, float]]] = (
+        _compute_cutout_shot_layouts(
+            cropped_frames,
+            cards_alpha,
+            target_w=int(width * 0.72),
+            target_h=int(height * 0.74),
+            uniform_canvas=bool(input_grid),
+        )
         if flip_style == "cutout_puppets"
         else []
     )
@@ -3711,7 +3924,16 @@ def render_flipbook_video(
                 )
             elif flip_style == "cutout_puppets":
                 fr = _compose_cutout_puppet_frame(
-                    cutout_dance_bg, cards_art[c_idx], cards_alpha[c_idx], c_idx, width, height, font_num, seed=50 + k, uniform_canvas=bool(input_grid)
+                    cutout_dance_bg,
+                    cards_art[c_idx],
+                    cards_alpha[c_idx],
+                    c_idx,
+                    width,
+                    height,
+                    font_num,
+                    seed=50 + k,
+                    uniform_canvas=bool(input_grid),
+                    shot_layout=shot_layouts[c_idx] if c_idx < len(shot_layouts) else None,
                 )
             else:
                 fr = _compose_desk_card_frame(
@@ -3850,7 +4072,16 @@ def render_flipbook_video(
                     flip_frames += 1
             elif flip_style == "cutout_puppets":
                 cut_fr = _compose_cutout_puppet_frame(
-                    cutout_dance_bg, art, cards_alpha[c_idx], c_idx, width, height, font_num, seed=400 + step_idx, uniform_canvas=bool(input_grid)
+                    cutout_dance_bg,
+                    art,
+                    cards_alpha[c_idx],
+                    c_idx,
+                    width,
+                    height,
+                    font_num,
+                    seed=400 + step_idx,
+                    uniform_canvas=bool(input_grid),
+                    shot_layout=shot_layouts[c_idx] if c_idx < len(shot_layouts) else None,
                 )
                 out_bytes = cut_fr.tobytes()
                 for _step_f in range(step_count):
@@ -3890,7 +4121,16 @@ def render_flipbook_video(
             )
         elif flip_style == "cutout_puppets":
             last_fr = _compose_cutout_puppet_frame(
-                cutout_dance_bg, cards_art[-1], cards_alpha[-1], n_cards - 1, width, height, font_num, seed=999, uniform_canvas=bool(input_grid)
+                cutout_dance_bg,
+                cards_art[-1],
+                cards_alpha[-1],
+                n_cards - 1,
+                width,
+                height,
+                font_num,
+                seed=999,
+                uniform_canvas=bool(input_grid),
+                shot_layout=shot_layouts[-1] if shot_layouts else None,
             )
         else:
             last_fr = _compose_desk_card_frame(

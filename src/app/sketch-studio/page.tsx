@@ -1300,16 +1300,34 @@ export default function SketchStudioPage() {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                            Flip Speed ({flipFps} fps)
-                          </label>
+                          <div className="flex items-center justify-between mb-0.5">
+                            <label className="block text-[10px] font-bold text-slate-700">
+                              Flip Speed ({flipFps} fps)
+                            </label>
+                            <div className="flex items-center gap-1">
+                              {[5, 10].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setFlipFps(preset)}
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition ${
+                                    flipFps === preset
+                                      ? "bg-amber-600 text-white"
+                                      : "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                                  }`}
+                                >
+                                  {preset} fps
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                           <input
                             type="range"
                             min={4}
                             max={14}
                             value={flipFps}
                             onChange={(e) => setFlipFps(Number(e.target.value))}
-                            className="w-full accent-amber-600 mt-1.5"
+                            className="w-full accent-amber-600 mt-1"
                           />
                         </div>
                         <div>
@@ -1617,9 +1635,27 @@ export default function SketchStudioPage() {
                           </p>
                         </div>
                         <div className="rounded-lg bg-white/80 border border-amber-200/70 p-2">
-                          <label className="block text-[10px] font-extrabold text-slate-800">
-                            Flip Speed ({flipFps} cards/sec)
-                          </label>
+                          <div className="flex items-center justify-between">
+                            <label className="block text-[10px] font-extrabold text-slate-800">
+                              Flip Speed ({flipFps} cards/sec)
+                            </label>
+                            <div className="flex items-center gap-1">
+                              {[5, 8, 10].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setFlipFps(preset)}
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition ${
+                                    flipFps === preset
+                                      ? "bg-amber-600 text-white"
+                                      : "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                                  }`}
+                                >
+                                  {preset} fps
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                           <input
                             type="range"
                             min={4}
@@ -1629,7 +1665,7 @@ export default function SketchStudioPage() {
                             className="w-full accent-amber-600 mt-1.5"
                           />
                           <p className="text-[9px] text-slate-500 mt-1">
-                            5 = slow · 8 = smooth · 12 = fast (~
+                            5 = slow · 8 = smooth · 10 = crisp dance (~
                             {(
                               Math.max(3, (flipGridCols * flipGridRows * 3) / Math.max(2, flipFps)) +
                               (flipIncludeIntro

@@ -22,7 +22,44 @@ import {
   Film,
   Layers,
   BookOpen,
+  AlertTriangle,
+  CheckCircle2,
+  X,
 } from "lucide-react";
+
+interface FlipbookJobState {
+  id: string;
+  status: string;
+  progressPercent: number;
+  progress: {
+    percent: number;
+    stage: string;
+    stageLabel: string;
+    detail: string;
+    currentStep: number;
+    totalSteps: number;
+    shotIndex?: number;
+    totalShots?: number;
+  } | null;
+  title: string;
+  flipStyle: string;
+  artStyle: string;
+  flipFps: number;
+  isolationBackend: string;
+  result: {
+    projectId: string;
+    shotId: string;
+    media: SketchMedia;
+    durationSeconds: number;
+    sourceVideoPath: string | null;
+  } | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+const FLIPBOOK_STORAGE_KEY = "sketch_studio_flipbook_job_id";
 
 interface SketchMedia {
   id: string;
@@ -286,6 +323,15 @@ export default function SketchStudioPage() {
   const [flipPreviewLabel, setFlipPreviewLabel] = useState<string>("");
   const [flipPreviewing, setFlipPreviewing] = useState<boolean>(false);
   const [flipRendering, setFlipRendering] = useState<boolean>(false);
+  const [flipJob, setFlipJob] = useState<FlipbookJobState | null>(null);
+  const [flipCancelling, setFlipCancelling] = useState<boolean>(false);
+  const [flipElapsedSec, setFlipElapsedSec] = useState<number>(0);
+  const [flipAlert, setFlipAlert] = useState<{
+    type: "success" | "error" | "info";
+    title: string;
+    message: string;
+  } | null>(null);
+  const announcedFlipJobRef = useRef<string | null>(null);
   const [selectedFramePaths, setSelectedFramePaths] = useState<string[]>([]);
   const [collageStylize, setCollageStylize] = useState<"oil_paint" | "doodle_ink" | "clean_photo">("oil_paint");
   const [cropBottomPercent, setCropBottomPercent] = useState<number>(11);
@@ -329,10 +375,172 @@ export default function SketchStudioPage() {
 
   useEffect(() => {
     void loadProjects();
+    void restoreFlipbookJobOnMount();
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, []);
+
+  function isFlipJobActive(status: string | undefined | null): boolean {
+    return (
+      status === "QUEUED" ||
+      status === "SUBMITTING" ||
+      status === "SUBMITTED" ||
+      status === "RUNNING" ||
+      status === "CANCEL_REQUESTED"
+    );
+  }
+
+  function notifyFlipbookOutcome(title: string, body: string) {
+    if (typeof document !== "undefined") {
+      const origTitle = document.title;
+      document.title = `${title} — Sketch Studio`;
+      setTimeout(() => {
+        if (document.title.includes(title)) document.title = origTitle;
+      }, 12000);
+    }
+    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+      try {
+        new Notification(title, { body });
+      } catch {}
+    }
+  }
+
+  async function applyFlipbookJobSnapshot(job: FlipbookJobState) {
+    setFlipJob(job);
+    const active = isFlipJobActive(job.status);
+    setFlipRendering(active);
+
+    if (active) {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(FLIPBOOK_STORAGE_KEY, job.id);
+      }
+      return;
+    }
+
+    if (typeof window !== "undefined") {
+      const savedId = window.localStorage.getItem(FLIPBOOK_STORAGE_KEY);
+      if (savedId === job.id) {
+        window.localStorage.removeItem(FLIPBOOK_STORAGE_KEY);
+      }
+    }
+
+    const alertKey = `${job.id}:${job.status}`;
+    if (announcedFlipJobRef.current === alertKey) return;
+    announcedFlipJobRef.current = alertKey;
+
+    if (job.status === "SUCCEEDED") {
+      if (job.result?.media) setActiveVideo(job.result.media);
+      if (job.result?.projectId) setActiveProjectId(job.result.projectId);
+      await loadProjects();
+      const msg = `"${job.title}" (${job.artStyle.replace(/_/g, " ")}, ${job.flipFps} fps) is ready (${job.result?.durationSeconds ?? 0}s).`;
+      setFlipAlert({ type: "success", title: "Flipbook Render Complete!", message: msg });
+      notifyFlipbookOutcome("Flipbook Ready!", msg);
+    } else if (job.status === "FAILED") {
+      const msg = job.errorMessage || "Flipbook rendering failed.";
+      setFlipAlert({ type: "error", title: "Flipbook Render Failed", message: msg });
+      notifyFlipbookOutcome("Flipbook Failed", msg);
+    } else if (job.status === "CANCELLED") {
+      setFlipAlert({
+        type: "info",
+        title: "Flipbook Render Cancelled",
+        message: "The render was stopped cleanly.",
+      });
+    }
+  }
+
+  async function pollFlipbookJobOnce(jobId: string) {
+    try {
+      const r = await fetch(`/api/sketch-studio/flipbook?jobId=${encodeURIComponent(jobId)}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.data?.job) {
+        await applyFlipbookJobSnapshot(d.data.job as FlipbookJobState);
+      }
+    } catch {
+      // Transient network errors during tab switch are safe to retry on next poll
+    }
+  }
+
+  async function restoreFlipbookJobOnMount() {
+    try {
+      const savedId =
+        typeof window !== "undefined" ? window.localStorage.getItem(FLIPBOOK_STORAGE_KEY) : null;
+      if (savedId) {
+        const rSaved = await fetch(`/api/sketch-studio/flipbook?jobId=${encodeURIComponent(savedId)}`);
+        if (rSaved.ok) {
+          const dSaved = await rSaved.json();
+          if (dSaved.data?.job) {
+            setShowFlipbookStudio(true);
+            await applyFlipbookJobSnapshot(dSaved.data.job as FlipbookJobState);
+            return;
+          }
+        }
+        if (typeof window !== "undefined") window.localStorage.removeItem(FLIPBOOK_STORAGE_KEY);
+      }
+      const rList = await fetch("/api/sketch-studio/flipbook");
+      if (!rList.ok) return;
+      const dList = await rList.json();
+      if (dList.data?.activeJob) {
+        setShowFlipbookStudio(true);
+        await applyFlipbookJobSnapshot(dList.data.activeJob as FlipbookJobState);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  useEffect(() => {
+    if (!flipJob || !isFlipJobActive(flipJob.status)) return;
+    const jobId = flipJob.id;
+    const pollId = setInterval(() => {
+      void pollFlipbookJobOnce(jobId);
+    }, 1500);
+    const onVisChange = () => {
+      if (document.visibilityState === "visible") {
+        void pollFlipbookJobOnce(jobId);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onVisChange);
+    };
+  }, [flipJob?.id, flipJob?.status]);
+
+  useEffect(() => {
+    if (!flipJob || !isFlipJobActive(flipJob.status)) {
+      setFlipElapsedSec(0);
+      return;
+    }
+    const baseMs = Date.parse(flipJob.startedAt || flipJob.createdAt) || Date.now();
+    const tick = () => setFlipElapsedSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [flipJob?.id, flipJob?.status, flipJob?.startedAt, flipJob?.createdAt]);
+
+  async function cancelFlipbookRender() {
+    if (!flipJob || flipCancelling) return;
+    setFlipCancelling(true);
+    try {
+      const r = await fetch(`/api/sketch-studio/flipbook?jobId=${encodeURIComponent(flipJob.id)}`, {
+        method: "DELETE",
+      });
+      const d = await r.json();
+      if (r.ok && d.data?.job) {
+        await applyFlipbookJobSnapshot(d.data.job as FlipbookJobState);
+      }
+    } catch (err: any) {
+      setFlipAlert({
+        type: "error",
+        title: "Cancel Failed",
+        message: err?.message || "Could not cancel flipbook render.",
+      });
+    } finally {
+      setFlipCancelling(false);
+    }
+  }
 
   function applyTemplate(tplId: string) {
     const tpl = TEMPLATES.find((t) => t.id === tplId);
@@ -677,7 +885,13 @@ export default function SketchStudioPage() {
     }
 
     if (previewOnly) setFlipPreviewing(true);
-    else setFlipRendering(true);
+    else {
+      setFlipRendering(true);
+      setFlipAlert(null);
+      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+        void Notification.requestPermission().catch(() => {});
+      }
+    }
     setError(null);
 
     try {
@@ -768,16 +982,28 @@ export default function SketchStudioPage() {
             }`
           );
         }
+      } else if (d.data?.queued && d.data?.job) {
+        const queuedJob = d.data.job as FlipbookJobState;
+        announcedFlipJobRef.current = null;
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(FLIPBOOK_STORAGE_KEY, queuedJob.id);
+        }
+        setFlipJob(queuedJob);
       } else {
         if (d.data?.media) setActiveVideo(d.data.media);
         if (d.data?.projectId) setActiveProjectId(d.data.projectId);
         await loadProjects();
+        setFlipRendering(false);
       }
     } catch (err: any) {
-      setError(err?.message || "Flipbook error");
+      const msg = err?.message || "Flipbook error";
+      setError(msg);
+      if (!previewOnly) {
+        setFlipAlert({ type: "error", title: "Flipbook Render Failed", message: msg });
+        setFlipRendering(false);
+      }
     } finally {
       setFlipPreviewing(false);
-      setFlipRendering(false);
     }
   }
 
@@ -2145,7 +2371,7 @@ export default function SketchStudioPage() {
                         {flipRendering ? (
                           <>
                             <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                            Rendering Flipbook...
+                            Running ({flipJob?.progressPercent ?? 0}%)...
                           </>
                         ) : (
                           <>
@@ -2156,6 +2382,89 @@ export default function SketchStudioPage() {
                       </button>
                     </div>
                   </div>
+
+                  {/* Dedicated Flipbook Background Progress & Success/Failure Alerts */}
+                  {flipJob && isFlipJobActive(flipJob.status) && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <RefreshCw className="h-4 w-4 text-emerald-700 animate-spin shrink-0" />
+                          <div>
+                            <p className="text-xs font-extrabold text-emerald-950">
+                              {flipJob.progress?.stageLabel || "Starting Flipbook Render..."} ·{" "}
+                              {flipJob.progressPercent}%
+                            </p>
+                            <p className="text-[10px] text-emerald-800">
+                              {flipJob.progress?.detail || "Preparing background render job..."}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                            {flipJob.isolationBackend === "sam2" ? "SAM 2" : "Classic Auto"} ·{" "}
+                            {flipJob.artStyle.replace(/_/g, " ")} · {flipJob.flipFps} fps ·{" "}
+                            {String(Math.floor(flipElapsedSec / 60)).padStart(2, "0")}:
+                            {String(flipElapsedSec % 60).padStart(2, "0")}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={flipCancelling}
+                            onClick={() => void cancelFlipbookRender()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 px-2.5 py-1 text-[10px] font-bold text-rose-700 transition disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" />
+                            {flipCancelling ? "Stopping..." : "Cancel"}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-emerald-100 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 transition-all duration-500"
+                          style={{ width: `${Math.max(3, Math.min(100, flipJob.progressPercent))}%` }}
+                        />
+                      </div>
+                      <p className="text-[10px] text-emerald-900/80">
+                        Safe to switch tabs or browse other pages — this render keeps running in the background and alerts you when done.
+                      </p>
+                    </div>
+                  )}
+
+                  {flipAlert && (
+                    <div
+                      role="alert"
+                      className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${
+                        flipAlert.type === "success"
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                          : flipAlert.type === "error"
+                          ? "border-rose-300 bg-rose-50 text-rose-950"
+                          : "border-slate-300 bg-slate-50 text-slate-900"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {flipAlert.type === "success" ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+                        ) : (
+                          <AlertTriangle
+                            className={`h-4 w-4 mt-0.5 shrink-0 ${
+                              flipAlert.type === "error" ? "text-rose-600" : "text-slate-600"
+                            }`}
+                          />
+                        )}
+                        <div>
+                          <p className="text-xs font-extrabold">{flipAlert.title}</p>
+                          <p className="text-[11px] opacity-90">{flipAlert.message}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFlipAlert(null)}
+                        className="rounded p-1 hover:bg-black/5 transition"
+                        aria-label="Dismiss flipbook alert"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
 
                   {flipPreviewPath && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-1.5">

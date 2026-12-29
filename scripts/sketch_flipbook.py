@@ -1413,11 +1413,44 @@ def _expand_sam2_shot_prompts(
     return pts_out, box_out, False
 
 
+def _write_flipbook_progress(
+    progress_json: Optional[str],
+    percent: int,
+    stage: str,
+    stage_label: str,
+    detail: str,
+    current_step: int = 0,
+    total_steps: int = 0,
+) -> None:
+    """Atomically writes live Flipbook progress JSON so UI/API polling shows exact active stage & step."""
+    if not progress_json:
+        return
+    try:
+        import time
+        os.makedirs(os.path.dirname(os.path.abspath(progress_json)), exist_ok=True)
+        payload = {
+            "percent": max(0, min(100, int(percent))),
+            "stage": stage,
+            "stageLabel": stage_label,
+            "detail": detail,
+            "currentStep": int(current_step),
+            "totalSteps": int(total_steps),
+            "updatedAt": time.time(),
+        }
+        tmp_p = f"{progress_json}.tmp.{os.getpid()}"
+        with open(tmp_p, "w", encoding="utf-8") as pf:
+            json.dump(payload, pf)
+        os.replace(tmp_p, progress_json)
+    except Exception:
+        pass
+
+
 def _run_sam2_isolation(
     cropped_frames: List[np.ndarray],
     clicks_spec: Optional[str],
     chunk_frames: int = 60,
     min_shot_len: int = 4,
+    progress_json: Optional[str] = None,
 ) -> Tuple[List[Optional[np.ndarray]], List[int]]:
     """Tracks the user-clicked subject per shot via `.venv_sam2/scripts/sam2_tracker.py`."""
     sam2_py = _resolve_sam2_python()
@@ -1489,6 +1522,8 @@ def _run_sam2_isolation(
             "--out-masks-dir", masks_dir,
             "--chunk-frames", str(max(4, int(chunk_frames))),
         ]
+        if progress_json:
+            cmd.extend(["--progress-json", progress_json, "--progress-start-pct", "14", "--progress-end-pct", "56"])
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"SAM 2 tracker failed ({res.returncode}): {res.stderr[-600:]}")
@@ -4191,47 +4226,54 @@ def render_flipbook_video(
     isolation_backend: str = "legacy",
     sam2_clicks_spec: Optional[str] = None,
     sam2_chunk_frames: int = 60,
+    progress_json: Optional[str] = None,
 ) -> None:
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
     cleanup_dirs: List[str] = []
     extracted_wav: Optional[str] = None
-    if preview_only and input_video:
-        # Sample evenly avoiding black leading fade frames
-        tmp_prev = tempfile.mkdtemp(prefix="flipbook_prev_")
-        cleanup_dirs.append(tmp_prev)
-        span = max(2.0, end_sec - start_sec)
-        raw_frames = []
-        for k in range(6):
-            ts = min(end_sec - 0.15, max(start_sec + 0.35, start_sec + (span - 0.4) * (k / 5.0)))
-            p_png = os.path.join(tmp_prev, f"p_{k}.png")
-            subprocess.run(
-                [ffmpeg_bin, "-y", "-v", "error", "-ss", f"{ts:.3f}", "-i", input_video, "-frames:v", "1", "-vf", "scale=720:-2", p_png],
-                check=True,
+    _write_flipbook_progress(progress_json, 4, "extracting", "Extracting Dance Frames", "Sampling sharpest poses & audio...")
+    try:
+        if preview_only and input_video:
+            # Sample evenly avoiding black leading fade frames
+            tmp_prev = tempfile.mkdtemp(prefix="flipbook_prev_")
+            cleanup_dirs.append(tmp_prev)
+            span = max(2.0, end_sec - start_sec)
+            raw_frames = []
+            for k in range(6):
+                ts = min(end_sec - 0.15, max(start_sec + 0.35, start_sec + (span - 0.4) * (k / 5.0)))
+                p_png = os.path.join(tmp_prev, f"p_{k}.png")
+                subprocess.run(
+                    [ffmpeg_bin, "-y", "-v", "error", "-ss", f"{ts:.3f}", "-i", input_video, "-frames:v", "1", "-vf", "scale=720:-2", p_png],
+                    check=True,
+                )
+                if os.path.exists(p_png):
+                    arr_p = np.asarray(Image.open(p_png).convert("RGB"), dtype=np.uint8)
+                    if not _is_dark_or_blank_frame(arr_p):
+                        raw_frames.append(arr_p)
+            if not raw_frames and os.path.exists(os.path.join(tmp_prev, "p_2.png")):
+                raw_frames.append(np.asarray(Image.open(os.path.join(tmp_prev, "p_2.png")).convert("RGB"), dtype=np.uint8))
+        elif input_video:
+            raw_frames, extracted_wav = extract_cards_from_video(
+                ffmpeg_bin=ffmpeg_bin,
+                video_path=input_video,
+                start_sec=max(0.0, start_sec),
+                end_sec=max(start_sec + 2.0, end_sec),
+                flip_fps=max(3.0, min(15.0, flip_fps)),
+                cleanup_dirs=cleanup_dirs,
             )
-            if os.path.exists(p_png):
-                arr_p = np.asarray(Image.open(p_png).convert("RGB"), dtype=np.uint8)
-                if not _is_dark_or_blank_frame(arr_p):
-                    raw_frames.append(arr_p)
-        if not raw_frames and os.path.exists(os.path.join(tmp_prev, "p_2.png")):
-            raw_frames.append(np.asarray(Image.open(os.path.join(tmp_prev, "p_2.png")).convert("RGB"), dtype=np.uint8))
-    elif input_video:
-        raw_frames, extracted_wav = extract_cards_from_video(
-            ffmpeg_bin=ffmpeg_bin,
-            video_path=input_video,
-            start_sec=max(0.0, start_sec),
-            end_sec=max(start_sec + 2.0, end_sec),
-            flip_fps=max(3.0, min(15.0, flip_fps)),
-            cleanup_dirs=cleanup_dirs,
-        )
-    elif input_grid:
-        raw_frames = slice_grid_into_cards(input_grid, grid_cols, grid_rows)
-    else:
-        raise ValueError("Provide either --input-video or --input-grid")
+        elif input_grid:
+            raw_frames = slice_grid_into_cards(input_grid, grid_cols, grid_rows)
+        else:
+            raise ValueError("Provide either --input-video or --input-grid")
+    except Exception as exc:
+        _write_flipbook_progress(progress_json, 0, "failed", "Extraction Failed", str(exc))
+        raise
 
     if not raw_frames:
         for d in cleanup_dirs:
             if d and os.path.isdir(d):
                 shutil.rmtree(d, ignore_errors=True)
+        _write_flipbook_progress(progress_json, 0, "failed", "Extraction Failed", "No source frames available to build flipbook")
         raise ValueError("No source frames available to build flipbook")
 
     cropped_frames: List[np.ndarray] = [_crop_bottom_watermark(r, crop_bottom_pct) for r in raw_frames]
@@ -4244,11 +4286,21 @@ def render_flipbook_video(
     forced_shot_starts: Optional[List[int]] = None
 
     if use_sam2:
+        _write_flipbook_progress(
+            progress_json,
+            10,
+            "sam2_preparing",
+            "Preparing SAM 2 Whole-Body Prompts",
+            f"Expanding clicks for {len(cropped_frames)} extracted frames...",
+            0,
+            len(cropped_frames),
+        )
         raw_masks, forced_shot_starts = _run_sam2_isolation(
             cropped_frames,
             sam2_clicks_spec,
             chunk_frames=sam2_chunk_frames,
             min_shot_len=max(3, int(round(flip_fps * 0.4))),
+            progress_json=progress_json,
         )
         # Drop any skipped-shot frames cleanly if user explicitly skipped them
         keep_indices = [idx for idx, m in enumerate(raw_masks) if m is None or (m > 0.36).sum() > 200]
@@ -4274,7 +4326,8 @@ def render_flipbook_video(
         raw_masks = []
         valid_flags: List[bool] = []
         face_infos = []
-        for cr, rc in zip(cropped_frames, raw_confs):
+        n_iso = max(1, len(cropped_frames))
+        for iso_idx, (cr, rc) in enumerate(zip(cropped_frames, raw_confs)):
             if rc is not None:
                 iso_m = isolator.refine_mask(cr, rc, hero_lab_ref=hero_lab_ref)
                 raw_masks.append(iso_m)
@@ -4284,6 +4337,17 @@ def render_flipbook_video(
                 raw_masks.append(None)
                 valid_flags.append(True)
                 face_infos.append(None)
+            if ((iso_idx + 1) % 5 == 0) or (iso_idx + 1 == n_iso):
+                pct_l = 14 + int(round(42 * ((iso_idx + 1) / float(n_iso))))
+                _write_flipbook_progress(
+                    progress_json,
+                    pct_l,
+                    "isolating",
+                    "Classic Auto Isolation",
+                    f"Isolating pose {iso_idx + 1}/{n_iso}",
+                    iso_idx + 1,
+                    n_iso,
+                )
 
         # Replace any broken/swapped/headless video frame with smooth nearby valid hero neighbors (avoids frozen multi-card statues)
         if input_video and need_isolator and any(valid_flags) and not all(valid_flags):
@@ -4330,7 +4394,8 @@ def render_flipbook_video(
         # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
         masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
     cards_art: List[np.ndarray] = []
-    for cr, mk, is_cln, finfo in zip(cropped_frames, masks, clean_flags, face_infos):
+    n_art = max(1, len(cropped_frames))
+    for art_idx, (cr, mk, is_cln, finfo) in enumerate(zip(cropped_frames, masks, clean_flags, face_infos)):
         src_for_art = cr
         face_sup: Optional[np.ndarray] = None
         if anonymize_face and not is_cln and finfo is not None:
@@ -4347,6 +4412,17 @@ def render_flipbook_video(
                 face_info=finfo,
             )
         )
+        if ((art_idx + 1) % 5 == 0) or (art_idx + 1 == n_art):
+            pct_s = 57 + int(round(16 * ((art_idx + 1) / float(n_art))))
+            _write_flipbook_progress(
+                progress_json,
+                pct_s,
+                "styling_cards",
+                f"Painting Artwork ({art_style.replace('_', ' ').title()})",
+                f"Stylizing card {art_idx + 1}/{n_art}",
+                art_idx + 1,
+                n_art,
+            )
 
     font_num = _load_card_font(28)
     backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height, warm_wood=False), mode="RGB")
@@ -4468,6 +4544,14 @@ def render_flipbook_video(
         assert proc.stdin is not None
 
         intro_dur = 0.0
+        if include_intro:
+            _write_flipbook_progress(
+                progress_json,
+                74,
+                "building_intro",
+                "Rendering Opening Intro",
+                "Building scattered cards, knife-cut & tabletop showcase...",
+            )
         if include_intro and flip_style == "desk_cards":
             intro_dur = _stream_desk_intro(
                 proc_stdin=proc.stdin,
@@ -4525,6 +4609,17 @@ def render_flipbook_video(
 
         for step_idx in range(total_steps):
             c_idx = step_idx % n_cards
+            if ((step_idx + 1) % 5 == 0) or (step_idx + 1 == total_steps):
+                pct_c = 78 + int(round(16 * ((step_idx + 1) / float(max(1, total_steps)))))
+                _write_flipbook_progress(
+                    progress_json,
+                    pct_c,
+                    "composing_frames",
+                    "Assembling Cutout Cards",
+                    f"Composing & encoding card {step_idx + 1}/{total_steps}",
+                    step_idx + 1,
+                    total_steps,
+                )
             art = cover_card_rgb if (step_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
             prev_art = cards_art[(c_idx - 1) % n_cards] if step_idx > 0 else None
             nxt_art = cards_art[(c_idx + 1) % n_cards]
@@ -4653,6 +4748,13 @@ def render_flipbook_video(
         if ret != 0:
             raise RuntimeError(f"FFmpeg flipbook encode failed ({ret}): {stderr_out[-500:]}")
 
+        _write_flipbook_progress(
+            progress_json,
+            95,
+            "encoding_audio",
+            "Finalizing Video & Audio",
+            "Muxing soundtrack & paper-flip sound effects...",
+        )
         total_dur = intro_dur + flip_frames / float(output_fps)
         _synth_flip_asmr_wav(tmp_flip_wav, total_dur, flip_times, intro_dur)
 
@@ -4741,6 +4843,7 @@ def main() -> None:
     parser.add_argument("--sam2-chunk-frames", type=int, default=60)
     parser.add_argument("--detect-shots-json", default=None)
     parser.add_argument("--detect-shots-dir", default=None)
+    parser.add_argument("--progress-json", default=None)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
@@ -4799,7 +4902,9 @@ def main() -> None:
         isolation_backend=args.isolation_backend,
         sam2_clicks_spec=resolved_sam2_clicks,
         sam2_chunk_frames=max(4, args.sam2_chunk_frames),
+        progress_json=args.progress_json,
     )
+    _write_flipbook_progress(args.progress_json, 100, "completed", "Render Complete", "Flipbook video ready!")
 
 
 if __name__ == "__main__":

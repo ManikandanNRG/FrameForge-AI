@@ -2,15 +2,22 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { apiHandler } from "@/lib/api/handler";
-import { badRequest, forbidden } from "@/lib/errors";
+import { badRequest, forbidden, notFound } from "@/lib/errors";
 import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
-import { DEFAULT_CHANNEL_PRESETS } from "@/lib/series/channel-presets";
 import { isWithinRoot, normalizeRoot, resolveSafe } from "@/lib/media/paths";
-import { fileSize, sha256File } from "@/lib/media/checksum";
+import { enqueue } from "@/lib/jobs/queue";
+import {
+  cancelFlipbookJob,
+  FLIPBOOK_JOB_TYPE,
+  getFlipbookJobSnapshot,
+  getFlipbookServerBootId,
+  launchFlipbookJobInBackground,
+  listUserFlipbookJobs,
+  type FlipbookJobPayload,
+} from "@/lib/jobs/flipbook-handler";
 import {
   renderFlipbookVideo,
-  SKETCH_ASPECT_DIMENSIONS,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
   type FlipbookIsolationBackend,
@@ -35,52 +42,65 @@ const VALID_AUDIO_MODES = new Set<FlipbookAudioMode>([
   "mute",
 ]);
 
-function toDbAspectRatio(aspect: SketchAspectRatio) {
-  if (aspect === "16:9") return "LANDSCAPE_16_9" as const;
-  if (aspect === "1:1") return "SQUARE_1_1" as const;
-  return "PORTRAIT_9_16" as const;
-}
+/**
+ * GET /api/sketch-studio/flipbook
+ * Returns live status + progress for `?jobId=...` OR the user's latest active/recent Flipbook render jobs.
+ */
+export const GET = apiHandler(async (req) => {
+  const ownerId = await requireUserId();
+  const url = new URL(req.url);
+  const jobId = url.searchParams.get("jobId")?.trim();
 
-async function ensureSketchSeries(ownerId: string) {
-  const existing = await prisma.series.findFirst({
-    where: {
-      ownerId,
-      OR: [{ slug: "cinemascenescetch" }, { title: "cinemascenescetch" }],
-    },
-  });
-  if (existing) return existing;
+  if (jobId) {
+    const job = await prisma.generationJob.findUnique({ where: { id: jobId } });
+    if (!job || job.jobType !== FLIPBOOK_JOB_TYPE) {
+      throw notFound("Flipbook job not found.");
+    }
+    return { job: await getFlipbookJobSnapshot(job, ownerId) };
+  }
 
-  const preset = DEFAULT_CHANNEL_PRESETS.find((c) => c.slug === "cinemascenescetch")!;
-  return prisma.series.create({
-    data: {
-      ownerId,
-      title: preset.title,
-      slug: preset.slug,
-      description: preset.description,
-      workflowModule: preset.workflowModule,
-      visualStyle: preset.visualStyle,
-      genre: preset.genre,
-      tone: preset.tone,
-      dialogueMode: preset.dialogueMode,
-      aspectRatio: preset.aspectRatio,
-      targetRuntime: preset.targetRuntime,
-      storyLanguage: preset.storyLanguage,
-      defaultStudioEnvironment: preset.defaultStudioEnvironment,
-      creativeProfileJson: JSON.stringify(preset.creativeProfileOverrides),
-    },
-  });
-}
+  const jobs = await listUserFlipbookJobs(ownerId, 6);
+  const activeJob =
+    jobs.find(
+      (j) =>
+        j.status === "QUEUED" ||
+        j.status === "SUBMITTING" ||
+        j.status === "RUNNING" ||
+        j.status === "CANCEL_REQUESTED",
+    ) ?? null;
+
+  return {
+    activeJob,
+    latestJob: jobs[0] ?? null,
+    recentJobs: jobs,
+  };
+});
+
+/**
+ * DELETE /api/sketch-studio/flipbook?jobId=...
+ * Cancels an active Flipbook background render and terminates its Python/SAM 2 worker cleanly.
+ */
+export const DELETE = apiHandler(async (req) => {
+  const ownerId = await requireUserId();
+  const url = new URL(req.url);
+  const jobId = url.searchParams.get("jobId")?.trim();
+  if (!jobId) {
+    throw badRequest("jobId query parameter is required to cancel a flipbook render.");
+  }
+  const cancelled = await cancelFlipbookJob(jobId, ownerId);
+  return { job: cancelled };
+});
 
 /**
  * POST /api/sketch-studio/flipbook
- * Renders (or previews) a Chammak Challo Desk-Card or Handheld Thumb-Flip stop-motion Flipbook
- * from an uploaded dance/action video clip OR multi-pose sprite grid image.
+ * - previewOnly=1: renders a fast synchronous 4-card preview PNG.
+ * - full render: queues a persistent background FLIPBOOK_RENDER job that continues across tab switches.
  */
 export const POST = apiHandler(async (req) => {
   const ownerId = await requireUserId();
   const formData = await req.formData();
 
-  const sourceType = String(formData.get("sourceType") || "video").trim();
+  const sourceType = String(formData.get("sourceType") || "video").trim() === "grid" ? "grid" : "video";
   const videoFile = formData.get("video") as File | null;
   const gridFile = formData.get("gridImage") as File | null;
   const existingVideoPath = String(formData.get("existingVideoPath") || "").trim();
@@ -269,8 +289,17 @@ export const POST = apiHandler(async (req) => {
 
   const outFilename = `flipbook-${flipStyle}-${artStyle}-v${Date.now()}.mp4`;
   const outputVideoPath = resolveSafe(flipDir, outFilename);
-  const rendered = await renderFlipbookVideo({
-    outputPath: outputVideoPath,
+  const progressPath = resolveSafe(flipDir, "progress.json");
+
+  const jobPayload: FlipbookJobPayload = {
+    ownerId,
+    flipDir,
+    outputVideoPath,
+    outFilename,
+    progressPath,
+    serverBootId: getFlipbookServerBootId(),
+    titleInput,
+    sourceType,
     inputVideoPath,
     inputGridPath,
     gridCols,
@@ -292,93 +321,21 @@ export const POST = apiHandler(async (req) => {
     customAudioPath: resolvedCustomAudio,
     isolationBackend: sourceType === "video" ? isolationBackend : "legacy",
     sam2Clicks: sourceType === "video" ? sam2Clicks : undefined,
+  };
+
+  const job = await enqueue({
+    jobType: FLIPBOOK_JOB_TYPE,
+    requestPayload: jobPayload as unknown as Record<string, unknown>,
   });
 
-  if (!rendered.success || !existsSync(outputVideoPath)) {
-    throw badRequest(rendered.error || "Flipbook rendering failed.");
-  }
-
-  // Persist into CinemaSceneSketch library so user sees it alongside their sketch clips & can Send to Video Editor
-  const dims = SKETCH_ASPECT_DIMENSIONS[aspect];
-  const dbAspectRatio = toDbAspectRatio(aspect);
-  const series = await ensureSketchSeries(ownerId);
-  const finalDuration = Math.round(rendered.durationSeconds ?? endSec - startSec);
-
-  const created = await prisma.project.create({
-    data: {
-      ownerId,
-      seriesId: series.id,
-      title: `${titleInput} (Flipbook)`.slice(0, 80),
-      sourceIdea: `Flipbook (${flipStyle}, ${artStyle}, ${flipFps}fps)`,
-      genre: series.genre || "Tamil Cinema Flipbook Animation",
-      tone: "Kinetic & Playful",
-      visualStyle: "WATERCOLOR",
-      dialogueMode: "NO_DIALOGUE",
-      aspectRatio: dbAspectRatio,
-      targetRuntime: finalDuration,
-      storyLanguage: "Tamil",
-      workflowModule: "general-cinema",
-      creativeProfileJson: series.creativeProfileJson || undefined,
-      currentStage: "COMPLETE",
-      status: "ACTIVE",
-      scenes: {
-        create: {
-          sceneNumber: 1,
-          heading: `CINEMA FLIPBOOK — ${titleInput.toUpperCase()}`,
-          actionSummary: `Stop-motion paper flipbook (${flipStyle}, ${artStyle}, ${flipFps}fps)`,
-          estimatedDurationSeconds: finalDuration,
-          approvalStatus: "APPROVED",
-        },
-      },
-    },
-    include: { scenes: true },
-  });
-
-  const shot = await prisma.shot.create({
-    data: {
-      projectId: created.id,
-      sceneId: created.scenes[0].id,
-      shotNumber: 1,
-      actionDescription: `Flipbook animation (${flipStyle})`,
-      shotSize: "Paper Desk Overhead",
-      cameraMovement: "Sequential Stop-Motion",
-      targetDurationSeconds: finalDuration,
-      aspectRatio: dbAspectRatio,
-      imagePrompt: `Flipbook (${artStyle})`,
-      approvalStatus: "APPROVED",
-    },
-  });
-
-  const videoMedia = await prisma.shotMedia.create({
-    data: {
-      shotId: shot.id,
-      kind: "VIDEO_CLIP",
-      versionNumber: 1,
-      filename: outFilename,
-      storagePath: outputVideoPath,
-      mimeType: "video/mp4",
-      fileSize: await fileSize(outputVideoPath),
-      checksum: await sha256File(outputVideoPath),
-      width: dims.width,
-      height: dims.height,
-      durationSeconds: rendered.durationSeconds ?? finalDuration,
-      provenance: "GENERATED",
-      approvalStatus: "APPROVED",
-      providerId: "local:flipbook-renderer",
-      modelId: `${flipStyle}:${artStyle}:${flipFps}fps`,
-    },
-  });
-
-  await prisma.shot.update({
-    where: { id: shot.id },
-    data: { selectedVideoId: videoMedia.id },
-  });
+  launchFlipbookJobInBackground(job.id);
+  const snapshot = await getFlipbookJobSnapshot(job, ownerId);
 
   return {
-    projectId: created.id,
-    shotId: shot.id,
-    media: videoMedia,
+    queued: true,
+    jobId: job.id,
+    status: job.status,
     sourceVideoPath: inputVideoPath ?? null,
-    durationSeconds: rendered.durationSeconds ?? finalDuration,
+    job: snapshot,
   };
 });

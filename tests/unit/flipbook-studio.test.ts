@@ -128,4 +128,85 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     // Rejects invalid clicks JSON (422) or outside media root (403) — wait: sam2Clicks validates before media root!
     expect(badPathOrJsonRes.status).toBe(422);
   });
+
+  it("supports background flipbook job listing, ownership checks, and cancellation cleanly", async () => {
+    const { GET: flipbookGet, DELETE: flipbookDelete } = await import("@/app/api/sketch-studio/flipbook/route");
+    const { enqueue } = await import("@/lib/jobs/queue");
+    const { FLIPBOOK_JOB_TYPE, getFlipbookServerBootId } = await import("@/lib/jobs/flipbook-handler");
+
+    const missingGet = await flipbookGet(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook?jobId=nonexistent-job-id"),
+      { params: Promise.resolve({}) }
+    );
+    expect(missingGet.status).toBe(404);
+
+    const missingDel = await flipbookDelete(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook", { method: "DELETE" }),
+      { params: Promise.resolve({}) }
+    );
+    expect(missingDel.status).toBe(422);
+
+    const ownJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: mockUserId,
+        flipDir: "C:/tmp/fb-test",
+        outputVideoPath: "C:/tmp/fb-test/out.mp4",
+        outFilename: "out.mp4",
+        progressPath: "C:/tmp/fb-test/progress.json",
+        serverBootId: getFlipbookServerBootId(),
+        titleInput: "Test Dance",
+        sourceType: "video",
+        gridCols: 3,
+        gridRows: 2,
+        startSec: 0,
+        endSec: 8,
+        flipFps: 10,
+        flipStyle: "cutout_puppets",
+        artStyle: "oil_paint",
+        aspect: "9:16",
+        isolateSubject: true,
+        anonymizeFace: false,
+        includeIntro: true,
+        coverPhotoHook: true,
+        pageLyrics: "",
+        padShape: "wide_horizontal",
+        cropBottomPercent: 8,
+        audioMode: "song_and_flip",
+        isolationBackend: "sam2",
+      },
+    });
+
+    const listRes = await flipbookGet(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook"),
+      { params: Promise.resolve({}) }
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json();
+    expect(listJson.data.activeJob?.id).toBe(ownJob.id);
+
+    const otherJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: "someone-else-id",
+        titleInput: "Other User Job",
+        serverBootId: getFlipbookServerBootId(),
+      },
+    });
+    const forbiddenGet = await flipbookGet(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${otherJob.id}`),
+      { params: Promise.resolve({}) }
+    );
+    expect(forbiddenGet.status).toBe(403);
+
+    const cancelRes = await flipbookDelete(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${ownJob.id}`, { method: "DELETE" }),
+      { params: Promise.resolve({}) }
+    );
+    expect(cancelRes.status).toBe(200);
+    const cancelJson = await cancelRes.json();
+    expect(cancelJson.data.job.status).toBe("CANCELLED");
+
+    await prisma.generationJob.deleteMany({ where: { id: { in: [ownJob.id, otherJob.id] } } });
+  });
 });

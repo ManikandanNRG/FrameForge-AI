@@ -280,6 +280,8 @@ export interface RenderFlipbookOptions {
   isolationBackend?: FlipbookIsolationBackend;
   sam2Clicks?: Sam2ShotClick[];
   sam2ChunkFrames?: number;
+  progressJsonPath?: string;
+  onSpawn?: (pid: number | undefined, killTree: () => void) => void;
 }
 
 /**
@@ -490,12 +492,28 @@ export async function renderFlipbookVideo(
     "--isolation-backend", isolationBackend,
     ...(sam2ClicksFilePath ? ["--sam2-clicks-json", sam2ClicksFilePath] : []),
     ...(opts.sam2ChunkFrames ? ["--sam2-chunk-frames", String(Math.max(4, Math.round(opts.sam2ChunkFrames)))] : []),
+    ...(opts.progressJsonPath ? ["--progress-json", opts.progressJsonPath] : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),
   ];
 
   const result = await new Promise<{ code: number; stderr: string }>((resolve) => {
     const child = spawn(pythonBin, pyArgs, { windowsHide: true });
+    if (opts.onSpawn) {
+      const killTree = () => {
+        try {
+          if (process.platform === "win32" && typeof child.pid === "number") {
+            spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+              stdio: "ignore",
+              windowsHide: true,
+            });
+          } else {
+            child.kill("SIGKILL");
+          }
+        } catch {}
+      };
+      opts.onSpawn(child.pid, killTree);
+    }
     let stderr = "";
     child.stderr.on("data", (d) => {
       stderr += d.toString();

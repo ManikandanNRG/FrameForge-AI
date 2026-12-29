@@ -153,6 +153,44 @@ def _select_whole_mask_for_click(
     return (masks[int(np.argmax(scores))] > 0).astype(bool)
 
 
+def _write_progress_json(
+    progress_json: Optional[str],
+    percent: int,
+    stage: str,
+    stage_label: str,
+    detail: str,
+    current_step: int = 0,
+    total_steps: int = 0,
+    shot_index: Optional[int] = None,
+    total_shots: Optional[int] = None,
+) -> None:
+    """Atomically writes structured tracking progress JSON (never fails the render on transient read locks)."""
+    if not progress_json:
+        return
+    try:
+        parent = os.path.dirname(os.path.abspath(progress_json))
+        os.makedirs(parent, exist_ok=True)
+        payload: Dict[str, Any] = {
+            "percent": max(0, min(100, int(percent))),
+            "stage": stage,
+            "stageLabel": stage_label,
+            "detail": detail,
+            "currentStep": int(current_step),
+            "totalSteps": int(total_steps),
+            "updatedAt": time.time(),
+        }
+        if shot_index is not None:
+            payload["shotIndex"] = int(shot_index)
+        if total_shots is not None:
+            payload["totalShots"] = int(total_shots)
+        tmp_p = f"{progress_json}.tmp.{os.getpid()}"
+        with open(tmp_p, "w", encoding="utf-8") as pf:
+            json.dump(payload, pf)
+        os.replace(tmp_p, progress_json)
+    except Exception:
+        pass
+
+
 def _write_mask_png(mask_bool: np.ndarray, out_path: str) -> None:
     """Writes a clean uint8 mask PNG (0 or 255)."""
     u8 = (mask_bool.astype(np.uint8) * 255)
@@ -167,6 +205,9 @@ def track_shots_with_sam2(
     model_cfg: str = DEFAULT_CONFIG,
     chunk_frames: int = 60,
     offload_to_cpu: bool = True,
+    progress_json: Optional[str] = None,
+    progress_start_pct: int = 15,
+    progress_end_pct: int = 56,
 ) -> Dict[str, Any]:
     """Tracks every shot across all frames, splitting long shots into chunks with mask carry-over."""
     import torch
@@ -189,6 +230,28 @@ def track_shots_with_sam2(
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
+
+    active_shots = [s for s in shots if not s.get("skip")]
+    total_active_shots = max(1, len(active_shots))
+    total_target_frames = max(
+        1,
+        sum(
+            max(0, min(len(frame_paths), int(s.get("endFrame", len(frame_paths)))) - max(0, min(len(frame_paths), int(s.get("startFrame", 0)))))
+            for s in active_shots
+        ),
+    )
+
+    _write_progress_json(
+        progress_json,
+        max(1, progress_start_pct - 2),
+        "sam2_loading",
+        "Loading SAM 2 Model (GPU)",
+        f"Initializing {total_active_shots} shot(s) · {total_target_frames} frames",
+        current_step=0,
+        total_steps=total_target_frames,
+        shot_index=1,
+        total_shots=total_active_shots,
+    )
 
     t_start = time.perf_counter()
     predictor = build_sam2_video_predictor(model_cfg, checkpoint_path, device=device)
@@ -242,6 +305,20 @@ def track_shots_with_sam2(
                 state = None
                 try:
                     _prepare_chunk_jpeg_dir(frame_paths, c_start, c_end, tmp_chunk_dir)
+                    pct_now = progress_start_pct + int(
+                        round((progress_end_pct - progress_start_pct) * (frames_tracked / float(total_target_frames)))
+                    )
+                    _write_progress_json(
+                        progress_json,
+                        pct_now,
+                        "sam2_tracking",
+                        "SAM 2 GPU Tracking",
+                        f"Shot {shots_tracked}/{total_active_shots} · Part {c_idx + 1}/{len(chunks)} · Frame {frames_tracked}/{total_target_frames}",
+                        current_step=frames_tracked,
+                        total_steps=total_target_frames,
+                        shot_index=shots_tracked,
+                        total_shots=total_active_shots,
+                    )
                     with torch.inference_mode():
                         ctx = (
                             torch.autocast("cuda", dtype=torch.float16)
@@ -316,6 +393,21 @@ def track_shots_with_sam2(
                                         os.path.join(out_masks_dir, f"{global_idx + 1:05d}.png"),
                                     )
                                     frames_tracked += 1
+                                    if (frames_tracked % 3 == 0) or (frames_tracked == total_target_frames):
+                                        pct_now = progress_start_pct + int(
+                                            round((progress_end_pct - progress_start_pct) * (frames_tracked / float(total_target_frames)))
+                                        )
+                                        _write_progress_json(
+                                            progress_json,
+                                            pct_now,
+                                            "sam2_tracking",
+                                            "SAM 2 GPU Tracking",
+                                            f"Shot {shots_tracked}/{total_active_shots} · Part {c_idx + 1}/{len(chunks)} · Frame {frames_tracked}/{total_target_frames}",
+                                            current_step=frames_tracked,
+                                            total_steps=total_target_frames,
+                                            shot_index=shots_tracked,
+                                            total_shots=total_active_shots,
+                                        )
 
                             carry_mask = last_chunk_mask
                 finally:
@@ -366,6 +458,9 @@ def main() -> None:
     parser.add_argument("--chunk-frames", type=int, default=60)
     parser.add_argument("--no-offload", action="store_true")
     parser.add_argument("--stats-json", default=None)
+    parser.add_argument("--progress-json", default=None)
+    parser.add_argument("--progress-start-pct", type=int, default=15)
+    parser.add_argument("--progress-end-pct", type=int, default=56)
     args = parser.parse_args()
 
     with open(args.shots_json, "r", encoding="utf-8") as sf:
@@ -380,6 +475,9 @@ def main() -> None:
         model_cfg=args.model_cfg,
         chunk_frames=max(4, args.chunk_frames),
         offload_to_cpu=not args.no_offload,
+        progress_json=args.progress_json,
+        progress_start_pct=args.progress_start_pct,
+        progress_end_pct=args.progress_end_pct,
     )
     if args.stats_json:
         os.makedirs(os.path.dirname(os.path.abspath(args.stats_json)), exist_ok=True)

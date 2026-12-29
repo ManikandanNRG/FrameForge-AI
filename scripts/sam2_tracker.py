@@ -192,8 +192,16 @@ def _write_progress_json(
 
 
 def _write_mask_png(mask_bool: np.ndarray, out_path: str) -> None:
-    """Writes a clean uint8 mask PNG (0 or 255)."""
-    u8 = (mask_bool.astype(np.uint8) * 255)
+    """Cleans tiny motion-blur pinholes from SAM 2 masks without closing large arm-loop cutouts, then writes PNG."""
+    h, w = mask_bool.shape[:2]
+    u8 = mask_bool.astype(np.uint8) * 255
+    u8 = cv2.morphologyEx(u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    contours, hierarchy = cv2.findContours(u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is not None and len(hierarchy) > 0:
+        max_hole_area = float(h * w) * 0.0012
+        for c_idx, cnt in enumerate(contours):
+            if hierarchy[0][c_idx][3] != -1 and cv2.contourArea(cnt) < max_hole_area:
+                cv2.drawContours(u8, [cnt], -1, 255, thickness=-1)
     cv2.imwrite(out_path, u8)
 
 

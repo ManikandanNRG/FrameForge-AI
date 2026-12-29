@@ -1133,7 +1133,7 @@ def _detect_visual_shot_boundaries(
         if prev_hsv is not None and prev_small is not None and (i - shot_starts[-1]) >= min_gap:
             bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
             mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
-            if (bhat > 0.30 and mae > 18.0) or mae > 34.0:
+            if (bhat > 0.30 and mae > 18.0) or (bhat > 0.175 and mae > 35.0):
                 shot_starts.append(i)
         prev_hsv = hist
         prev_small = sm
@@ -1372,33 +1372,8 @@ def _expand_sam2_shot_prompts(
 
     hlm = pr.pose_landmarks[matched_idx]
     hseg = segs_hw[matched_idx] > 0.38
-    ys, xs = np.where(hseg)
-    if len(xs) > 50 and len(ys) > 50:
-        px_pad = max(12, int((xs.max() - xs.min()) * 0.05))
-        py_pad = max(16, int((ys.max() - ys.min()) * 0.07))
-        cand_x0 = float(max(0, int(xs.min()) - px_pad))
-        cand_y0 = float(max(0, int(ys.min()) - py_pad))
-        cand_x1 = float(min(w - 1, int(xs.max()) + px_pad))
-        cand_y1 = float(min(h - 1, int(ys.max()) + py_pad))
-        # Avoid full-frame boxes that sweep over flanking backup dancers on multi-person shots
-        if (cand_x1 - cand_x0) < w * 0.88:
-            box_out = [cand_x0, cand_y0, cand_x1, cand_y1]
 
-    # Add head/nose, chest midpoint, hip midpoint + visible elbows/wrists inside whole-body prompt
-    for k_group, min_vis in (([0], 0.25), ([11, 12], 0.20), ([23, 24], 0.20)):
-        gx = float(np.mean([hlm[k].x * w for k in k_group]))
-        gy = float(np.mean([hlm[k].y * h for k in k_group]))
-        gvis = float(np.mean([hlm[k].visibility for k in k_group]))
-        if gvis >= min_vis and 0.0 <= gx < w and 0.0 <= gy < h:
-            if math.hypot(gx - cx_px, gy - cy_px) > 14.0:
-                pts_out.append({"x": gx, "y": gy, "label": 1})
-
-    for j_idx in (13, 14, 15, 16):
-        jx, jy = float(hlm[j_idx].x * w), float(hlm[j_idx].y * h)
-        if hlm[j_idx].visibility > 0.50 and 4.0 <= jx < w - 4 and 4.0 <= jy < h - 4:
-            if hseg[int(round(jy)), int(round(jx))]:
-                pts_out.append({"x": jx, "y": jy, "label": 1})
-
+    other_poses: List[Tuple[float, float]] = []
     for pj, (lm_o, seg_o) in enumerate(zip(pr.pose_landmarks, segs_hw)):
         if pj == matched_idx:
             continue
@@ -1408,7 +1383,57 @@ def _expand_sam2_shot_prompts(
         oy = float(np.mean([lm_o[k].y * h for k in (11, 12, 23, 24)]))
         oix, oiy = max(0, min(w - 1, int(round(ox)))), max(0, min(h - 1, int(round(oy))))
         if 0.0 <= ox < w and 0.0 <= oy < h and (not hseg[oiy, oix]) and seg_o[oiy, oix] > 0.40:
-            pts_out.append({"x": ox, "y": oy, "label": 0})
+            other_poses.append((ox, oy))
+
+    ys, xs = np.where(hseg)
+    if len(xs) > 50 and len(ys) > 50:
+        px_pad = max(12, int((xs.max() - xs.min()) * 0.05))
+        py_pad = max(16, int((ys.max() - ys.min()) * 0.07))
+        cand_x0 = float(max(0, int(xs.min()) - px_pad))
+        cand_y0 = float(max(0, int(ys.min()) - py_pad))
+        cand_x1 = float(min(w - 1, int(xs.max()) + px_pad))
+        cand_y1 = float(min(h - 1, int(ys.max()) + py_pad))
+        # Avoid wide boxes only when flanking dancers exist; on solo shots always keep full-body box
+        if (not other_poses) or (cand_x1 - cand_x0) < w * 0.88:
+            box_out = [cand_x0, cand_y0, cand_x1, cand_y1]
+
+    # Add head/nose, chest midpoint, hip midpoint + visible elbows/wrists + interior lower-body/skirt anchors
+    for k_group, min_vis in (([0], 0.25), ([11, 12], 0.20), ([23, 24], 0.20)):
+        gx = float(np.mean([hlm[k].x * w for k in k_group]))
+        gy = float(np.mean([hlm[k].y * h for k in k_group]))
+        gvis = float(np.mean([hlm[k].visibility for k in k_group]))
+        if gvis >= min_vis and 0.0 <= gx < w and 0.0 <= gy < h:
+            if math.hypot(gx - cx_px, gy - cy_px) > 14.0:
+                pts_out.append({"x": gx, "y": gy, "label": 1})
+
+    hseg_u8 = hseg.astype(np.uint8) * 255
+    dist_map = cv2.distanceTransform(hseg_u8, cv2.DIST_L2, 5)
+    for j_idx in (13, 14, 15, 16, 25, 26, 27, 28):
+        jx, jy = float(hlm[j_idx].x * w), float(hlm[j_idx].y * h)
+        min_v = 0.50 if j_idx <= 16 else 0.22
+        if hlm[j_idx].visibility > min_v and 4.0 <= jx < w - 4 and 4.0 <= jy < h - 4:
+            r_ix, r_iy = int(round(jx)), int(round(jy))
+            if hseg[r_iy, r_ix] and float(dist_map[r_iy, r_ix]) >= (2.0 if j_idx <= 16 else 5.0):
+                if all(math.hypot(jx - float(p["x"]), jy - float(p["y"])) > 22.0 for p in pts_out):
+                    pts_out.append({"x": jx, "y": jy, "label": 1})
+
+    # Sample interior lower-torso / skirt / leg points from `hseg` so contrasting waist borders never split the outfit
+    if len(ys) > 80:
+        y_top_b, y_bot_b = int(ys.min()), int(ys.max())
+        body_span = max(1, y_bot_b - y_top_b)
+        for frac in (0.72, 0.87):
+            yb = int(round(y_top_b + body_span * frac))
+            r0, r1 = max(0, yb - 12), min(h, yb + 13)
+            band = dist_map[r0:r1, :]
+            if band.size > 0 and float(band.max()) >= 5.0:
+                ly_rel, lx = np.unravel_index(int(np.argmax(band)), band.shape)
+                px_l = float(lx)
+                py_l = float(r0 + ly_rel)
+                if all(math.hypot(px_l - float(p["x"]), py_l - float(p["y"])) > 28.0 for p in pts_out):
+                    pts_out.append({"x": px_l, "y": py_l, "label": 1})
+
+    for ox, oy in other_poses:
+        pts_out.append({"x": ox, "y": oy, "label": 0})
 
     return pts_out, box_out, False
 
@@ -1675,17 +1700,23 @@ def _extract_subject_alpha_for_cutout(
             keep_dil = cv2.dilate((keep_comp.astype(np.uint8)) * 255, np.ones((7, 7), np.uint8)) > 0
             fg_a = np.where(keep_dil, fg_a, 0.0)
         fg_solid = ((fg_a > 0.26).astype(np.uint8)) * 255
-        fg_solid = cv2.morphologyEx(fg_solid, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+        fg_solid = cv2.morphologyEx(fg_solid, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
         rgb_lab = cv2.cvtColor(cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
-        blue_px_full = (rgb_lab[:, :, 2] < 122.0) & ((rgb_arr[:, :, 2].astype(np.int16) - rgb_arr[:, :, 0].astype(np.int16)) > 16)
+        bg_ring = (fg_solid == 0)
+        bg_border_med = np.median(rgb_lab[: max(8, h // 12), :][bg_ring[: max(8, h // 12), :]], axis=0) if bool(bg_ring[: max(8, h // 12), :].any()) else None
         cnt_f, hier_f = cv2.findContours(fg_solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         if hier_f is not None:
             for ci_f, c_f in enumerate(cnt_f):
-                if hier_f[0][ci_f][3] != -1 and cv2.contourArea(c_f) < (h * w * 0.0012):
-                    hm_f = np.zeros_like(fg_solid)
-                    cv2.drawContours(hm_f, [c_f], -1, 255, -1)
-                    if float(blue_px_full[hm_f > 0].mean()) < 0.16:
+                area_c = cv2.contourArea(c_f)
+                if hier_f[0][ci_f][3] != -1 and area_c < (h * w * 0.0014):
+                    if area_c < (h * w * 0.00035) or bg_border_med is None:
                         cv2.drawContours(fg_solid, [c_f], -1, 255, thickness=-1)
+                    else:
+                        hm_f = np.zeros_like(fg_solid)
+                        cv2.drawContours(hm_f, [c_f], -1, 255, -1)
+                        hole_med = np.median(rgb_lab[hm_f > 0], axis=0)
+                        if float(np.linalg.norm(hole_med[1:] - bg_border_med[1:])) > 16.0 or abs(float(hole_med[0] - bg_border_med[0])) > 32.0:
+                            cv2.drawContours(fg_solid, [c_f], -1, 255, thickness=-1)
         fg_a = np.maximum(fg_a, cv2.GaussianBlur(fg_solid.astype(np.float32) / 255.0, (5, 5), 0.9) * 0.95)
         return np.clip(fg_a, 0.0, 1.0)
     # Clean white paper sheet: isolate drawn subject via non-white ink/color pixels + close gaps
@@ -2382,7 +2413,7 @@ def _compute_cutout_shot_layouts(
                 bhat = float(cv2.compareHist(prev_hsv, hist, cv2.HISTCMP_BHATTACHARYYA))
                 mae = float(np.abs(sm.astype(np.float32) - prev_small.astype(np.float32)).mean())
                 ratio = max(h_frac_i, prev_h_frac) / max(0.05, min(h_frac_i, prev_h_frac))
-                if (bhat > 0.30 and mae > 20.0) or (bhat > 0.22 and ratio > 1.55) or mae > 34.0:
+                if (bhat > 0.30 and mae > 20.0) or (bhat > 0.22 and ratio > 1.55) or (bhat > 0.175 and mae > 35.0):
                     shot_starts.append(i)
             prev_hsv = hist
             prev_small = sm

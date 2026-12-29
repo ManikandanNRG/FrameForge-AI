@@ -2152,24 +2152,78 @@ def _render_desk_backdrop(width: int, height: int, warm_wood: bool = False) -> n
 
 
 def _render_bokeh_shelf_backdrop(width: int, height: int) -> Image.Image:
-    """Renders warm studio shelf + dark charcoal depth-of-field bokeh backdrop for Paper-Cutout puppets."""
+    """Renders real-camera 3D studio tabletop backdrop: matte indigo key-lit studio wall, corner bokeh plant,
+    receding matte white table surface, beveled front table corner & vertical pedestal front.
+    """
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-    wall = np.zeros((height, width, 3), dtype=np.float32)
-    # Top dark moody studio wall transitioning to concrete/wood ledge in lower 22%
-    shelf_y = height * 0.80
-    ledge_blend = np.clip((yy - shelf_y) / 14.0, 0.0, 1.0)[:, :, None]
-    wall_col = np.array([32.0, 34.0, 38.0], dtype=np.float32) + np.clip(1.0 - np.hypot((xx / width) - 0.5, (yy / height) - 0.45), 0.0, 1.0)[:, :, None] * 18.0
-    ledge_col = np.array([218.0, 214.0, 206.0], dtype=np.float32) - ((yy - shelf_y) / max(1.0, height * 0.20))[:, :, None] * 28.0
-    comp = wall_col * (1.0 - ledge_blend) + ledge_col * ledge_blend
+    table_back_y = height * 0.705
+    table_edge_y = height * 0.822
 
-    img = Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
-    dr = ImageDraw.Draw(img)
-    # Soft out-of-focus studio foliage accent pushed cleanly to far right corner clear of hero puppets
-    px, py = int(width * 0.86), int(height * 0.64)
-    dr.polygon([(px - 32, int(shelf_y)), (px + 32, int(shelf_y)), (px + 44, int(shelf_y) - 86), (px - 44, int(shelf_y) - 86)], fill=(104, 60, 44, 195))
-    for lx, ly in [(-64, -120), (-20, -148), (28, -142), (68, -116)]:
-        dr.ellipse((px + lx - 34, int(shelf_y) + ly - 20, px + lx + 34, int(shelf_y) + ly + 20), fill=(36, 76, 44, 175))
-    img = img.filter(ImageFilter.GaussianBlur(radius=11))
+    # 1. Matte slate-indigo / periwinkle studio wall (`y < table_back_y`) with studio key-light falloff
+    nx = (xx / max(1.0, width)) - 0.46
+    ny = (yy / max(1.0, table_back_y)) - 0.48
+    key_light = np.clip(1.08 - np.hypot(nx * 0.92, ny * 0.86) * 0.72, 0.35, 1.08)
+    wall_base = np.array([48.0, 52.0, 92.0], dtype=np.float32)
+    wall_peak = np.array([58.0, 62.0, 84.0], dtype=np.float32)
+    wall_col = wall_base[None, None, :] + wall_peak[None, None, :] * key_light[:, :, None]
+
+    # Ambient occlusion shadow right where studio wall meets back edge of table
+    wall_crease = np.exp(-((np.maximum(0.0, table_back_y - yy)) / 18.0) ** 2) * 0.24
+    wall_col = wall_col * (1.0 - wall_crease[:, :, None])
+
+    # 2. Perspective white studio tabletop (`table_back_y <= y < table_edge_y`)
+    t_depth = np.clip((yy - table_back_y) / max(1.0, table_edge_y - table_back_y), 0.0, 1.0)
+    horiz_vign = np.clip(1.0 - (np.abs((xx / max(1.0, width)) - 0.5) ** 1.6) * 0.22, 0.82, 1.0)
+    top_luma = (208.0 + t_depth * 26.0) * horiz_vign
+    back_ao = np.exp(-((np.maximum(0.0, yy - table_back_y)) / 14.0) ** 2) * 16.0
+    table_top_col = np.stack([top_luma - back_ao + 1.0, top_luma - back_ao, top_luma - back_ao - 2.0], axis=2)
+
+    # 3. Vertical front pedestal wall (`y >= table_edge_y`) with crisp beveled corner + downward studio falloff
+    f_depth = np.clip((yy - table_edge_y) / max(1.0, height - table_edge_y), 0.0, 1.0)
+    front_luma = (208.0 - f_depth * 30.0) * horiz_vign
+    edge_lip = np.exp(-(((yy - table_edge_y) / 3.2) ** 2)) * 22.0
+    under_lip_sh = np.exp(-((np.maximum(0.0, yy - table_edge_y - 4.0)) / 9.0) ** 2) * 14.0
+    front_val = front_luma + edge_lip - under_lip_sh
+    front_col = np.stack([front_val + 1.0, front_val, front_val + 2.0], axis=2)
+
+    # Smooth anti-aliased blending across wall -> tabletop -> vertical pedestal front
+    b_top = np.clip((yy - table_back_y + 1.5) / 3.0, 0.0, 1.0)[:, :, None]
+    b_front = np.clip((yy - table_edge_y + 1.5) / 3.0, 0.0, 1.0)[:, :, None]
+    comp = wall_col * (1.0 - b_top) + table_top_col * b_top * (1.0 - b_front) + front_col * b_front
+
+    # Fine tactile cardstock/tabletop surface texture
+    rng_s = np.random.default_rng(108)
+    grain = rng_s.normal(0.0, 1.6, size=(height, width, 1)).astype(np.float32)
+    comp = np.clip(comp + grain, 0, 255).astype(np.uint8)
+
+    img = Image.fromarray(comp, mode="RGB").convert("RGBA")
+
+    # 4. Out-of-focus studio greenery resting ON back-right corner of the tabletop (Image 2 aesthetic)
+    plant_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    p_dr = ImageDraw.Draw(plant_layer)
+    px = int(width * 0.87)
+    pot_bot = int(table_back_y + (table_edge_y - table_back_y) * 0.34)
+    # Soft table contact shadow under pot
+    p_dr.ellipse((px - 58, pot_bot - 12, px + 52, pot_bot + 14), fill=(42, 44, 56, 110))
+    # Ceramic pot sitting cleanly on rear tabletop
+    p_dr.polygon(
+        [(px - 34, pot_bot), (px + 34, pot_bot), (px + 44, pot_bot - 78), (px - 44, pot_bot - 78)],
+        fill=(228, 226, 222, 235),
+    )
+    # Lush layered green foliage leaves
+    leaf_clusters = [
+        (-52, -108, 34, (36, 112, 44, 225)),
+        (-16, -138, 38, (44, 134, 52, 230)),
+        (26, -130, 36, (38, 120, 46, 225)),
+        (56, -98, 30, (32, 102, 40, 215)),
+        (-36, -158, 28, (54, 148, 60, 220)),
+        (12, -166, 30, (50, 142, 58, 225)),
+        (46, -142, 26, (42, 126, 48, 215)),
+    ]
+    for lx, ly, rad, col_l in leaf_clusters:
+        p_dr.ellipse((px + lx - rad, pot_bot + ly - int(rad * 0.65), px + lx + rad, pot_bot + ly + int(rad * 0.65)), fill=col_l)
+    plant_layer = plant_layer.filter(ImageFilter.GaussianBlur(radius=6.5))
+    img.alpha_composite(plant_layer)
     return img.convert("RGB")
 
 
@@ -2183,54 +2237,75 @@ def _render_cutout_shelf_with_deck(
     uniform_canvas: bool,
     soften_for_dance: bool = False,
 ) -> Image.Image:
-    """Renders the 48-layer white cutout paper stack + fanned rear puppets on the studio shelf.
-    Used in both Pre-Scene 4 and (lightly softened for depth) behind the dancing hero puppet so the
-    background pile never vanishes instantaneously when dance playback starts.
+    """Renders the thick 160-card-feel cutout cardstock base stack & crisp multi-pose fan (Image 3 style, no front hands)
+    receding cleanly on the 3D white studio tabletop behind the active vertical holder.
     """
     n = len(cards_art)
     base_canvas = bokeh_bg.copy().convert("RGBA")
-    shelf_y = int(total_h * 0.80)
-    stand_base_x0 = int(total_w * 0.27)
-    stand_base_x1 = int(total_w * 0.73)
-    stand_base_y = shelf_y - 34
+    stand_top_y = int(round(total_h * 0.746))
+    tab_h = 68
+    fixed_tab_w = int(round(total_w * 0.56))
+    bx0 = (total_w - fixed_tab_w) // 2
+    bx1 = bx0 + fixed_tab_w
+
+    # 1. Ground contact shadow & 42-layer thick stacked white cardstock deck receding into the tabletop
+    deck_sh = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    ImageDraw.Draw(deck_sh).rounded_rectangle(
+        (bx0 - 20, stand_top_y + 10, bx1 + 14, stand_top_y + tab_h + 24),
+        radius=12,
+        fill=(32, 34, 48, 85),
+    )
+    deck_sh = deck_sh.filter(ImageFilter.GaussianBlur(radius=12))
+    base_canvas.alpha_composite(deck_sh)
+
     bdr = ImageDraw.Draw(base_canvas)
-    for layer_k in range(44, 0, -1):
-        shade = max(172, min(244, 238 - layer_k + (layer_k % 3) * 5))
-        ly = stand_base_y - layer_k * 2
-        lx_off = int(math.sin(layer_k * 0.25) * 3)
+    n_stack = 42
+    for layer_k in range(n_stack, 0, -1):
+        t_k = layer_k / float(n_stack)
+        ly_top = stand_top_y - int(round(layer_k * 1.15))
+        shrink = int(round(t_k * 26))
+        lx_jit = int(round(math.sin(layer_k * 0.55) * 3.0))
+        shade = max(186, min(244, int(238 - t_k * 36 + (layer_k % 3) * 4)))
         bdr.rectangle(
-            (stand_base_x0 + lx_off, ly, stand_base_x1 + lx_off, ly + 38),
-            fill=(shade, shade - 2, shade - 5, 255),
-            outline=(150, 146, 140, 220),
+            (bx0 + shrink + lx_jit, ly_top, bx1 - shrink + lx_jit, ly_top + tab_h - 6),
+            fill=(shade, shade - 1, shade - 2, 245),
+            outline=(152, 150, 154, 210),
             width=1,
         )
 
+    # 2. Multi-pose fanned cutout silhouettes behind front card (Image 3 stacked-arms look without fingers!)
     rear_layer = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
-    fan_count = 10
-    for idx_s in range(fan_count - 1, 2, -1):
-        c_i = idx_s % n
-        depth_t = idx_s / float(fan_count)
-        scale_f = (0.56 - 0.10 * depth_t) if soften_for_dance else (0.70 - 0.14 * depth_t)
-        pup_s = _build_cutout_puppet_rgba(
+    fan_count = min(22, max(8, n))
+    for step_f in range(fan_count - 1, 0, -1):
+        c_i = int(round((step_f / float(max(1, fan_count - 1))) * (n - 1)))
+        depth_t = step_f / float(max(1, fan_count - 1))
+        scale_f = (0.64 - 0.14 * depth_t) if soften_for_dance else (0.74 - 0.15 * depth_t)
+        pup_s, _, _ = _build_cutout_puppet_positioned(
             cards_art[c_i],
             cards_alpha[c_i],
-            idx_s + 1,
-            target_w=int(total_w * 0.56 * scale_f),
-            target_h=int(total_h * 0.58 * scale_f),
+            c_i,
+            target_w=int(total_w * 0.58 * scale_f),
+            target_h=int(total_h * 0.56 * scale_f),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
+            include_stand_tab=False,
         )
-        ang = math.sin(idx_s * 1.15) * (6.0 * depth_t)
+        ang = math.sin(step_f * 1.18) * (7.5 * (0.35 + 0.65 * depth_t))
         rot_s = pup_s.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
-        dx = int(math.sin(idx_s * 1.4) * (total_w * 0.08 * depth_t))
-        dy = -idx_s * 7 - 10
-        rear_layer.alpha_composite(
-            rot_s,
-            dest=((total_w - rot_s.width) // 2 + dx, shelf_y - rot_s.height + 30 + dy),
-        )
+        dx = int(round(math.sin(step_f * 1.52) * (total_w * 0.105 * (0.30 + 0.70 * depth_t))))
+        dy = -int(round(step_f * 2.2))
+        px_r = (total_w - rot_s.width) // 2 + dx
+        py_r = stand_top_y + 12 - rot_s.height + dy
+        if not soften_for_dance:
+            r_sh = Image.new("RGBA", rot_s.size, (18, 20, 32, 85))
+            r_sh.putalpha(rot_s.split()[-1].point(lambda p: int(p * 0.28)))
+            r_sh = r_sh.filter(ImageFilter.GaussianBlur(radius=4))
+            rear_layer.alpha_composite(r_sh, dest=(px_r + 5, py_r + 6))
+        rear_layer.alpha_composite(rot_s, dest=(px_r, py_r))
+
     if soften_for_dance:
-        rear_layer = rear_layer.filter(ImageFilter.GaussianBlur(radius=6.0))
-        r_a = rear_layer.split()[-1].point(lambda p: int(p * 0.28))
+        rear_layer = rear_layer.filter(ImageFilter.GaussianBlur(radius=3.8))
+        r_a = rear_layer.split()[-1].point(lambda p: int(p * 0.26))
         rear_layer.putalpha(r_a)
     base_canvas.alpha_composite(rear_layer)
     return base_canvas.convert("RGB")
@@ -2641,6 +2716,36 @@ def _build_cutout_puppet_rgba(
     return out
 
 
+def _draw_fixed_cutout_stand_back(
+    canvas: Image.Image,
+    total_w: int,
+    stand_top_y: int,
+    tab_w: int,
+    tab_h: int = 68,
+) -> Tuple[int, int]:
+    """Draws the 3D top fold bevel, slot shadow recess, and table contact shadow behind the inserted dancer."""
+    tx0 = (total_w - tab_w) // 2
+    tx1 = tx0 + tab_w
+    ty0 = stand_top_y
+    ty1 = ty0 + tab_h
+
+    # Table contact shadow directly under the physical holder
+    sh = Image.new("RGBA", (total_w, ty1 + 36), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle((tx0 - 10, ty1 - 8, tx1 + 10, ty1 + 14), radius=8, fill=(24, 26, 40, 115))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=7))
+    canvas.alpha_composite(sh)
+
+    dr = ImageDraw.Draw(canvas)
+    # 3D top rim & dark paper-slot crease behind the puppet's bottom
+    dr.polygon(
+        [(tx0 + 8, ty0 - 7), (tx1 - 8, ty0 - 7), (tx1, ty0 + 2), (tx0, ty0 + 2)],
+        fill=(228, 227, 224, 255),
+        outline=(176, 174, 172, 240),
+    )
+    dr.line([(tx0 + 12, ty0 - 1), (tx1 - 12, ty0 - 1)], fill=(68, 70, 82, 220), width=4)
+    return tx0, tx1
+
+
 def _draw_fixed_cutout_stand_tab(
     canvas: Image.Image,
     total_w: int,
@@ -2648,22 +2753,58 @@ def _draw_fixed_cutout_stand_tab(
     tab_w: int,
     card_idx: int,
     font_num: ImageFont.ImageFont,
-    tab_h: int = 54,
+    tab_h: int = 68,
 ) -> Tuple[int, int]:
-    """Draws the locked fixed-width numbered paper stand tab in one stationary stage position."""
+    """Draws the 3D physical slotted white card holder front + center folded support block (Images 1 & 2 style)."""
     tx0 = (total_w - tab_w) // 2
     tx1 = tx0 + tab_w
     ty0 = stand_top_y
     ty1 = ty0 + tab_h
     dr = ImageDraw.Draw(canvas)
+
+    # Front cardstock face overlapping cleanly over inserted dancer bottom
     dr.rounded_rectangle(
         (tx0, ty0, tx1, ty1),
-        radius=4,
-        fill=(246, 245, 240, 255),
-        outline=(196, 192, 186, 255),
+        radius=3,
+        fill=(244, 243, 240, 255),
+        outline=(176, 174, 172, 255),
         width=2,
     )
-    dr.text((tx0 + 16, ty0 + 11), str(card_idx + 1), fill=(44, 46, 54, 245), font=font_num)
+    dr.line([(tx0 + 2, ty0 + 2), (tx1 - 2, ty0 + 2)], fill=(254, 253, 250, 255), width=2)
+    # Subtle side fold shadow lines + card number placed cleanly bottom-right (Image 1/2 placement)
+    label = str(card_idx + 1)
+    bbox = dr.textbbox((0, 0), label, font=font_num)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    dr.text((tx1 - tw - 22, ty1 - th - 16), label, fill=(38, 44, 68, 245), font=font_num)
+
+    # Center 3D folded white front easel brace / pedestal clip (clean matte paper, zero text)
+    clip_w = max(140, int(round(tab_w * 0.34)))
+    clip_h = max(36, int(round(tab_h * 0.64)))
+    cx0 = (total_w - clip_w) // 2
+    cx1 = cx0 + clip_w
+    cy0 = ty1 - clip_h + 10
+    cy1 = ty1 + 10
+
+    clip_sh = Image.new("RGBA", (clip_w + 28, clip_h + 24), (0, 0, 0, 0))
+    ImageDraw.Draw(clip_sh).rounded_rectangle((10, 12, 18 + clip_w, 20 + clip_h), radius=4, fill=(22, 24, 36, 118))
+    clip_sh = clip_sh.filter(ImageFilter.GaussianBlur(radius=6))
+    canvas.alpha_composite(clip_sh, dest=(cx0 - 14, cy0 - 6))
+
+    # Top bevel of front folded brace + shaded vertical front face
+    dr.polygon(
+        [(cx0 + 4, cy0 - 5), (cx1 - 4, cy0 - 5), (cx1, cy0 + 2), (cx0, cy0 + 2)],
+        fill=(250, 249, 246, 255),
+        outline=(168, 166, 164, 245),
+    )
+    dr.rounded_rectangle(
+        (cx0, cy0 + 1, cx1, cy1),
+        radius=3,
+        fill=(226, 224, 222, 255),
+        outline=(158, 156, 156, 255),
+        width=2,
+    )
+    dr.line([(cx0 + 3, cy0 + 3), (cx1 - 3, cy0 + 3)], fill=(246, 245, 242, 255), width=2)
     return tx0, tx1
 
 
@@ -2679,35 +2820,37 @@ def _compose_cutout_puppet_frame(
     uniform_canvas: bool = True,
     shot_layout: Optional[Tuple[float, float, float]] = None,
 ) -> Image.Image:
-    """Places white-bordered die-cut puppet onto one stationary fixed-width shelf stand (zero jitter/width shift)."""
+    """Places white-bordered die-cut puppet vertically inside a 3D slotted cardstock holder on a studio tabletop."""
     canvas = bokeh_bg.copy() if bokeh_bg.mode == "RGBA" else bokeh_bg.copy().convert("RGBA")
     pup_body, src_dx, src_lift = _build_cutout_puppet_positioned(
         art_rgb,
         alpha_fg,
         card_idx,
-        target_w=int(total_w * 0.72),
-        target_h=int(total_h * 0.74),
+        target_w=int(total_w * 0.68),
+        target_h=int(total_h * 0.70),
         font_num=font_num,
         uniform_canvas=uniform_canvas,
         shot_layout=shot_layout,
         include_stand_tab=False,
     )
 
-    # Lock stand tab to ONE fixed width & ONE fixed center/baseline on top of the shelf stack
-    tab_h = 54
-    fixed_tab_w = int(round(total_w * 0.44))
-    stand_top_y = int(total_h * 0.80) - 24
+    tab_h = 68
+    fixed_tab_w = int(round(total_w * 0.56))
+    stand_top_y = int(round(total_h * 0.746))
     stand_cx = total_w // 2
-    max_dx = max(40, int(fixed_tab_w * 0.34))
+    max_dx = max(40, int(fixed_tab_w * 0.30))
     clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
 
     px = stand_cx - (pup_body.width // 2) + clamped_dx
     px = max(4, min(total_w - pup_body.width - 4, px)) if pup_body.width <= total_w - 8 else (total_w - pup_body.width) // 2
-    py = stand_top_y + 10 - pup_body.height - max(0, src_lift)
+    # Tuck bottom edge 16px inside the physical holder slot so dancer visibly stands inside the 3D holder
+    py = stand_top_y + 16 - pup_body.height - max(0, src_lift)
 
-    # If the dancer jumps slightly upward, add a slim white cardstock stem into the fixed stand slot
+    _draw_fixed_cutout_stand_back(canvas, total_w, stand_top_y, fixed_tab_w, tab_h=tab_h)
+
+    # Slim cardstock support stem if dancer jumps upward clear of slot
     body_bottom = py + pup_body.height
-    if body_bottom < stand_top_y + 8:
+    if body_bottom < stand_top_y + 14:
         a_arr = np.asarray(pup_body.split()[-1])
         bot_rows = a_arr[max(0, a_arr.shape[0] - max(12, int(a_arr.shape[0] * 0.10))) :, :] > 120
         bx_pts = np.where(bot_rows)[1]
@@ -2717,22 +2860,22 @@ def _compose_cutout_puppet_frame(
             if sx1 - sx0 < 48:
                 mid_s = (sx0 + sx1) // 2
                 sx0, sx1 = mid_s - 24, mid_s + 24
-            sx0 = max((total_w - fixed_tab_w) // 2 + 12, sx0)
-            sx1 = min((total_w + fixed_tab_w) // 2 - 12, sx1)
+            sx0 = max((total_w - fixed_tab_w) // 2 + 14, sx0)
+            sx1 = min((total_w + fixed_tab_w) // 2 - 14, sx1)
             if sx1 > sx0 + 16:
                 ImageDraw.Draw(canvas).rectangle(
-                    (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 10),
-                    fill=(250, 249, 246, 255),
+                    (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 16),
+                    fill=(248, 247, 244, 255),
                 )
 
     alpha_ch = pup_body.split()[-1]
-    sh = Image.new("RGBA", pup_body.size, (14, 14, 18, 120))
-    sh.putalpha(alpha_ch.point(lambda p: int(p * 0.45)))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
+    sh = Image.new("RGBA", pup_body.size, (16, 18, 30, 125))
+    sh.putalpha(alpha_ch.point(lambda p: int(p * 0.42)))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=9))
 
-    canvas.alpha_composite(sh, dest=(px + 12, py + 16))
-    _draw_fixed_cutout_stand_tab(canvas, total_w, stand_top_y, fixed_tab_w, card_idx, font_num, tab_h=tab_h)
+    canvas.alpha_composite(sh, dest=(px + 10, py + 12))
     canvas.alpha_composite(pup_body, dest=(px, py))
+    _draw_fixed_cutout_stand_tab(canvas, total_w, stand_top_y, fixed_tab_w, card_idx, font_num, tab_h=tab_h)
     return canvas.convert("RGB")
 
 
@@ -3848,6 +3991,82 @@ def _stream_desk_intro(
     return dur_a + dur_b + dur_c
 
 
+def _stream_cutout_cascade_showcase(
+    proc_stdin,
+    cards_art: List[np.ndarray],
+    cards_alpha: List[np.ndarray],
+    font_sm: ImageFont.ImageFont,
+    total_w: int,
+    total_h: int,
+    fps: int,
+    dur_sec: float,
+    uniform_canvas: bool = True,
+) -> float:
+    """Streams Image-4 style overlapping ribbon/cascade of ~56 real cut-out puppets on bright white studio paper
+    (no giant front thumbs), panning smoothly down from Card #N -> Card #1 to prove every frame was cut out.
+    """
+    n_cards = len(cards_art)
+    n_show = min(58, max(24, n_cards))
+    pan_w = total_w
+    step_y = 32
+    pan_h = max(int(total_h * 1.45), 440 + n_show * step_y + 240)
+
+    # Clean matte white studio paper table with gentle overhead softbox falloff & fine grain
+    yy, xx = np.mgrid[0:pan_h, 0:pan_w].astype(np.float32)
+    nx = (xx / max(1.0, pan_w)) - 0.5
+    spot = np.clip(1.02 - (nx ** 2) * 0.24, 0.90, 1.02)
+    rng_c = np.random.default_rng(143)
+    grain = rng_c.normal(0.0, 1.4, size=(pan_h, pan_w, 1)).astype(np.float32)
+    bg_arr = np.clip(np.full((pan_h, pan_w, 3), 241.0, dtype=np.float32) * spot[:, :, None] + grain, 215, 250).astype(np.uint8)
+    cascade_canvas = Image.fromarray(bg_arr, mode="RGB").convert("RGBA")
+
+    # Build small clean cutout puppets in parallel across CPU workers
+    sample_indices = [int(round((1.0 - (k / float(max(1, n_show - 1)))) * (n_cards - 1))) for k in range(n_show)]
+    cpu_workers = min(6, max(2, os.cpu_count() or 4))
+
+    def _build_casc(item: Tuple[int, int]) -> Tuple[int, Image.Image]:
+        k_pos, ci = item
+        pup_c = _build_cutout_puppet_rgba(
+            cards_art[ci],
+            cards_alpha[ci],
+            ci,
+            target_w=int(total_w * 0.42),
+            target_h=int(total_h * 0.34),
+            font_num=font_sm,
+            uniform_canvas=uniform_canvas,
+            fixed_tab_w=int(total_w * 0.24),
+        )
+        ang = math.sin(k_pos * 1.12) * 14.0 + float((k_pos % 3) - 1) * 4.5
+        rot_c = pup_c.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
+        return k_pos, rot_c
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as pool:
+        built = list(pool.map(_build_casc, enumerate(sample_indices)))
+
+    for k_pos, rot_c in built:
+        cx_k = int(pan_w * 0.50 + math.sin(k_pos * 0.92) * (pan_w * 0.085))
+        cy_k = 210 + k_pos * step_y
+        px_k = cx_k - (rot_c.width // 2)
+        py_k = cy_k
+        sh_c = Image.new("RGBA", rot_c.size, (18, 22, 34, 88))
+        sh_c.putalpha(rot_c.split()[-1].point(lambda p: int(p * 0.30)))
+        sh_c = sh_c.filter(ImageFilter.GaussianBlur(radius=5))
+        cascade_canvas.alpha_composite(sh_c, dest=(px_k + 6, py_k + 8))
+        cascade_canvas.alpha_composite(rot_c, dest=(px_k, py_k))
+
+    cascade_rgb = cascade_canvas.convert("RGB")
+    frames = max(12, int(round(dur_sec * fps)))
+    max_y0 = max(0, pan_h - total_h)
+    for f in range(frames):
+        u = f / max(1.0, frames - 1.0)
+        # Smooth ease-in-out pan top -> bottom across all stacked cutouts
+        ease = 0.5 - 0.5 * math.cos(math.pi * u)
+        y0 = int(round(ease * max_y0))
+        crop = cascade_rgb.crop((0, y0, total_w, y0 + total_h))
+        proc_stdin.write(crop.tobytes())
+    return frames / float(fps)
+
+
 def _stream_cutout_intro(
     proc_stdin,
     cards_art: List[np.ndarray],
@@ -3859,18 +4078,19 @@ def _stream_cutout_intro(
     fps: int,
     uniform_canvas: bool = True,
 ) -> float:
-    """Full Kalyani Dance cutout sequence (6.0s):
-      1. (1.0s) Clumsy messy playing-card pile spread (all poses varied!)
-      2. (1.7s) Human hand holds metallic X-Acto knife (`hand_knife_right.png`) & cuts out Card #1,
-                then the leftover outer white card frame SLIDES UPWARD bottom -> top revealing the cut puppet on wood table!
-      3. (1.3s) Low oblique side-view warm oak tabletop filled with the 6 sets of die-cut puppets & 50-cutout rear stacks
-      4. (2.0s) 50-card cutout stand pile where SAME right hand (`hand_pinch_right.png`) places front 3 cutouts top-right->bottom!
+    """Full studio cutout sequence (6.0s):
+      1. (0.9s) Clumsy messy playing-card pile spread (all poses varied!)
+      2. (1.6s) Human hand holds metallic X-Acto knife (`hand_knife_right.png`) & cuts out Card #1,
+                then discarded outer white card frame SLIDES UPWARD revealing the cut puppet!
+      3. (1.6s) Image-4 full-reel overlapping cascade showcase of ~58 real cut-out dancers on white tabletop
+      4. (1.9s) Image-1/2/3 real 3D studio tabletop + thick multi-pose stacked deck where right hand slides Card #1
+                vertically into the physical 3D slotted white holder!
     """
     n = len(cards_art)
     font_sm = _load_card_font(20)
 
     # Pre-Scene 1: Clumsy spread
-    dur_1 = _stream_scatter_cards(proc_stdin, cards_art, font_sm, total_w, total_h, fps, dur_sec=1.0)
+    dur_1 = _stream_scatter_cards(proc_stdin, cards_art, font_sm, total_w, total_h, fps, dur_sec=0.9)
 
     # Pre-Scene 2 (1.7s): Craft Knife Cutting on Clean Oak Desk + Discarded Outer Paper Sliding Upward (Bottom -> Top!)
     oak_bg = Image.fromarray(_render_desk_backdrop(total_w, total_h, warm_wood=True), mode="RGB").convert("RGBA")
@@ -3980,63 +4200,59 @@ def _stream_cutout_intro(
         proc_stdin.write(fr.convert("RGB").tobytes())
     dur_2 = cut_frames / float(fps)
 
-    # Pre-Scene 3 (1.3s): Side-View Oak Tabletop Showing Cut-Out Puppets & 50-Cutout Stacks!
-    dur_3 = _stream_sideview_tabletop(
+    # Pre-Scene 3 (1.6s): Image-4 Ribbon Cascade Pan Showing ~58 Real Cut-Out Poses End-to-End!
+    dur_3 = _stream_cutout_cascade_showcase(
         proc_stdin,
         cards_art,
+        cards_alpha,
         font_sm,
         total_w,
         total_h,
         fps,
-        dur_sec=1.3,
-        cards_alpha=cards_alpha,
+        dur_sec=1.6,
         uniform_canvas=uniform_canvas,
     )
 
-    # Pre-Scene 4 (2.0s): 44-Card Cutout Stand + Right Hand Placing 3 Front Cutouts Top-Right -> Bottom
-    shelf_y = int(total_h * 0.80)
-    base_canvas = bokeh_bg.copy().convert("RGBA")
-    stand_base_x0 = int(total_w * 0.27)
-    stand_base_x1 = int(total_w * 0.73)
-    stand_base_y = shelf_y - 34
-    bdr_s = ImageDraw.Draw(base_canvas)
-    for layer_k in range(44, 0, -1):
-        shade = max(172, min(244, 238 - layer_k + (layer_k % 3) * 5))
-        ly = stand_base_y - layer_k * 2
-        lx_off = int(math.sin(layer_k * 0.25) * 3)
-        bdr_s.rectangle(
-            (stand_base_x0 + lx_off, ly, stand_base_x1 + lx_off, ly + 38),
-            fill=(shade, shade - 2, shade - 5, 255),
-            outline=(150, 146, 140, 220),
-            width=1,
-        )
+    # Pre-Scene 4 (1.9s): 3D Studio Tabletop + Crisp Multi-Pose 160-Cutout Stack + Insertion Into 3D Slotted Holder
+    stand_top_y = int(round(total_h * 0.746))
+    tab_h = 68
+    fixed_stand_w = int(round(total_w * 0.56))
+    base_canvas = _render_cutout_shelf_with_deck(
+        bokeh_bg,
+        cards_art,
+        cards_alpha,
+        font_num,
+        total_w,
+        total_h,
+        uniform_canvas=uniform_canvas,
+        soften_for_dance=False,
+    ).convert("RGBA")
 
     hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
     front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
-    fixed_stand_w = int(round(total_w * 0.44))
-    front_pups = [
-        _build_cutout_puppet_rgba(
+    front_bodies = []
+    for ci in front_indices:
+        pb, _, _ = _build_cutout_puppet_positioned(
             cards_art[ci],
             cards_alpha[ci],
             ci,
-            target_w=int(total_w * 0.70),
-            target_h=int(total_h * 0.72),
+            target_w=int(total_w * 0.68),
+            target_h=int(total_h * 0.70),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
-            fixed_tab_w=fixed_stand_w,
+            include_stand_tab=False,
         )
-        for ci in front_indices
-    ]
+        front_bodies.append((ci, pb))
 
     placed_canvas = base_canvas.copy()
-    frames_per_drop = max(10, int(round(0.68 * fps)))
+    frames_per_drop = max(9, int(round(0.62 * fps)))
     total_stand_f = 0
 
-    for step_k, f_pup in enumerate(front_pups):
-        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 10
-        dest_y = shelf_y - f_pup.height + 28 + step_k * 4
-        grip_target_x = dest_x + int(f_pup.width * 0.68)
-        grip_target_y = dest_y + f_pup.height - 28
+    for step_k, (ci, f_pup) in enumerate(front_bodies):
+        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 8
+        dest_y = stand_top_y + 16 - f_pup.height
+        grip_target_x = dest_x + int(f_pup.width * 0.62)
+        grip_target_y = dest_y + int(f_pup.height * 0.66)
 
         for f in range(frames_per_drop):
             u = f / max(1.0, frames_per_drop - 1.0)
@@ -4045,23 +4261,26 @@ def _stream_cutout_intro(
             if u < 0.72:
                 pu = u / 0.72
                 ease = 1.0 - (1.0 - pu) ** 2.4
-                cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.36))
-                cur_y = int(round(dest_y - (1.0 - ease) * total_h * 0.42))
-                sh_a = int(60 * ease)
+                cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.34))
+                cur_y = int(round(dest_y - (1.0 - ease) * total_h * 0.38))
+                sh_a = int(65 * ease)
             else:
                 cur_x, cur_y = dest_x, dest_y
-                sh_a = 80
+                sh_a = 85
 
-            sh_p = Image.new("RGBA", f_pup.size, (12, 14, 18, 120))
+            _draw_fixed_cutout_stand_back(fr, total_w, stand_top_y, fixed_stand_w, tab_h=tab_h)
+
+            sh_p = Image.new("RGBA", f_pup.size, (14, 16, 28, 125))
             sh_p.putalpha(f_pup.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
             sh_p = sh_p.filter(ImageFilter.GaussianBlur(radius=7))
             fr.alpha_composite(sh_p, dest=(cur_x + 8, cur_y + 10))
             fr.alpha_composite(f_pup, dest=(cur_x, cur_y))
+            _draw_fixed_cutout_stand_tab(fr, total_w, stand_top_y, fixed_stand_w, ci, font_num, tab_h=tab_h)
 
             if hand_pil is not None:
                 if u < 0.72:
-                    cur_gx = cur_x + int(f_pup.width * 0.68)
-                    cur_gy = cur_y + f_pup.height - 28
+                    cur_gx = cur_x + int(f_pup.width * 0.62)
+                    cur_gy = cur_y + int(f_pup.height * 0.66)
                 else:
                     ru = (u - 0.72) / 0.28
                     lift = ru ** 1.6
@@ -4075,13 +4294,13 @@ def _stream_cutout_intro(
             proc_stdin.write(fr.convert("RGB").tobytes())
             total_stand_f += 1
 
-        # Keep dropped puppet resting cleanly low & recessed without looming behind next drop's head
-        settled_w = max(48, int(round(f_pup.width * 0.72)))
-        settled_h = max(64, int(round(f_pup.height * 0.72)))
-        faded_pup = f_pup.resize((settled_w, settled_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=3.0))
-        faded_pup.putalpha(faded_pup.split()[-1].point(lambda p: int(p * 0.22)))
-        sx_s = (total_w - settled_w) // 2 + (2 - step_k) * 14
-        sy_s = shelf_y - settled_h + 18
+        # Keep settled puppet nestled cleanly inside the Image-3 fan without towering behind next drop
+        settled_w = max(48, int(round(f_pup.width * 0.64)))
+        settled_h = max(64, int(round(f_pup.height * 0.64)))
+        faded_pup = f_pup.resize((settled_w, settled_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=2.2))
+        faded_pup.putalpha(faded_pup.split()[-1].point(lambda p: int(p * 0.24)))
+        sx_s = (total_w - settled_w) // 2 + (2 - step_k) * 16
+        sy_s = stand_top_y + 10 - settled_h
         placed_canvas.alpha_composite(faded_pup, dest=(sx_s, sy_s))
 
     return dur_1 + dur_2 + dur_3 + (total_stand_f / float(fps))

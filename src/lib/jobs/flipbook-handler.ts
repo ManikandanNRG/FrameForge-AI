@@ -14,8 +14,11 @@ import {
   SKETCH_ASPECT_DIMENSIONS,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookCostumePalette,
+  type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
   type FlipbookPadShape,
+  type FlipbookStudioBg,
   type FlipbookStyle,
   type Sam2ShotClick,
   type SketchAspectRatio,
@@ -74,6 +77,9 @@ export interface FlipbookJobPayload {
   cropBottomPercent: number;
   audioMode: FlipbookAudioMode;
   customAudioPath?: string;
+  studioBg?: FlipbookStudioBg;
+  faceStyle?: FlipbookFaceStyle;
+  costumePalette?: FlipbookCostumePalette;
   isolationBackend: FlipbookIsolationBackend;
   sam2Clicks?: Sam2ShotClick[];
 }
@@ -356,6 +362,9 @@ export function launchFlipbookJobInBackground(jobId: string): void {
         cropBottomPercent: reqPayload.cropBottomPercent,
         audioMode: reqPayload.audioMode,
         customAudioPath: reqPayload.customAudioPath,
+        studioBg: reqPayload.studioBg,
+        faceStyle: reqPayload.faceStyle,
+        costumePalette: reqPayload.costumePalette,
         isolationBackend: reqPayload.isolationBackend,
         sam2Clicks: reqPayload.sam2Clicks,
         progressJsonPath: reqPayload.progressPath,

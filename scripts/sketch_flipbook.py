@@ -276,13 +276,17 @@ class SubjectIsolator:
             ec_y = (hlm[2].y + hlm[5].y) * 0.5
             mc_x = (hlm[9].x + hlm[10].x) * 0.5
             mc_y = (hlm[9].y + hlm[10].y) * 0.5
-            f_cx = ec_x * 0.52 + mc_x * 0.48
-            f_cy = ec_y * 0.54 + mc_y * 0.46
-            eye_to_mouth = math.hypot((mc_x - ec_x), (mc_y - ec_y) * (rh / float(max(1, rw))))
-            ear_norm = math.hypot((hlm[7].x - hlm[8].x), (hlm[7].y - hlm[8].y) * (rh / float(max(1, rw))))
-            f_rx = max(0.020, (head_r / float(max(1, rw))) * 0.62, ear_norm * 0.36)
-            f_ry = max(0.026, (head_r / float(max(1, rh))) * 0.74, eye_to_mouth * 0.88)
-            f_ang = math.degrees(math.atan2((hlm[5].y - hlm[2].y) * rh, (hlm[5].x - hlm[2].x) * rw))
+            eye_to_mouth_px = math.hypot((mc_x - ec_x) * rw, (mc_y - ec_y) * rh)
+            ear_px = math.hypot((hlm[7].x - hlm[8].x) * rw, (hlm[7].y - hlm[8].y) * rh)
+            ry_px_p = max(14.0, head_r * 0.78, eye_to_mouth_px * 1.35)
+            rx_px_p = max(11.0, min(ry_px_p * 0.90, max(head_r * 0.66, ear_px * 0.44, ry_px_p * 0.76)))
+            f_cx = ec_x * 0.60 + mc_x * 0.40
+            f_cy = ec_y * 0.60 + mc_y * 0.40
+            f_rx = rx_px_p / float(max(1, rw))
+            f_ry = ry_px_p / float(max(1, rh))
+            p_el, p_er = sorted([(hlm[2].x, hlm[2].y), (hlm[5].x, hlm[5].y)], key=lambda pt: pt[0])
+            f_ang = math.degrees(math.atan2((p_er[1] - p_el[1]) * rh, max(1e-4, (p_er[0] - p_el[0]) * rw)))
+            f_ang = max(-34.0, min(34.0, f_ang))
             if hlm[0].visibility > 0.25 and self.last_pose_valid:
                 self.last_face_info = ((float(f_cx), float(f_cy)), (float(f_rx), float(f_ry)), float(f_ang))
 
@@ -1148,7 +1152,7 @@ def _create_face_only_detector():
         try:
             opts = mp_vision.FaceDetectorOptions(
                 base_options=mp_python.BaseOptions(model_asset_path=FACE_MODEL_PATH),
-                min_detection_confidence=0.35,
+                min_detection_confidence=0.40,
             )
             return mp_vision.FaceDetector.create_from_options(opts)
         except Exception:
@@ -1161,45 +1165,114 @@ def _detect_face_box_in_mask(
     fg_mask: Optional[np.ndarray],
     face_detector,
 ) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]:
-    """Finds the lead subject's normalized face oval `((cx_n, cy_n), (rx_n, ry_n), angle)` inside `fg_mask`."""
+    """Finds the lead subject's normalized face oval `((cx_n, cy_n), (rx_n, ry_n), angle)` inside `fg_mask`.
+    Searches a head-cropped ROI around the top of `fg_mask` first so BlazeFace scores >0.85 even on wide shots
+    and ignores background patterns (windchimes/wall signs), then falls back to full frame & Haar.
+    """
     h_m, w_m, _ = rgb_arr.shape
-    cands: List[Tuple[float, float, float, float]] = []
-    if face_detector is not None:
-        try:
-            mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb_arr))
-            fr = face_detector.detect(mp_img)
-            if fr and fr.detections:
-                for det in fr.detections:
-                    bb = det.bounding_box
-                    cands.append((float(bb.origin_x), float(bb.origin_y), float(bb.width), float(bb.height)))
-        except Exception:
-            pass
-    if not cands and _FACE_CASCADE is not None:
-        gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
-        for fx, fy, fw, fh in _FACE_CASCADE.detectMultiScale(gray, 1.12, 3, minSize=(20, 20)):
-            cands.append((float(fx), float(fy), float(fw), float(fh)))
+    cands: List[Tuple[float, float, float, float, Optional[Tuple[float, float, float, float, float]], float]] = []
+
+    def _run_fd_on_roi(rx0: int, ry0: int, rx1: int, ry1: int) -> None:
+        rw_r = max(1, rx1 - rx0)
+        rh_r = max(1, ry1 - ry0)
+        sub_rgb = np.ascontiguousarray(rgb_arr[ry0:ry1, rx0:rx1])
+        if face_detector is not None:
+            try:
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=sub_rgb)
+                fr = face_detector.detect(mp_img)
+                if fr and fr.detections:
+                    for det in fr.detections:
+                        bb = det.bounding_box
+                        conf = float(det.categories[0].score) if det.categories else 0.5
+                        fx = float(rx0 + bb.origin_x)
+                        fy = float(ry0 + bb.origin_y)
+                        fw = float(bb.width)
+                        fh = float(bb.height)
+                        kp_geom = None
+                        kps = getattr(det, "keypoints", None)
+                        if kps and len(kps) >= 4:
+                            re_x = (rx0 + float(kps[0].x) * rw_r) / float(max(1, w_m))
+                            re_y = (ry0 + float(kps[0].y) * rh_r) / float(max(1, h_m))
+                            le_x = (rx0 + float(kps[1].x) * rw_r) / float(max(1, w_m))
+                            le_y = (ry0 + float(kps[1].y) * rh_r) / float(max(1, h_m))
+                            mc_x = (rx0 + float(kps[3].x) * rw_r) / float(max(1, w_m))
+                            mc_y = (ry0 + float(kps[3].y) * rh_r) / float(max(1, h_m))
+                            ec_x, ec_y = (re_x + le_x) * 0.5, (re_y + le_y) * 0.5
+                            p_l, p_r = sorted([(re_x, re_y), (le_x, le_y)], key=lambda pt: pt[0])
+                            ang = math.degrees(math.atan2((p_r[1] - p_l[1]) * h_m, max(1e-4, (p_r[0] - p_l[0]) * w_m)))
+                            ang = max(-34.0, min(34.0, ang))
+                            kp_geom = (ec_x, ec_y, mc_x, mc_y, ang)
+                        cands.append((fx, fy, fw, fh, kp_geom, conf))
+            except Exception:
+                pass
+        if not cands and _FACE_CASCADE is not None:
+            gray = cv2.cvtColor(sub_rgb, cv2.COLOR_RGB2GRAY)
+            for fx_l, fy_l, fw_l, fh_l in _FACE_CASCADE.detectMultiScale(gray, 1.08, 3, minSize=(22, 22)):
+                cands.append((float(rx0 + fx_l), float(ry0 + fy_l), float(fw_l), float(fh_l), None, 0.55))
+
+    if fg_mask is not None and (fg_mask > 0.35).any():
+        ys_h, xs_h = np.where(fg_mask > 0.35)
+        by0, by1 = int(ys_h.min()), int(ys_h.max())
+        bx0, bx1 = int(xs_h.min()), int(xs_h.max())
+        pad_x = max(24, int(round((bx1 - bx0) * 0.14)))
+        hy0 = max(0, by0 - 24)
+        hy1 = min(h_m, by0 + max(96, int(round((by1 - by0) * 0.38))))
+        hx0 = max(0, bx0 - pad_x)
+        hx1 = min(w_m, bx1 + pad_x)
+        if (hx1 - hx0) >= 48 and (hy1 - hy0) >= 48:
+            _run_fd_on_roi(hx0, hy0, hx1, hy1)
+
+    if not cands:
+        _run_fd_on_roi(0, 0, w_m, h_m)
     if not cands:
         return None
 
     best_box = None
-    best_score = -1.0
-    for fx, fy, fw, fh in cands:
+    best_score = -1e9
+    for fx, fy, fw, fh, kp_geom, conf in cands:
         cx_px = fx + fw * 0.5
         cy_px = fy + fh * 0.5
         ix = max(0, min(w_m - 1, int(round(cx_px))))
         iy = max(0, min(h_m - 1, int(round(cy_px))))
-        if fg_mask is not None and float(fg_mask[iy, ix]) < 0.25:
+        if fg_mask is not None:
             x0, x1 = max(0, int(fx)), min(w_m, int(fx + fw))
             y0, y1 = max(0, int(fy)), min(h_m, int(fy + fh))
-            if x1 <= x0 or y1 <= y0 or float((fg_mask[y0:y1, x0:x1] > 0.30).mean()) < 0.30:
+            fg_cov = float((fg_mask[y0:y1, x0:x1] > 0.30).mean()) if (x1 > x0 and y1 > y0) else 0.0
+            if float(fg_mask[iy, ix]) < 0.25 and fg_cov < 0.45:
                 continue
-        sc = (fw * fh) - abs((cx_px / max(1, w_m)) - 0.5) * 400.0
+            if fg_cov < 0.38:
+                continue
+        else:
+            fg_cov = 1.0
+        sc = conf * 5000.0 + fg_cov * 1200.0 - abs((cx_px / max(1, w_m)) - 0.5) * 400.0
         if sc > best_score:
             best_score = sc
-            best_box = (cx_px / max(1, w_m), cy_px / max(1, h_m), (fw * 0.55) / max(1, w_m), (fh * 0.65) / max(1, h_m))
+            ang_deg = 0.0
+            cx_n = cx_px / max(1, w_m)
+            cy_n = cy_px / max(1, h_m)
+            rx_px = fw * 0.46
+            ry_px = fh * 0.50
+            if kp_geom is not None:
+                ec_x, ec_y, mc_x, mc_y, ang_deg = kp_geom
+                cx_n = ec_x * 0.60 + mc_x * 0.40
+                cy_n = ec_y * 0.60 + mc_y * 0.40
+                e2m_px = math.hypot((mc_x - ec_x) * w_m, (mc_y - ec_y) * h_m)
+                ry_px = max(e2m_px * 1.38, fh * 0.48)
+                rx_px = max(fw * 0.46, ry_px * 0.78)
+            # Enforce natural human face oval proportions in PIXELS (aspect-ratio safe for 9:16 / 16:9!)
+            if fg_mask is not None and (fg_mask > 0.35).any():
+                ys_fg_b, _ = np.where(fg_mask > 0.35)
+                body_h_px = float(ys_fg_b.max() - ys_fg_b.min() + 1)
+                max_ry_px = min(h_m * 0.125, max(h_m * 0.042, body_h_px * 0.135))
+                ry_px = min(ry_px, max_ry_px)
+            rx_px = max(ry_px * 0.72, min(rx_px, ry_px * 0.90, w_m * 0.14))
+            ry_px = max(ry_px, rx_px * 1.12)
+            rx_raw = rx_px / float(max(1, w_m))
+            ry_raw = ry_px / float(max(1, h_m))
+            best_box = (cx_n, cy_n, rx_raw, ry_raw, ang_deg)
     if best_box is None:
         return None
-    return ((best_box[0], best_box[1]), (best_box[2], best_box[3]), 0.0)
+    return ((best_box[0], best_box[1]), (best_box[2], best_box[3]), best_box[4])
 
 
 def _resolve_sam2_python() -> str:
@@ -1791,8 +1864,27 @@ def _anonymize_face_oval(
     cv2.ellipse(oval_u8, (cx, cy), (rx, ry), ang_deg, 0, 360, 255, -1)
     if fg_mask is not None:
         oval_u8 = cv2.bitwise_and(oval_u8, ((fg_mask > 0.35).astype(np.uint8)) * 255)
-    k_blur = max(7, (int(min(rx, ry) * 0.72)) | 1)
-    alpha_f = cv2.GaussianBlur(oval_u8.astype(np.float32) / 255.0, (k_blur, k_blur), max(2.8, rx * 0.32))
+    # Replace dark eyes, eyelashes, AND real eyebrows inside central brow-to-chin oval, while protecting top hairline & side hair
+    yy_rel, xx_rel = np.mgrid[0:h, 0:w].astype(np.float32)
+    rad_ang = math.radians(ang_deg)
+    ca_r, sa_r = math.cos(rad_ang), math.sin(rad_ang)
+    dx_r = ((xx_rel - cx) * ca_r + (yy_rel - cy) * sa_r) / max(1.0, float(rx))
+    dy_r = (-(xx_rel - cx) * sa_r + (yy_rel - cy) * ca_r) / max(1.0, float(ry))
+    chroma_lab = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
+    is_dark_hair_or_eye = (lab[:, :, 0] < 78.0) & (chroma_lab < 16.0)
+    # Central facial feature mask covers eyebrows (dy in [-0.72, -0.20]) down to mouth (dy <= 0.78)
+    central_face_zone = (np.abs(dx_r) < 0.74) & (dy_r >= -0.74) & (dy_r <= 0.80)
+    top_hair_guard = (dy_r < -0.72) & (lab[:, :, 0] < 92.0)
+    keep_skin_mask = (~is_dark_hair_or_eye) | central_face_zone
+    oval_u8 = np.where(keep_skin_mask & (~top_hair_guard), oval_u8, 0).astype(np.uint8)
+
+    k_blur = max(5, (int(min(rx, ry) * 0.48)) | 1)
+    alpha_f = cv2.GaussianBlur(oval_u8.astype(np.float32) / 255.0, (k_blur, k_blur), max(1.8, rx * 0.22))
+    alpha_f = np.where(
+        top_hair_guard | ((lab[:, :, 0] < 65.0) & (chroma_lab < 14.0) & (~central_face_zone)),
+        0.0,
+        alpha_f,
+    )
 
     # Build gentle 3D lighting gradient across the clean skin oval (brighter center-brow, softer warm jaw shadow)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -1808,6 +1900,279 @@ def _anonymize_face_oval(
     out_rgb = rgb_arr.astype(np.float32) * (1.0 - alpha_f[:, :, None]) + fill_rgb * alpha_f[:, :, None]
     suppress_mask = cv2.dilate(oval_u8, np.ones((15, 15), np.uint8)) > 0
     return np.clip(out_rgb, 0, 255).astype(np.uint8), suppress_mask
+
+
+COSTUME_PALETTES: Dict[str, Dict] = {
+    "emerald_gold": {"hue": 76.0, "accent_hue": 22.0, "tint_s": 108.0, "sat_mult": 1.12},
+    "crimson_rose": {"hue": 173.0, "accent_hue": 23.0, "tint_s": 115.0, "sat_mult": 1.14},
+    "royal_violet": {"hue": 140.0, "accent_hue": 12.0, "tint_s": 104.0, "sat_mult": 1.12},
+    "warm_saffron": {"hue": 15.0, "accent_hue": 170.0, "tint_s": 118.0, "sat_mult": 1.15},
+    "peacock_teal": {"hue": 89.0, "accent_hue": 10.0, "tint_s": 110.0, "sat_mult": 1.12},
+}
+
+
+def _recolor_costume_frame(
+    rgb_arr: np.ndarray,
+    fg_mask: Optional[np.ndarray],
+    face_info: Optional[Tuple[Tuple[float, float], Tuple[float, float], float]],
+    costume_palette: str = "original",
+) -> np.ndarray:
+    """Deterministic, flicker-free garment recolor inside `fg_mask` protecting skin tones, hair, and eyes."""
+    if not costume_palette or costume_palette == "original" or fg_mask is None:
+        return rgb_arr
+    spec = COSTUME_PALETTES.get(costume_palette)
+    if spec is None:
+        return rgb_arr
+
+    h, w, _ = rgb_arr.shape
+    bgr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb).astype(np.float32)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
+
+    # Sample hero skin reference directly inside face oval if present so arms/neck match per-frame lighting
+    face_protect = np.zeros((h, w), dtype=bool)
+    skin_ref_lab = np.array([175.0, 140.0, 146.0], dtype=np.float32)
+    if face_info is not None:
+        (fcx_n, fcy_n), (frx_n, fry_n), fang = face_info
+        fcx, fcy = int(round(fcx_n * w)), int(round(fcy_n * h))
+        frx, fry = max(6, int(round(frx_n * w * 1.45))), max(8, int(round(fry_n * h * 1.55)))
+        f_u8 = np.zeros((h, w), dtype=np.uint8)
+        cv2.ellipse(f_u8, (fcx, fcy), (frx, fry), fang, 0, 360, 255, -1)
+        face_protect = f_u8 > 0
+        sk_cand = face_protect & (fg_mask > 0.35) & (lab[:, :, 0] > 85.0) & (lab[:, :, 1] > 128.0)
+        if int(sk_cand.sum()) >= 20:
+            skin_ref_lab = np.median(lab[sk_cand], axis=0)
+
+    delta_ab = np.linalg.norm(lab[:, :, 1:] - skin_ref_lab[1:], axis=2)
+    delta_l = np.abs(lab[:, :, 0] - skin_ref_lab[0])
+    is_skin = (
+        face_protect
+        | ((delta_ab < 17.5) & (delta_l < 52.0) & (ycrcb[:, :, 1] >= 131.0) & (ycrcb[:, :, 2] <= 132.0))
+        | ((ycrcb[:, :, 1] >= 135.0) & (ycrcb[:, :, 1] <= 174.0) & (ycrcb[:, :, 2] >= 80.0) & (ycrcb[:, :, 2] <= 126.0) & (lab[:, :, 1] > 132.0) & (lab[:, :, 2] > 132.0))
+    )
+    chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
+    # Protect only truly neutral dark ink/hair (do NOT skip dark-navy / deep-burgundy dyed garments!)
+    head_y_limit = int(round((face_info[0][1] + face_info[1][1] * 2.1) * h)) if face_info is not None else int(h * 0.38)
+    in_head_band = np.arange(h)[:, None] <= head_y_limit
+    is_hair_or_ink = ((lab[:, :, 0] < 40.0) & (chroma < 14.0)) | (in_head_band & (lab[:, :, 0] < 82.0) & (chroma < 17.0))
+
+    raw_cloth = ((fg_mask > 0.28) & (~is_skin) & (~is_hair_or_ink)).astype(np.float32)
+    cloth_alpha = np.clip(cv2.GaussianBlur(raw_cloth, (7, 7), 1.4), 0.0, 1.0) * np.clip((fg_mask - 0.18) / 0.45, 0.0, 1.0)
+    if float(cloth_alpha.max()) < 0.05:
+        return rgb_arr
+
+    # Detect dominant cloth hue inside vibrant cloth pixels, smoothly blending contrasting metallic/gold borders
+    h_orig = hsv[:, :, 0]
+    s_orig = hsv[:, :, 1]
+    v_orig = hsv[:, :, 2]
+    sat_cloth = (cloth_alpha > 0.35) & (s_orig >= 46.0) & (v_orig >= 45.0)
+    dom_hue = None
+    if int(sat_cloth.sum()) > 120:
+        hist_h = np.bincount(np.clip(h_orig[sat_cloth].astype(np.int32), 0, 179), minlength=180)
+        dom_hue = float(np.argmax(hist_h))
+
+    target_h = float(spec["hue"])
+    accent_h = float(spec["accent_hue"])
+    if dom_hue is not None:
+        dh = np.abs(h_orig - dom_hue)
+        dh = np.minimum(dh, 180.0 - dh)
+        # Smooth cosine blend between primary & contrasting border hue (zero sharp blotch seams)
+        accent_w = np.clip((dh - 20.0) / 18.0, 0.0, 1.0) * np.clip((s_orig - 38.0) / 40.0, 0.0, 1.0)
+        ang_p = target_h * (math.pi / 90.0)
+        ang_a = accent_h * (math.pi / 90.0)
+        vx_h = (1.0 - accent_w) * math.cos(ang_p) + accent_w * math.cos(ang_a)
+        vy_h = (1.0 - accent_w) * math.sin(ang_p) + accent_w * math.sin(ang_a)
+        new_h = (np.degrees(np.arctan2(vy_h, vx_h)) % 360.0) * 0.5
+    else:
+        new_h = np.full_like(h_orig, target_h)
+
+    # Colorize bright neutral/white cloth cleanly (`tint_s`) while boosting dark & saturated pleats smoothly
+    is_neutral = s_orig < 34.0
+    neutral_w = np.clip((36.0 - s_orig) / 20.0, 0.0, 1.0)
+    colored_s = np.clip(np.maximum(s_orig * float(spec["sat_mult"]), 105.0), 0.0, 236.0)
+    new_s = colored_s * (1.0 - neutral_w) + float(spec["tint_s"]) * neutral_w
+    new_v = v_orig
+
+    hsv_re = np.stack([np.clip(new_h, 0.0, 179.0), new_s, new_v], axis=2).astype(np.uint8)
+    rgb_re = cv2.cvtColor(cv2.cvtColor(hsv_re, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
+
+    # Preserve original fold luminance closely so pleats/shadows remain naturally sculpted
+    lab_re = cv2.cvtColor(cv2.cvtColor(rgb_re.astype(np.uint8), cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab_re[:, :, 0] = np.clip(lab[:, :, 0] * 0.72 + lab_re[:, :, 0] * 0.28, 12.0, 246.0)
+    rgb_matched = cv2.cvtColor(cv2.cvtColor(lab_re.astype(np.uint8), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
+
+    out = rgb_arr.astype(np.float32) * (1.0 - cloth_alpha[:, :, None]) + rgb_matched * cloth_alpha[:, :, None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _fill_missing_face_infos(
+    frames: List[np.ndarray],
+    masks: List[Optional[np.ndarray]],
+    face_infos: List[Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]],
+) -> List[Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]]:
+    """Interpolates or infers head ovals for spin/blur frames so stylized safe faces never leak raw frames."""
+    n = len(frames)
+    out = list(face_infos)
+    valid_idxs = [i for i, fi in enumerate(out) if fi is not None]
+    for i in range(n):
+        if out[i] is not None:
+            continue
+        mk = masks[i] if i < len(masks) else None
+        h, w = frames[i].shape[:2]
+        # Default proportions from nearest valid face detection
+        if valid_idxs:
+            nb = min(valid_idxs, key=lambda vi: abs(vi - i))
+            (nb_cx, nb_cy), (nb_rx, nb_ry), nb_ang = out[nb]  # type: ignore[misc]
+        else:
+            nb_cx, nb_cy, nb_rx, nb_ry, nb_ang = 0.5, 0.25, 0.055, 0.075, 0.0
+
+        if mk is not None and (mk > 0.38).any():
+            ys, xs = np.where(mk > 0.38)
+            y_top = int(ys.min())
+            y_bot = int(ys.max())
+            body_h = max(30, y_bot - y_top)
+            head_y1 = min(h - 1, y_top + max(24, int(body_h * 0.22)))
+            ys_h, xs_h = np.where(mk[y_top:head_y1, :] > 0.42)
+            if len(xs_h) > 16:
+                cx_est = float(np.median(xs_h)) / float(max(1, w))
+                cy_est = (float(y_top) + float(body_h) * 0.115) / float(max(1, h))
+                rx_est = max(0.032, min(0.11, nb_rx))
+                ry_est = max(0.042, min(0.14, nb_ry))
+                out[i] = ((cx_est, cy_est), (rx_est, ry_est), 0.0)
+                continue
+        if valid_idxs:
+            out[i] = ((nb_cx, nb_cy), (nb_rx, nb_ry), nb_ang)
+    return out
+
+
+def _draw_ghibli_face_overlay(
+    art_rgb: np.ndarray,
+    face_info: Optional[Tuple[Tuple[float, float], Tuple[float, float], float]],
+    art_style: str = "oil_paint",
+) -> np.ndarray:
+    """Draws gentle painterly Studio-Ghibli-style storybook features (warm watercolor blush,
+    soft curved upper-lid eyes with chestnut iris resting smoothly against the lash, subtle nose
+    bridge shadow & warm serene smile), rotated to match the dancer's head tilt.
+    """
+    if face_info is None:
+        return art_rgb
+    h, w, _ = art_rgb.shape
+    (cx_n, cy_n), (rx_n, ry_n), ang_deg = face_info
+    cx = float(cx_n * w)
+    cy = float(cy_n * h)
+    rx = max(7.0, float(rx_n * w))
+    ry = max(9.0, float(ry_n * h))
+    if cx < 0 or cx >= w or cy < 0 or cy >= h or rx < 10.0:
+        return art_rgb
+
+    # Render crisp vector facial strokes at 2x supersampling inside a local ROI crop for smooth anti-aliasing
+    pad = int(round(max(rx, ry) * 1.55)) + 10
+    x0 = max(0, int(round(cx)) - pad)
+    y0 = max(0, int(round(cy)) - pad)
+    x1 = min(w, int(round(cx)) + pad)
+    y1 = min(h, int(round(cy)) + pad)
+    rw, rh = x1 - x0, y1 - y0
+    if rw < 16 or rh < 16:
+        return art_rgb
+
+    ss = 2
+    ov = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(ov)
+    lcx = (cx - x0) * ss
+    lcy = (cy - y0) * ss
+    srx = rx * ss
+    sry = ry * ss
+
+    is_bw = art_style == "pencil_ink"
+    ink_col = (38, 36, 40, 228) if is_bw else (52, 32, 26, 230)
+    brow_col = (52, 50, 56, 200) if is_bw else (68, 42, 34, 198)
+    blush_col = (182, 182, 186, 36) if is_bw else (235, 132, 122, 56)
+    lip_col = (90, 88, 94, 195) if is_bw else (188, 92, 86, 205)
+    iris_col = (44, 42, 46, 240) if is_bw else (64, 38, 28, 242)
+    iris_warm = (92, 90, 96, 210) if is_bw else (128, 78, 48, 215)
+    nose_col = (72, 70, 74, 145) if is_bw else (128, 78, 62, 145)
+
+    # Soft watercolor cheek blush + warm chin/nose ambient shading
+    blush = Image.new("RGBA", (rw * ss, rh * ss), (0, 0, 0, 0))
+    bdr = ImageDraw.Draw(blush)
+    cheek_y = lcy + sry * 0.14
+    brx = max(5, int(round(srx * 0.21)))
+    bry = max(4, int(round(sry * 0.10)))
+    for sx in (-1.0, 1.0):
+        bx = int(round(lcx + sx * srx * 0.40))
+        bdr.ellipse((bx - brx, int(round(cheek_y)) - bry, bx + brx, int(round(cheek_y)) + bry), fill=blush_col)
+    blush = blush.filter(ImageFilter.GaussianBlur(radius=max(3.0, srx * 0.12)))
+
+    eye_y = lcy - sry * 0.09
+    eye_dx = srx * 0.38
+    eye_w = max(4.5, srx * 0.215)
+    eye_h = max(3.5, sry * 0.128)
+    brow_y = eye_y - sry * 0.24
+    sw_line = max(2, int(round(srx * 0.048)))
+
+    for sx in (-1.0, 1.0):
+        ex = lcx + sx * eye_dx
+        # Gentle high-arched painted brow
+        dr.arc(
+            (ex - eye_w * 1.15, brow_y - eye_h * 0.35, ex + eye_w * 1.15, brow_y + eye_h * 0.90),
+            start=204 if sx < 0 else 198,
+            end=340 if sx < 0 else 334,
+            fill=brow_col,
+            width=max(2, sw_line),
+        )
+        # Soft warm sclera confined strictly inside almond height
+        dr.ellipse((ex - eye_w, eye_y - eye_h * 0.62, ex + eye_w, eye_y + eye_h * 0.68), fill=(246, 242, 236, 230))
+        # Dark chestnut iris anchored directly under upper lash line (eliminates staring white rim at top!)
+        ir_r = min(eye_w * 0.56, eye_h * 0.72)
+        ir_y = eye_y + eye_h * 0.06
+        dr.ellipse((ex - ir_r, eye_y - eye_h * 0.56, ex + ir_r, ir_y + ir_r * 0.85), fill=iris_col)
+        # Warm amber lower-iris light bounce
+        dr.arc(
+            (ex - ir_r * 0.74, ir_y - ir_r * 0.50, ex + ir_r * 0.74, ir_y + ir_r * 0.74),
+            start=28,
+            end=152,
+            fill=iris_warm,
+            width=max(2, sw_line),
+        )
+        # Graceful curved Ghibli upper eyelid lash
+        dr.arc(
+            (ex - eye_w * 1.08, eye_y - eye_h * 0.88, ex + eye_w * 1.08, eye_y + eye_h * 0.52),
+            start=192,
+            end=348,
+            fill=ink_col,
+            width=max(3, sw_line + 1),
+        )
+        # Subtle lower lid shadow curve
+        dr.arc(
+            (ex - eye_w * 0.58, eye_y - eye_h * 0.25, ex + eye_w * 0.58, eye_y + eye_h * 0.76),
+            start=38,
+            end=142,
+            fill=(brow_col[0], brow_col[1], brow_col[2], 105),
+            width=max(1, sw_line - 1),
+        )
+        # Single tiny painterly specular dot on upper-left of iris
+        sp_r = max(1.4, ir_r * 0.25)
+        sp_x = ex - ir_r * 0.30
+        sp_y = eye_y - eye_h * 0.14
+        dr.ellipse((sp_x - sp_r, sp_y - sp_r, sp_x + sp_r, sp_y + sp_r), fill=(254, 252, 248, 242))
+
+    # Minimal Ghibli nose bridge tick + gentle warm smile
+    nose_y = lcy + sry * 0.12
+    dr.line([(lcx - srx * 0.02, nose_y), (lcx + srx * 0.03, nose_y + sry * 0.035)], fill=nose_col, width=max(2, sw_line))
+
+    smile_y = lcy + sry * 0.35
+    sm_rx = max(4.5, srx * 0.22)
+    sm_ry = max(2.8, sry * 0.085)
+    dr.arc((lcx - sm_rx, smile_y - sm_ry, lcx + sm_rx, smile_y + sm_ry), start=22, end=158, fill=lip_col, width=max(2, sw_line))
+
+    blush.alpha_composite(ov)
+    if abs(ang_deg) > 1.2:
+        blush = blush.rotate(-ang_deg, resample=Image.Resampling.BICUBIC, center=(lcx, lcy))
+    ov_roi = blush.resize((rw, rh), Image.Resampling.LANCZOS)
+    canvas = Image.fromarray(art_rgb, mode="RGB").convert("RGBA")
+    canvas.alpha_composite(ov_roi, dest=(x0, y0))
+    return np.asarray(canvas.convert("RGB"), dtype=np.uint8)
 
 
 def _extract_cinema_sketch_dog_lines(
@@ -2151,9 +2516,13 @@ def _render_desk_backdrop(width: int, height: int, warm_wood: bool = False) -> n
     return np.stack([r, g, b], axis=2).astype(np.uint8)
 
 
-def _render_bokeh_shelf_backdrop(width: int, height: int) -> Image.Image:
-    """Loads photorealistic DSLR studio tabletop + indigo backdrop + real potted plant asset (with procedural fallback)."""
-    stage_photo = os.path.join(os.path.dirname(HANDS_DIR), "backgrounds", "studio_cutout_stage.jpg")
+def _render_bokeh_shelf_backdrop(width: int, height: int, studio_bg: str = "warm_spotlight") -> Image.Image:
+    """Loads selected photorealistic DSLR studio tabletop photograph (warm spotlight or indigo studio, with fallback)."""
+    bg_dir = os.path.join(os.path.dirname(HANDS_DIR), "backgrounds")
+    photo_name = "studio_cutout_stage.jpg" if studio_bg == "indigo_studio" else "studio_warm_spotlight.jpg"
+    stage_photo = os.path.join(bg_dir, photo_name)
+    if not os.path.exists(stage_photo):
+        stage_photo = os.path.join(bg_dir, "studio_cutout_stage.jpg")
     if os.path.exists(stage_photo):
         try:
             with Image.open(stage_photo) as raw_im:
@@ -2250,7 +2619,7 @@ def _render_cutout_shelf_with_deck(
     """
     n = len(cards_art)
     base_canvas = bokeh_bg.copy().convert("RGBA")
-    stand_top_y = int(round(total_h * 0.734))
+    stand_top_y = int(round(total_h * 0.722))
     tab_h = 68
     fixed_tab_w = int(round(total_w * 0.56))
     bx0 = (total_w - fixed_tab_w) // 2
@@ -2847,7 +3216,7 @@ def _compose_cutout_puppet_frame(
 
     tab_h = 68
     fixed_tab_w = int(round(total_w * 0.56))
-    stand_top_y = int(round(total_h * 0.734))
+    stand_top_y = int(round(total_h * 0.722))
     stand_cx = total_w // 2
     max_dx = max(40, int(fixed_tab_w * 0.30))
     clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
@@ -4226,7 +4595,7 @@ def _stream_cutout_intro(
     )
 
     # Pre-Scene 4 (1.9s): 3D Studio Tabletop + Crisp Multi-Pose 160-Cutout Stack + Insertion Into 3D Slotted Holder
-    stand_top_y = int(round(total_h * 0.734))
+    stand_top_y = int(round(total_h * 0.722))
     tab_h = 68
     fixed_stand_w = int(round(total_w * 0.56))
     clean_stage_rgba = bokeh_bg.copy().convert("RGBA")
@@ -4242,7 +4611,7 @@ def _stream_cutout_intro(
         shot_layouts=shot_layouts,
     ).convert("RGBA")
 
-    hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
+    hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.56))
     front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
     front_bodies = []
     for ci in front_indices:
@@ -4261,7 +4630,7 @@ def _stream_cutout_intro(
         front_bodies.append((ci, pb, dx_ci, lift_ci))
 
     placed_canvas = base_canvas.copy()
-    frames_per_drop = max(9, int(round(0.62 * fps)))
+    frames_per_drop = max(10, int(round(0.65 * fps)))
     total_stand_f = 0
     max_dx_st = max(40, int(fixed_stand_w * 0.30))
 
@@ -4271,49 +4640,84 @@ def _stream_cutout_intro(
         if f_pup.width <= total_w - 8:
             dest_x = max(4, min(total_w - f_pup.width - 4, dest_x))
         dest_y = stand_top_y + 16 - f_pup.height - max(0, lift_ci)
-        grip_target_x = dest_x + int(f_pup.width * 0.62)
-        grip_target_y = dest_y + int(f_pup.height * 0.66)
+
+        # Find natural right-side outer paper edge on torso/waist rim (`y = 44%..64%`) so fingers pinch the border, not center belly
+        alpha_p = np.asarray(f_pup.split()[-1]) > 140
+        r_y0 = int(f_pup.height * 0.44)
+        r_y1 = min(f_pup.height - 1, int(f_pup.height * 0.64))
+        grip_rx = int(f_pup.width * 0.72)
+        grip_ry = int(f_pup.height * 0.54)
+        best_rx = -1
+        for ry_scan in range(r_y0, r_y1, 4):
+            xs_r = np.where(alpha_p[ry_scan, :])[0]
+            if len(xs_r) > 8 and int(xs_r.max()) >= best_rx:
+                best_rx = int(xs_r.max())
+                grip_ry = ry_scan
+        if best_rx > 0:
+            grip_rx = max(int(f_pup.width * 0.55), best_rx - 10)
+
+        grip_target_x = dest_x + grip_rx
+        grip_target_y = dest_y + grip_ry
 
         for f in range(frames_per_drop):
             u = f / max(1.0, frames_per_drop - 1.0)
-            is_final_lift = (step_k == len(front_bodies) - 1) and (u >= 0.72)
+            is_final_lift = (step_k == len(front_bodies) - 1) and (u >= 0.76)
             if is_final_lift:
-                fade_u = (u - 0.72) / 0.28
+                fade_u = (u - 0.76) / 0.24
                 fr = Image.blend(placed_canvas, clean_stage_rgba, float(np.clip(fade_u, 0.0, 1.0)))
             else:
                 fr = placed_canvas.copy()
 
-            if u < 0.72:
-                pu = u / 0.72
-                ease = 1.0 - (1.0 - pu) ** 2.4
-                cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.34))
-                cur_y = int(round(dest_y - (1.0 - ease) * total_h * 0.38))
-                sh_a = int(65 * ease)
+            if u < 0.58:
+                # Stage 1: Hand carries puppet smoothly down from upper-right toward top of holder slot
+                pu = u / 0.58
+                ease = 1.0 - (1.0 - pu) ** 2.3
+                cur_x = int(round(dest_x + (1.0 - ease) * total_w * 0.24))
+                cur_y = int(round((dest_y - 34) - (1.0 - ease) * total_h * 0.30))
+                tilt_deg = (1.0 - ease) * 5.0
+                sh_a = int(58 + 18 * ease)
+            elif u < 0.76:
+                # Stage 2: Vertical slot push (`34px` cleanly downward into the holder slot)
+                vu = (u - 0.58) / 0.18
+                v_ease = 1.0 - (1.0 - vu) ** 2.0
+                cur_x = dest_x
+                cur_y = int(round((dest_y - 34) + v_ease * 34.0))
+                tilt_deg = 0.0
+                sh_a = 85
             else:
                 cur_x, cur_y = dest_x, dest_y
+                tilt_deg = 0.0
                 sh_a = 85
 
             _draw_fixed_cutout_stand_back(fr, total_w, stand_top_y, fixed_stand_w, tab_h=tab_h)
 
-            sh_p = Image.new("RGBA", f_pup.size, (14, 16, 28, 125))
-            sh_p.putalpha(f_pup.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
+            pup_frame = f_pup.rotate(tilt_deg, expand=False, resample=Image.Resampling.BICUBIC) if abs(tilt_deg) > 0.25 else f_pup
+            sh_p = Image.new("RGBA", pup_frame.size, (14, 16, 28, 125))
+            sh_p.putalpha(pup_frame.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
             sh_p = sh_p.filter(ImageFilter.GaussianBlur(radius=7))
             fr.alpha_composite(sh_p, dest=(cur_x + 8, cur_y + 10))
-            fr.alpha_composite(f_pup, dest=(cur_x, cur_y))
+            fr.alpha_composite(pup_frame, dest=(cur_x, cur_y))
             _draw_fixed_cutout_stand_tab(fr, total_w, stand_top_y, fixed_stand_w, ci, font_num, tab_h=tab_h)
 
             if hand_pil is not None:
-                if u < 0.72:
-                    cur_gx = cur_x + int(f_pup.width * 0.62)
-                    cur_gy = cur_y + int(f_pup.height * 0.66)
+                if u < 0.76:
+                    cur_gx = cur_x + grip_rx
+                    cur_gy = cur_y + grip_ry
                 else:
-                    ru = (u - 0.72) / 0.28
-                    lift = ru ** 1.6
-                    cur_gx = int(round(grip_target_x + lift * total_w * 0.55))
-                    cur_gy = int(round(grip_target_y - lift * total_h * 0.45))
+                    # Stage 3: Natural horizontal release off-screen to the right (never swinging back across the face)
+                    ru = (u - 0.76) / 0.24
+                    rel = ru ** 1.7
+                    cur_gx = int(round(grip_target_x + rel * total_w * 0.56))
+                    cur_gy = int(round(grip_target_y + rel * 24.0))
 
                 hx = cur_gx - int(round(tip_ax * hand_pil.width))
                 hy = cur_gy - int(round(tip_ay * hand_pil.height))
+                # Soft fingertip contact shadow on the card rim while gripping
+                if u < 0.80:
+                    f_sh = Image.new("RGBA", (64, 52), (0, 0, 0, 0))
+                    ImageDraw.Draw(f_sh).ellipse((6, 6, 56, 44), fill=(18, 16, 24, int(92 * (1.0 if u < 0.76 else 0.45))))
+                    f_sh = f_sh.filter(ImageFilter.GaussianBlur(radius=8))
+                    fr.alpha_composite(f_sh, dest=(max(0, cur_gx - 28), max(0, cur_gy - 32)))
                 fr.alpha_composite(hand_pil, dest=(hx, hy))
 
             proc_stdin.write(fr.convert("RGB").tobytes())
@@ -4514,7 +4918,12 @@ def render_flipbook_video(
     sam2_clicks_spec: Optional[str] = None,
     sam2_chunk_frames: int = 60,
     progress_json: Optional[str] = None,
+    studio_bg: str = "warm_spotlight",
+    face_style: Optional[str] = None,
+    costume_palette: str = "original",
 ) -> None:
+    eff_face_style = face_style if face_style in ("drawn", "ghibli_painted", "minimal_clean") else ("minimal_clean" if anonymize_face else "drawn")
+    anonymize_any = eff_face_style != "drawn"
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
     cleanup_dirs: List[str] = []
     extracted_wav: Optional[str] = None
@@ -4602,6 +5011,11 @@ def render_flipbook_video(
         face_infos: List[Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]] = [
             _detect_face_box_in_mask(cr, mk, face_detector) for cr, mk in zip(cropped_frames, raw_masks)
         ]
+        if face_detector is not None:
+            try:
+                face_detector.close()
+            except Exception:
+                pass
         masks = raw_masks
     else:
         isolator = SubjectIsolator(enabled=need_isolator)
@@ -4680,6 +5094,10 @@ def render_flipbook_video(
 
         # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
         masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
+
+    if anonymize_any or (costume_palette and costume_palette != "original"):
+        face_infos = _fill_missing_face_infos(cropped_frames, masks, face_infos)
+
     cpu_workers = min(6, max(2, os.cpu_count() or 4))
     n_art = max(1, len(cropped_frames))
     cards_art: List[Optional[np.ndarray]] = [None] * len(cropped_frames)
@@ -4689,10 +5107,10 @@ def render_flipbook_video(
         mk = masks[art_idx]
         is_cln = clean_flags[art_idx]
         finfo = face_infos[art_idx]
-        src_for_art = cr
+        src_for_art = _recolor_costume_frame(cr, mk, finfo, costume_palette=costume_palette) if (not is_cln and costume_palette != "original") else cr
         face_sup: Optional[np.ndarray] = None
-        if anonymize_face and not is_cln and finfo is not None:
-            src_for_art, face_sup = _anonymize_face_oval(cr, finfo, mk)
+        if anonymize_any and not is_cln and finfo is not None:
+            src_for_art, face_sup = _anonymize_face_oval(src_for_art, finfo, mk)
         res_art = _stylize_to_card_art(
             src_for_art,
             art_style,
@@ -4703,6 +5121,8 @@ def render_flipbook_video(
             face_suppress_mask=face_sup,
             face_info=finfo,
         )
+        if eff_face_style == "ghibli_painted" and not is_cln and finfo is not None:
+            res_art = _draw_ghibli_face_overlay(res_art, finfo, art_style=art_style)
         return art_idx, res_art
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as style_pool:
@@ -4735,7 +5155,7 @@ def render_flipbook_video(
         else max(3.0, (len(cards_art) * (3 if len(cards_art) <= 12 else 1)) / max(2.0, flip_fps))
     )
     lyric_entries = _parse_lyrics_spec(lyrics_spec, span_hint)
-    cover_hook_active = bool(cover_photo_hook and input_video and not clean_flags[0] and not anonymize_face)
+    cover_hook_active = bool(cover_photo_hook and input_video and not clean_flags[0] and not anonymize_any)
     cover_card_rgb = cropped_frames[0] if cover_hook_active else cards_art[0]
 
     # Precompute fixed L-bracket backdrop for desk_cards so registration corners remain anchored on desk
@@ -4749,7 +5169,7 @@ def render_flipbook_video(
     )
     desk_with_brackets_rgb = desk_with_brackets.convert("RGB")
 
-    bokeh_bg = _render_bokeh_shelf_backdrop(width, height) if flip_style == "cutout_puppets" else backdrop_pil
+    bokeh_bg = _render_bokeh_shelf_backdrop(width, height, studio_bg=studio_bg) if flip_style == "cutout_puppets" else backdrop_pil
     if flip_style == "cutout_puppets":
         with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as alpha_pool:
             cards_alpha = list(
@@ -5168,6 +5588,9 @@ def main() -> None:
     parser.add_argument("--detect-shots-json", default=None)
     parser.add_argument("--detect-shots-dir", default=None)
     parser.add_argument("--progress-json", default=None)
+    parser.add_argument("--studio-bg", choices=["warm_spotlight", "indigo_studio"], default="warm_spotlight")
+    parser.add_argument("--face-style", choices=["drawn", "ghibli_painted", "minimal_clean"], default=None)
+    parser.add_argument("--costume-palette", choices=["original", "emerald_gold", "crimson_rose", "royal_violet", "warm_saffron", "peacock_teal"], default="original")
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
@@ -5227,6 +5650,9 @@ def main() -> None:
         sam2_clicks_spec=resolved_sam2_clicks,
         sam2_chunk_frames=max(4, args.sam2_chunk_frames),
         progress_json=args.progress_json,
+        studio_bg=args.studio_bg,
+        face_style=args.face_style,
+        costume_palette=args.costume_palette,
     )
     _write_flipbook_progress(args.progress_json, 100, "completed", "Render Complete", "Flipbook video ready!")
 

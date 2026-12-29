@@ -20,8 +20,11 @@ import {
   renderFlipbookVideo,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookCostumePalette,
+  type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
   type FlipbookPadShape,
+  type FlipbookStudioBg,
   type FlipbookStyle,
   type Sam2ShotClick,
   type SketchAspectRatio,
@@ -34,6 +37,15 @@ const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip", "cutout_puppets"]);
 const VALID_ART_STYLES = new Set<FlipbookArtStyle>(["flat_comic", "pencil_ink", "color_pencil", "oil_paint"]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
+const VALID_FACE_STYLES = new Set<FlipbookFaceStyle>(["drawn", "ghibli_painted", "minimal_clean"]);
+const VALID_COSTUME_PALETTES = new Set<FlipbookCostumePalette>([
+  "original",
+  "emerald_gold",
+  "crimson_rose",
+  "royal_violet",
+  "warm_saffron",
+  "peacock_teal",
+]);
 const VALID_AUDIO_MODES = new Set<FlipbookAudioMode>([
   "song_and_flip",
   "song_only",
@@ -134,6 +146,16 @@ export const POST = apiHandler(async (req) => {
   const padShape: FlipbookPadShape = rawPadShape === "tall_portrait" ? "tall_portrait" : "wide_horizontal";
   const rawCropBottom = Number(formData.get("cropBottomPercent") ?? 8);
   const cropBottomPercent = Number.isFinite(rawCropBottom) ? Math.max(0, Math.min(28, rawCropBottom)) : 8;
+  const rawStudioBg = String(formData.get("studioBg") || "warm_spotlight").trim();
+  const studioBg: FlipbookStudioBg = rawStudioBg === "indigo_studio" ? "indigo_studio" : "warm_spotlight";
+  const rawFaceStyle = String(formData.get("faceStyle") || "").trim() as FlipbookFaceStyle;
+  const faceStyle: FlipbookFaceStyle = VALID_FACE_STYLES.has(rawFaceStyle)
+    ? rawFaceStyle
+    : anonymizeFace
+    ? "minimal_clean"
+    : "drawn";
+  const rawCostumePalette = String(formData.get("costumePalette") || "original").trim() as FlipbookCostumePalette;
+  const costumePalette: FlipbookCostumePalette = VALID_COSTUME_PALETTES.has(rawCostumePalette) ? rawCostumePalette : "original";
   const previewOnly = formData.get("previewOnly") === "1" || formData.get("previewOnly") === "true";
 
   const rawBackend = String(formData.get("isolationBackend") || "legacy").trim();
@@ -276,6 +298,9 @@ export const POST = apiHandler(async (req) => {
       pageLyrics,
       padShape,
       cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
+      studioBg,
+      faceStyle,
+      costumePalette,
       previewOnly: true,
     });
     if (!prevRes.success || !existsSync(previewPath)) {
@@ -319,6 +344,9 @@ export const POST = apiHandler(async (req) => {
     cropBottomPercent: sourceType === "grid" ? 0 : cropBottomPercent,
     audioMode,
     customAudioPath: resolvedCustomAudio,
+    studioBg,
+    faceStyle,
+    costumePalette,
     isolationBackend: sourceType === "video" ? isolationBackend : "legacy",
     sam2Clicks: sourceType === "video" ? sam2Clicks : undefined,
   };

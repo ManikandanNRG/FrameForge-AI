@@ -215,6 +215,9 @@ export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
 export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 export type FlipbookIsolationBackend = "legacy" | "sam2";
+export type FlipbookStudioBg = "warm_spotlight" | "indigo_studio";
+export type FlipbookFaceStyle = "drawn" | "ghibli_painted" | "minimal_clean";
+export type FlipbookCostumePalette = "original" | "emerald_gold" | "crimson_rose" | "royal_violet" | "warm_saffron" | "peacock_teal";
 
 export interface Sam2ShotClick {
   shotIndex: number;
@@ -281,6 +284,9 @@ export interface RenderFlipbookOptions {
   sam2Clicks?: Sam2ShotClick[];
   sam2ChunkFrames?: number;
   progressJsonPath?: string;
+  studioBg?: FlipbookStudioBg;
+  faceStyle?: FlipbookFaceStyle;
+  costumePalette?: FlipbookCostumePalette;
   onSpawn?: (pid: number | undefined, killTree: () => void) => void;
 }
 
@@ -441,6 +447,14 @@ export async function renderFlipbookVideo(
   const flipStyle: FlipbookStyle = opts.flipStyle ?? "desk_cards";
   const artStyle: FlipbookArtStyle = opts.artStyle ?? "flat_comic";
   const audioMode: FlipbookAudioMode = opts.audioMode ?? "song_and_flip";
+  const studioBg: FlipbookStudioBg = opts.studioBg === "indigo_studio" ? "indigo_studio" : "warm_spotlight";
+  const faceStyle: FlipbookFaceStyle =
+    opts.faceStyle === "ghibli_painted" || opts.faceStyle === "minimal_clean" || opts.faceStyle === "drawn"
+      ? opts.faceStyle
+      : opts.anonymizeFace
+      ? "minimal_clean"
+      : "drawn";
+  const costumePalette: FlipbookCostumePalette = opts.costumePalette ?? "original";
 
   let lyricsFilePath: string | undefined;
   if (opts.pageLyrics && opts.pageLyrics.trim()) {
@@ -492,6 +506,9 @@ export async function renderFlipbookVideo(
     "--isolation-backend", isolationBackend,
     ...(sam2ClicksFilePath ? ["--sam2-clicks-json", sam2ClicksFilePath] : []),
     ...(opts.sam2ChunkFrames ? ["--sam2-chunk-frames", String(Math.max(4, Math.round(opts.sam2ChunkFrames)))] : []),
+    "--studio-bg", studioBg,
+    "--face-style", faceStyle,
+    "--costume-palette", costumePalette,
     ...(opts.progressJsonPath ? ["--progress-json", opts.progressJsonPath] : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),

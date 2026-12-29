@@ -268,9 +268,13 @@ export default function SketchStudioPage() {
   const [flipEndSec, setFlipEndSec] = useState<number>(8);
   const [flipFps, setFlipFps] = useState<number>(5);
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
+  const [flipStudioBg, setFlipStudioBg] = useState<"warm_spotlight" | "indigo_studio">("warm_spotlight");
   const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint">("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
-  const [flipAnonymizeFace, setFlipAnonymizeFace] = useState<boolean>(false);
+  const [flipFaceStyle, setFlipFaceStyle] = useState<"drawn" | "ghibli_painted" | "minimal_clean">("drawn");
+  const [flipCostumePalette, setFlipCostumePalette] = useState<
+    "original" | "emerald_gold" | "crimson_rose" | "royal_violet" | "warm_saffron" | "peacock_teal"
+  >("original");
   const [flipIncludeIntro, setFlipIncludeIntro] = useState<boolean>(true);
   const [flipCoverPhotoHook, setFlipCoverPhotoHook] = useState<boolean>(true);
   const [flipPadShape, setFlipPadShape] = useState<"wide_horizontal" | "tall_portrait">("wide_horizontal");
@@ -917,13 +921,16 @@ export default function SketchStudioPage() {
           "Cinema Flipbook"
       );
       form.append("flipStyle", flipStyle);
+      form.append("studioBg", flipStudioBg);
       form.append("artStyle", flipArtStyle);
       form.append("aspect", aspect);
       form.append("startSec", String(flipStartSec));
       form.append("endSec", String(flipEndSec));
       form.append("flipFps", String(flipFps));
       form.append("isolateSubject", flipIsolateSubject ? "1" : "0");
-      form.append("anonymizeFace", flipAnonymizeFace ? "1" : "0");
+      form.append("faceStyle", flipFaceStyle);
+      form.append("anonymizeFace", flipFaceStyle !== "drawn" ? "1" : "0");
+      form.append("costumePalette", flipCostumePalette);
       form.append("includeIntro", flipIncludeIntro ? "1" : "0");
       form.append("coverPhotoHook", flipCoverPhotoHook ? "1" : "0");
       form.append("padShape", flipPadShape);
@@ -2082,8 +2089,29 @@ export default function SketchStudioPage() {
                     </div>
                   </div>
 
+                  {flipStyle === "cutout_puppets" && (
+                    <div className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-extrabold text-slate-900">
+                          🎬 Studio Stage Backdrop &amp; Lighting
+                        </p>
+                        <p className="text-[9px] text-slate-500">
+                          Warm Neutral Spotlight makes every costume color pop; Indigo Studio gives a deep cool contrast.
+                        </p>
+                      </div>
+                      <select
+                        value={flipStudioBg}
+                        onChange={(e) => setFlipStudioBg(e.target.value as "warm_spotlight" | "indigo_studio")}
+                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800"
+                      >
+                        <option value="warm_spotlight">✨ Warm Softbox Spotlight (All Costumes)</option>
+                        <option value="indigo_studio">💜 Indigo Studio (Cool Contrast)</option>
+                      </select>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="grid gap-2 sm:grid-cols-3 flex-1">
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 flex-1">
                       <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                         <input
                           type="checkbox"
@@ -2100,22 +2128,55 @@ export default function SketchStudioPage() {
                           </span>
                         </span>
                       </label>
-                      <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={flipAnonymizeFace}
-                          onChange={(e) => setFlipAnonymizeFace(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 mt-0.5 shrink-0"
-                        />
-                        <span className="leading-tight">
-                          <span className="block text-[11px] font-bold text-slate-800">
-                            🛡️ Stylized Safe Face (No Claim)
-                          </span>
-                          <span className="block text-[9px] text-slate-500 mt-0.5">
-                            ON = hides raw actress face with clean skin shading so costume/pose stays claim-safe.
-                          </span>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                        <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                          🌸 Character Face Style (Claim-Safe)
+                        </label>
+                        <select
+                          value={flipFaceStyle}
+                          onChange={(e) =>
+                            setFlipFaceStyle(e.target.value as "drawn" | "ghibli_painted" | "minimal_clean")
+                          }
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-800"
+                        >
+                          <option value="drawn">✏️ Drawn Video Face (Default)</option>
+                          <option value="ghibli_painted">🎨 Ghibli / Painted Character (No Likeness)</option>
+                          <option value="minimal_clean">🛡️ Smooth Painted Silhouette (No Face)</option>
+                        </select>
+                        <span className="block text-[9px] text-slate-500 mt-1">
+                          Keeps dance &amp; hair while painting a stylized non-claimable character face.
                         </span>
-                      </label>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                        <label className="block text-[11px] font-bold text-slate-800 mb-1">
+                          👗 Costume Color Remap
+                        </label>
+                        <select
+                          value={flipCostumePalette}
+                          onChange={(e) =>
+                            setFlipCostumePalette(
+                              e.target.value as
+                                | "original"
+                                | "emerald_gold"
+                                | "crimson_rose"
+                                | "royal_violet"
+                                | "warm_saffron"
+                                | "peacock_teal"
+                            )
+                          }
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-800"
+                        >
+                          <option value="original">🎞️ Original Video Outfit Colors</option>
+                          <option value="emerald_gold">💚 Royal Emerald &amp; Gold</option>
+                          <option value="crimson_rose">❤️ Ruby Crimson &amp; Gold</option>
+                          <option value="royal_violet">💜 Royal Violet &amp; Copper</option>
+                          <option value="warm_saffron">🧡 Marigold Saffron &amp; Maroon</option>
+                          <option value="peacock_teal">🩵 Peacock Teal &amp; Coral</option>
+                        </select>
+                        <span className="block text-[9px] text-slate-500 mt-1">
+                          Changes dress colors across every frame while keeping skin &amp; hair natural.
+                        </span>
+                      </div>
                       <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                         <input
                           type="checkbox"

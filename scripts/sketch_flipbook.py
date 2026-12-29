@@ -14,6 +14,7 @@ Converts any uploaded video segment (or multi-pose sprite grid / frame list) int
 """
 
 import argparse
+import concurrent.futures
 import json
 import math
 import os
@@ -1502,8 +1503,18 @@ def _run_sam2_isolation(
     os.makedirs(masks_dir, exist_ok=True)
 
     try:
-        for idx, fr in enumerate(cropped_frames):
-            Image.fromarray(fr, mode="RGB").save(os.path.join(frames_dir, f"{idx + 1:05d}.jpg"), quality=95)
+        max_io_workers = min(6, max(2, os.cpu_count() or 4))
+
+        def _write_jpg(item: Tuple[int, np.ndarray]) -> None:
+            idx_f, fr_rgb = item
+            cv2.imwrite(
+                os.path.join(frames_dir, f"{idx_f + 1:05d}.jpg"),
+                cv2.cvtColor(fr_rgb, cv2.COLOR_RGB2BGR),
+                [cv2.IMWRITE_JPEG_QUALITY, 94],
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_io_workers) as io_pool:
+            list(io_pool.map(_write_jpg, enumerate(cropped_frames)))
 
         shots_payload = []
         for s_idx in range(len(shot_starts) - 1):
@@ -1553,15 +1564,16 @@ def _run_sam2_isolation(
         if res.returncode != 0:
             raise RuntimeError(f"SAM 2 tracker failed ({res.returncode}): {res.stderr[-600:]}")
 
-        masks: List[Optional[np.ndarray]] = []
-        for idx in range(len(cropped_frames)):
-            m_path = os.path.join(masks_dir, f"{idx + 1:05d}.png")
-            if not os.path.exists(m_path):
-                masks.append(None)
-                continue
-            m_arr = np.asarray(Image.open(m_path).convert("L"), dtype=np.float32) / 255.0
-            m_soft = np.clip(cv2.GaussianBlur(m_arr, (5, 5), 1.0), 0.0, 1.0)
-            masks.append(m_soft)
+        def _read_mask(idx_m: int) -> Optional[np.ndarray]:
+            m_path = os.path.join(masks_dir, f"{idx_m + 1:05d}.png")
+            raw_u8 = cv2.imread(m_path, cv2.IMREAD_GRAYSCALE) if os.path.exists(m_path) else None
+            if raw_u8 is None:
+                return None
+            m_arr = raw_u8.astype(np.float32) / 255.0
+            return np.clip(cv2.GaussianBlur(m_arr, (5, 5), 1.0), 0.0, 1.0)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_io_workers) as io_pool:
+            masks = list(io_pool.map(_read_mask, range(len(cropped_frames))))
         return masks, shot_starts
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -2668,7 +2680,7 @@ def _compose_cutout_puppet_frame(
     shot_layout: Optional[Tuple[float, float, float]] = None,
 ) -> Image.Image:
     """Places white-bordered die-cut puppet onto one stationary fixed-width shelf stand (zero jitter/width shift)."""
-    canvas = bokeh_bg.copy().convert("RGBA")
+    canvas = bokeh_bg.copy() if bokeh_bg.mode == "RGBA" else bokeh_bg.copy().convert("RGBA")
     pup_body, src_dx, src_lift = _build_cutout_puppet_positioned(
         art_rgb,
         alpha_fg,
@@ -4424,36 +4436,49 @@ def render_flipbook_video(
 
         # Keep crisp non-ghosted silhouette masks for cutout_puppets; smooth only for desk_cards / thumb_flip
         masks = raw_masks if (not input_video or flip_style == "cutout_puppets") else _smooth_video_masks(raw_masks)
-    cards_art: List[np.ndarray] = []
+    cpu_workers = min(6, max(2, os.cpu_count() or 4))
     n_art = max(1, len(cropped_frames))
-    for art_idx, (cr, mk, is_cln, finfo) in enumerate(zip(cropped_frames, masks, clean_flags, face_infos)):
+    cards_art: List[Optional[np.ndarray]] = [None] * len(cropped_frames)
+
+    def _stylize_one(art_idx: int) -> Tuple[int, np.ndarray]:
+        cr = cropped_frames[art_idx]
+        mk = masks[art_idx]
+        is_cln = clean_flags[art_idx]
+        finfo = face_infos[art_idx]
         src_for_art = cr
         face_sup: Optional[np.ndarray] = None
         if anonymize_face and not is_cln and finfo is not None:
             src_for_art, face_sup = _anonymize_face_oval(cr, finfo, mk)
-        cards_art.append(
-            _stylize_to_card_art(
-                src_for_art,
-                art_style,
-                mk,
-                BASE_PAPER_RGB,
-                is_clean_sheet=is_cln,
-                draw_silhouette_rim=(flip_style != "cutout_puppets"),
-                face_suppress_mask=face_sup,
-                face_info=finfo,
-            )
+        res_art = _stylize_to_card_art(
+            src_for_art,
+            art_style,
+            mk,
+            BASE_PAPER_RGB,
+            is_clean_sheet=is_cln,
+            draw_silhouette_rim=(flip_style != "cutout_puppets"),
+            face_suppress_mask=face_sup,
+            face_info=finfo,
         )
-        if ((art_idx + 1) % 5 == 0) or (art_idx + 1 == n_art):
-            pct_s = 57 + int(round(16 * ((art_idx + 1) / float(n_art))))
-            _write_flipbook_progress(
-                progress_json,
-                pct_s,
-                "styling_cards",
-                f"Painting Artwork ({art_style.replace('_', ' ').title()})",
-                f"Stylizing card {art_idx + 1}/{n_art}",
-                art_idx + 1,
-                n_art,
-            )
+        return art_idx, res_art
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as style_pool:
+        futures = [style_pool.submit(_stylize_one, i) for i in range(len(cropped_frames))]
+        done_art = 0
+        for fut in concurrent.futures.as_completed(futures):
+            art_idx, res_art = fut.result()
+            cards_art[art_idx] = res_art
+            done_art += 1
+            if (done_art % 5 == 0) or (done_art == n_art):
+                pct_s = 57 + int(round(16 * (done_art / float(n_art))))
+                _write_flipbook_progress(
+                    progress_json,
+                    pct_s,
+                    "styling_cards",
+                    f"Painting Artwork ({art_style.replace('_', ' ').title()})",
+                    f"Stylizing card {done_art}/{n_art}",
+                    done_art,
+                    n_art,
+                )
 
     font_num = _load_card_font(28)
     backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height, warm_wood=False), mode="RGB")
@@ -4481,11 +4506,16 @@ def render_flipbook_video(
     desk_with_brackets_rgb = desk_with_brackets.convert("RGB")
 
     bokeh_bg = _render_bokeh_shelf_backdrop(width, height) if flip_style == "cutout_puppets" else backdrop_pil
-    cards_alpha: List[np.ndarray] = (
-        [_extract_subject_alpha_for_cutout(cr, mk, is_cln) for cr, mk, is_cln in zip(cropped_frames, masks, clean_flags)]
-        if flip_style == "cutout_puppets"
-        else []
-    )
+    if flip_style == "cutout_puppets":
+        with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as alpha_pool:
+            cards_alpha = list(
+                alpha_pool.map(
+                    lambda item: _extract_subject_alpha_for_cutout(item[0], item[1], item[2]),
+                    zip(cropped_frames, masks, clean_flags),
+                )
+            )
+    else:
+        cards_alpha = []
     shot_layouts: List[Optional[Tuple[float, float, float]]] = (
         _compute_cutout_shot_layouts(
             cropped_frames,
@@ -4505,6 +4535,7 @@ def render_flipbook_video(
         if flip_style == "cutout_puppets"
         else bokeh_bg
     )
+    cutout_dance_bg_rgba = cutout_dance_bg.convert("RGBA") if flip_style == "cutout_puppets" else cutout_dance_bg
 
     if preview_only:
         n = len(cards_art)
@@ -4568,7 +4599,7 @@ def render_flipbook_video(
         encode_cmd = [
             ffmpeg_bin, "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(output_fps), "-i", "pipe:0",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             tmp_vid,
         ]
         proc = subprocess.Popen(encode_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -4638,33 +4669,37 @@ def render_flipbook_video(
         flip_frames = 0
         prev_end_f = 0
 
+        step_ranges: List[Tuple[int, int]] = []
         for step_idx in range(total_steps):
-            c_idx = step_idx % n_cards
-            if ((step_idx + 1) % 5 == 0) or (step_idx + 1 == total_steps):
-                pct_c = 78 + int(round(16 * ((step_idx + 1) / float(max(1, total_steps)))))
-                _write_flipbook_progress(
-                    progress_json,
-                    pct_c,
-                    "composing_frames",
-                    "Assembling Cutout Cards",
-                    f"Composing & encoding card {step_idx + 1}/{total_steps}",
-                    step_idx + 1,
-                    total_steps,
-                )
-            art = cover_card_rgb if (step_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
-            prev_art = cards_art[(c_idx - 1) % n_cards] if step_idx > 0 else None
-            nxt_art = cards_art[(c_idx + 1) % n_cards]
             end_f = max(prev_end_f + 1, int(round(((step_idx + 1) * target_flip_frames) / total_steps)))
-            step_count = end_f - prev_end_f
+            step_ranges.append((step_idx, end_f - prev_end_f))
+            flip_times.append(flip_frames / float(output_fps))
+            flip_frames += (end_f - prev_end_f)
             prev_end_f = end_f
 
-            flip_times.append(flip_frames / float(output_fps))
-            if flip_style == "thumb_flip":
+        if flip_style == "thumb_flip":
+            cur_f = 0
+            for step_idx, step_count in step_ranges:
+                c_idx = step_idx % n_cards
+                if ((step_idx + 1) % 5 == 0) or (step_idx + 1 == total_steps):
+                    pct_c = 78 + int(round(16 * ((step_idx + 1) / float(max(1, total_steps)))))
+                    _write_flipbook_progress(
+                        progress_json,
+                        pct_c,
+                        "composing_frames",
+                        "Assembling Cutout Cards",
+                        f"Composing & encoding card {step_idx + 1}/{total_steps}",
+                        step_idx + 1,
+                        total_steps,
+                    )
+                art = cover_card_rgb if (step_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
+                prev_art = cards_art[(c_idx - 1) % n_cards] if step_idx > 0 else None
+                nxt_art = cards_art[(c_idx + 1) % n_cards]
                 prog_now = step_idx / float(max(1, total_steps - 1))
-                cur_t_sec = intro_dur + (flip_frames / float(output_fps))
-                cur_lyric = _get_lyric_at_time(lyric_entries, cur_t_sec) or _get_lyric_at_time(lyric_entries, flip_frames / float(output_fps))
+                cur_t_sec = intro_dur + (cur_f / float(output_fps))
+                cur_lyric = _get_lyric_at_time(lyric_entries, cur_t_sec) or _get_lyric_at_time(lyric_entries, cur_f / float(output_fps))
                 for step_f in range(step_count):
-                    t_frame = intro_dur + (flip_frames / float(output_fps))
+                    t_frame = intro_dur + (cur_f / float(output_fps))
                     # Smooth multi-frame flip wave (`step_count >= 3`: hold crisp art cleanly on first ~40%, then sweep curling sheet smoothly over 3+ frames!)
                     if step_count >= 4:
                         hold_f = max(1, int(round(step_count * 0.42)))
@@ -4701,32 +4736,51 @@ def render_flipbook_video(
                         apply_handheld_motion=True,
                     )
                     proc.stdin.write(fr_out.tobytes())
-                    flip_frames += 1
-            elif flip_style == "cutout_puppets":
-                cut_fr = _compose_cutout_puppet_frame(
-                    cutout_dance_bg,
-                    art,
-                    cards_alpha[c_idx],
-                    c_idx,
-                    width,
-                    height,
-                    font_num,
-                    seed=400 + step_idx,
-                    uniform_canvas=bool(input_grid),
-                    shot_layout=shot_layouts[c_idx] if c_idx < len(shot_layouts) else None,
-                )
-                out_bytes = cut_fr.tobytes()
-                for _step_f in range(step_count):
-                    proc.stdin.write(out_bytes)
-                    flip_frames += 1
-            else:
-                card_fr = _compose_desk_card_frame(
-                    desk_with_brackets_rgb, art, c_idx, width, height, font_num, seed=200 + step_idx
-                )
-                out_bytes = card_fr.tobytes()
-                for _step_f in range(step_count):
-                    proc.stdin.write(out_bytes)
-                    flip_frames += 1
+                    cur_f += 1
+        else:
+            def _render_step_bytes(item: Tuple[int, int]) -> Tuple[int, bytes]:
+                s_idx, s_cnt = item
+                c_idx = s_idx % n_cards
+                art = cover_card_rgb if (s_idx == 0 and cover_hook_active and not include_intro) else cards_art[c_idx]
+                if flip_style == "cutout_puppets":
+                    fr_img = _compose_cutout_puppet_frame(
+                        cutout_dance_bg_rgba,
+                        art,
+                        cards_alpha[c_idx],
+                        c_idx,
+                        width,
+                        height,
+                        font_num,
+                        seed=400 + s_idx,
+                        uniform_canvas=bool(input_grid),
+                        shot_layout=shot_layouts[c_idx] if c_idx < len(shot_layouts) else None,
+                    )
+                else:
+                    fr_img = _compose_desk_card_frame(
+                        desk_with_brackets_rgb, art, c_idx, width, height, font_num, seed=200 + s_idx
+                    )
+                return s_cnt, fr_img.tobytes()
+
+            batch_sz = min(12, max(4, cpu_workers * 2))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as comp_pool:
+                for b0 in range(0, len(step_ranges), batch_sz):
+                    batch = step_ranges[b0 : b0 + batch_sz]
+                    rendered = list(comp_pool.map(_render_step_bytes, batch))
+                    for bi, (s_cnt, out_bytes) in enumerate(rendered):
+                        for _ in range(s_cnt):
+                            proc.stdin.write(out_bytes)
+                        s_idx = b0 + bi
+                        if ((s_idx + 1) % 5 == 0) or (s_idx + 1 == total_steps):
+                            pct_c = 78 + int(round(16 * ((s_idx + 1) / float(max(1, total_steps)))))
+                            _write_flipbook_progress(
+                                progress_json,
+                                pct_c,
+                                "composing_frames",
+                                "Assembling Cutout Cards",
+                                f"Composing & encoding card {s_idx + 1}/{total_steps}",
+                                s_idx + 1,
+                                total_steps,
+                            )
 
         if flip_style == "thumb_flip":
             end_t_sec = intro_dur + (flip_frames / float(output_fps))

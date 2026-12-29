@@ -73,13 +73,16 @@ def _prepare_chunk_jpeg_dir(
     chunk_end: int,
     chunk_dir: str,
 ) -> None:
-    """Stages sequential `00000.jpg ..` files for SAM 2 `init_state`."""
+    """Stages sequential `00000.jpg ..` files for SAM 2 `init_state` (hardlinks JPEGs when possible)."""
     for local_i, global_i in enumerate(range(chunk_start, chunk_end)):
         src = frame_paths[global_i]
         dst = os.path.join(chunk_dir, f"{local_i:05d}.jpg")
         ext = os.path.splitext(src)[1].lower()
         if ext in (".jpg", ".jpeg"):
-            shutil.copyfile(src, dst)
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copyfile(src, dst)
         else:
             Image.open(src).convert("RGB").save(dst, quality=95)
 
@@ -191,6 +194,21 @@ def _write_progress_json(
         pass
 
 
+def _prefer_fp16_autocast(device: str) -> bool:
+    """Uses FP16 only on Tensor-Core GPUs; Turing GTX 16xx runs native FP32 ~3.4x faster than FP16 autocast."""
+    if device != "cuda":
+        return False
+    try:
+        import torch
+        cap = torch.cuda.get_device_capability(0)
+        name = torch.cuda.get_device_name(0).upper()
+        if cap < (7, 0) or "GTX 16" in name or "GTX " in name:
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def _write_mask_png(mask_bool: np.ndarray, out_path: str) -> None:
     """Cleans tiny motion-blur pinholes from SAM 2 masks without closing large arm-loop cutouts, then writes PNG."""
     h, w = mask_bool.shape[:2]
@@ -202,7 +220,7 @@ def _write_mask_png(mask_bool: np.ndarray, out_path: str) -> None:
         for c_idx, cnt in enumerate(contours):
             if hierarchy[0][c_idx][3] != -1 and cv2.contourArea(cnt) < max_hole_area:
                 cv2.drawContours(u8, [cnt], -1, 255, thickness=-1)
-    cv2.imwrite(out_path, u8)
+    cv2.imwrite(out_path, u8, [cv2.IMWRITE_PNG_COMPRESSION, 1])
 
 
 def track_shots_with_sam2(
@@ -236,7 +254,9 @@ def track_shots_with_sam2(
 
     os.makedirs(out_masks_dir, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_fp16 = _prefer_fp16_autocast(device)
     if device == "cuda":
+        torch.backends.cudnn.benchmark = True
         torch.cuda.reset_peak_memory_stats()
 
     active_shots = [s for s in shots if not s.get("skip")]
@@ -293,7 +313,7 @@ def track_shots_with_sam2(
                 with torch.inference_mode():
                     ctx_im = (
                         torch.autocast("cuda", dtype=torch.float16)
-                        if device == "cuda"
+                        if use_fp16
                         else torch.inference_mode()
                     )
                     with ctx_im:
@@ -327,97 +347,119 @@ def track_shots_with_sam2(
                         shot_index=shots_tracked,
                         total_shots=total_active_shots,
                     )
-                    with torch.inference_mode():
-                        ctx = (
-                            torch.autocast("cuda", dtype=torch.float16)
-                            if device == "cuda"
-                            else torch.inference_mode()
-                        )
-                        with ctx:
-                            state = predictor.init_state(
-                                video_path=tmp_chunk_dir,
-                                offload_video_to_cpu=offload_to_cpu,
-                                offload_state_to_cpu=offload_to_cpu,
+                    state_offload_modes = [False, True] if device == "cuda" else [offload_to_cpu]
+                    chunk_masks_out: Optional[List[Tuple[int, np.ndarray]]] = None
+                    last_chunk_mask: Optional[np.ndarray] = None
+                    for attempt_state_offload in state_offload_modes:
+                        state = None
+                        try:
+                            with torch.inference_mode():
+                                ctx = (
+                                    torch.autocast("cuda", dtype=torch.float16)
+                                    if use_fp16
+                                    else torch.inference_mode()
+                                )
+                                with ctx:
+                                    state = predictor.init_state(
+                                        video_path=tmp_chunk_dir,
+                                        offload_video_to_cpu=offload_to_cpu,
+                                        offload_state_to_cpu=attempt_state_offload,
+                                    )
+                                    if c_idx == 0:
+                                        if init_whole_mask is not None and bool(init_whole_mask.any()):
+                                            predictor.add_new_mask(
+                                                inference_state=state,
+                                                frame_idx=0,
+                                                obj_id=1,
+                                                mask=init_whole_mask.astype(bool),
+                                            )
+                                        else:
+                                            predictor.add_new_points_or_box(
+                                                inference_state=state,
+                                                frame_idx=0,
+                                                obj_id=1,
+                                                points=pts_arr,
+                                                labels=lbl_arr,
+                                                box=box_arr,
+                                            )
+                                    elif carry_mask is not None and bool(carry_mask.any()):
+                                        predictor.add_new_mask(
+                                            inference_state=state,
+                                            frame_idx=0,
+                                            obj_id=1,
+                                            mask=carry_mask.astype(bool),
+                                        )
+                                    else:
+                                        # Fallback if boundary mask became completely empty
+                                        fb_pt = (
+                                            np.array([[last_centroid[0], last_centroid[1]]], dtype=np.float32)
+                                            if last_centroid is not None
+                                            else pts_arr
+                                        )
+                                        fb_lbl = (
+                                            np.array([1], dtype=np.int32) if last_centroid is not None else lbl_arr
+                                        )
+                                        predictor.add_new_points_or_box(
+                                            inference_state=state,
+                                            frame_idx=0,
+                                            obj_id=1,
+                                            points=fb_pt,
+                                            labels=fb_lbl,
+                                        )
+
+                                    chunk_masks_out = []
+                                    last_chunk_mask = None
+                                    for out_frame_idx, _obj_ids, out_mask_logits in predictor.propagate_in_video(state):
+                                        mask_bool = (out_mask_logits[0] > 0.0).squeeze().detach().cpu().numpy().astype(bool)
+                                        if mask_bool.shape != (height, width):
+                                            mask_bool = cv2.resize(
+                                                mask_bool.astype(np.uint8),
+                                                (width, height),
+                                                interpolation=cv2.INTER_NEAREST,
+                                            ).astype(bool)
+                                        last_chunk_mask = mask_bool
+                                        c_pt = _mask_centroid(mask_bool)
+                                        if c_pt is not None:
+                                            last_centroid = c_pt
+                                        if out_frame_idx >= emit_offset:
+                                            chunk_masks_out.append((c_start + out_frame_idx, mask_bool))
+                            break
+                        except torch.cuda.OutOfMemoryError:
+                            if state is not None:
+                                try:
+                                    predictor.reset_state(state)
+                                except Exception:
+                                    pass
+                                state = None
+                            gc.collect()
+                            torch.cuda.empty_cache()
+                            if attempt_state_offload:
+                                raise
+
+                    if chunk_masks_out:
+                        for global_idx, mask_bool in chunk_masks_out:
+                            _write_mask_png(
+                                mask_bool,
+                                os.path.join(out_masks_dir, f"{global_idx + 1:05d}.png"),
                             )
-                            if c_idx == 0:
-                                if init_whole_mask is not None and bool(init_whole_mask.any()):
-                                    predictor.add_new_mask(
-                                        inference_state=state,
-                                        frame_idx=0,
-                                        obj_id=1,
-                                        mask=init_whole_mask.astype(bool),
-                                    )
-                                else:
-                                    predictor.add_new_points_or_box(
-                                        inference_state=state,
-                                        frame_idx=0,
-                                        obj_id=1,
-                                        points=pts_arr,
-                                        labels=lbl_arr,
-                                        box=box_arr,
-                                    )
-                            elif carry_mask is not None and bool(carry_mask.any()):
-                                predictor.add_new_mask(
-                                    inference_state=state,
-                                    frame_idx=0,
-                                    obj_id=1,
-                                    mask=carry_mask.astype(bool),
+                            frames_tracked += 1
+                            if (frames_tracked % 3 == 0) or (frames_tracked == total_target_frames):
+                                pct_now = progress_start_pct + int(
+                                    round((progress_end_pct - progress_start_pct) * (frames_tracked / float(total_target_frames)))
                                 )
-                            else:
-                                # Fallback if boundary mask became completely empty
-                                fb_pt = (
-                                    np.array([[last_centroid[0], last_centroid[1]]], dtype=np.float32)
-                                    if last_centroid is not None
-                                    else pts_arr
-                                )
-                                fb_lbl = (
-                                    np.array([1], dtype=np.int32) if last_centroid is not None else lbl_arr
-                                )
-                                predictor.add_new_points_or_box(
-                                    inference_state=state,
-                                    frame_idx=0,
-                                    obj_id=1,
-                                    points=fb_pt,
-                                    labels=fb_lbl,
+                                _write_progress_json(
+                                    progress_json,
+                                    pct_now,
+                                    "sam2_tracking",
+                                    "SAM 2 GPU Tracking",
+                                    f"Shot {shots_tracked}/{total_active_shots} · Part {c_idx + 1}/{len(chunks)} · Frame {frames_tracked}/{total_target_frames}",
+                                    current_step=frames_tracked,
+                                    total_steps=total_target_frames,
+                                    shot_index=shots_tracked,
+                                    total_shots=total_active_shots,
                                 )
 
-                            last_chunk_mask: Optional[np.ndarray] = None
-                            for out_frame_idx, _obj_ids, out_mask_logits in predictor.propagate_in_video(state):
-                                mask_bool = (out_mask_logits[0] > 0.0).squeeze().detach().cpu().numpy().astype(bool)
-                                if mask_bool.shape != (height, width):
-                                    mask_bool = cv2.resize(
-                                        mask_bool.astype(np.uint8),
-                                        (width, height),
-                                        interpolation=cv2.INTER_NEAREST,
-                                    ).astype(bool)
-                                last_chunk_mask = mask_bool
-                                c_pt = _mask_centroid(mask_bool)
-                                if c_pt is not None:
-                                    last_centroid = c_pt
-                                if out_frame_idx >= emit_offset:
-                                    global_idx = c_start + out_frame_idx
-                                    _write_mask_png(
-                                        mask_bool,
-                                        os.path.join(out_masks_dir, f"{global_idx + 1:05d}.png"),
-                                    )
-                                    frames_tracked += 1
-                                    if (frames_tracked % 3 == 0) or (frames_tracked == total_target_frames):
-                                        pct_now = progress_start_pct + int(
-                                            round((progress_end_pct - progress_start_pct) * (frames_tracked / float(total_target_frames)))
-                                        )
-                                        _write_progress_json(
-                                            progress_json,
-                                            pct_now,
-                                            "sam2_tracking",
-                                            "SAM 2 GPU Tracking",
-                                            f"Shot {shots_tracked}/{total_active_shots} · Part {c_idx + 1}/{len(chunks)} · Frame {frames_tracked}/{total_target_frames}",
-                                            current_step=frames_tracked,
-                                            total_steps=total_target_frames,
-                                            shot_index=shots_tracked,
-                                            total_shots=total_active_shots,
-                                        )
-
-                            carry_mask = last_chunk_mask
+                    carry_mask = last_chunk_mask
                 finally:
                     if state is not None:
                         try:
@@ -442,6 +484,7 @@ def track_shots_with_sam2(
 
     return {
         "device": torch.cuda.get_device_name(0) if device == "cuda" else "cpu",
+        "precision": "fp16" if use_fp16 else "fp32",
         "checkpoint": checkpoint_path,
         "chunkFrames": chunk_frames,
         "offloadToCpu": offload_to_cpu,

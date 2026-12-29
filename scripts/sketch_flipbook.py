@@ -2152,9 +2152,16 @@ def _render_desk_backdrop(width: int, height: int, warm_wood: bool = False) -> n
 
 
 def _render_bokeh_shelf_backdrop(width: int, height: int) -> Image.Image:
-    """Renders real-camera 3D studio tabletop backdrop: matte indigo key-lit studio wall, corner bokeh plant,
-    receding matte white table surface, beveled front table corner & vertical pedestal front.
-    """
+    """Loads photorealistic DSLR studio tabletop + indigo backdrop + real potted plant asset (with procedural fallback)."""
+    stage_photo = os.path.join(os.path.dirname(HANDS_DIR), "backgrounds", "studio_cutout_stage.jpg")
+    if os.path.exists(stage_photo):
+        try:
+            with Image.open(stage_photo) as raw_im:
+                fitted = ImageOps.fit(raw_im.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+                return fitted.filter(ImageFilter.GaussianBlur(radius=0.85))
+        except Exception:
+            pass
+
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
     table_back_y = height * 0.705
     table_edge_y = height * 0.822
@@ -2236,13 +2243,14 @@ def _render_cutout_shelf_with_deck(
     total_h: int,
     uniform_canvas: bool,
     soften_for_dance: bool = False,
+    shot_layouts: Optional[List[Optional[Tuple[float, float, float]]]] = None,
 ) -> Image.Image:
     """Renders the thick 160-card-feel cutout cardstock base stack & crisp multi-pose fan (Image 3 style, no front hands)
     receding cleanly on the 3D white studio tabletop behind the active vertical holder.
     """
     n = len(cards_art)
     base_canvas = bokeh_bg.copy().convert("RGBA")
-    stand_top_y = int(round(total_h * 0.746))
+    stand_top_y = int(round(total_h * 0.734))
     tab_h = 68
     fixed_tab_w = int(round(total_w * 0.56))
     bx0 = (total_w - fixed_tab_w) // 2
@@ -2279,23 +2287,26 @@ def _render_cutout_shelf_with_deck(
     for step_f in range(fan_count - 1, 0, -1):
         c_i = int(round((step_f / float(max(1, fan_count - 1))) * (n - 1)))
         depth_t = step_f / float(max(1, fan_count - 1))
-        scale_f = (0.64 - 0.14 * depth_t) if soften_for_dance else (0.74 - 0.15 * depth_t)
+        depth_scale = 0.96 - 0.08 * depth_t
+        base_lay = shot_layouts[c_i] if (shot_layouts and c_i < len(shot_layouts)) else None
+        scaled_lay = (base_lay[0] * depth_scale, base_lay[1], base_lay[2]) if base_lay is not None else None
         pup_s, _, _ = _build_cutout_puppet_positioned(
             cards_art[c_i],
             cards_alpha[c_i],
             c_i,
-            target_w=int(total_w * 0.58 * scale_f),
-            target_h=int(total_h * 0.56 * scale_f),
+            target_w=int(total_w * 0.68 * (depth_scale if scaled_lay is None else 1.0)),
+            target_h=int(total_h * 0.70 * (depth_scale if scaled_lay is None else 1.0)),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
+            shot_layout=scaled_lay,
             include_stand_tab=False,
         )
         ang = math.sin(step_f * 1.18) * (7.5 * (0.35 + 0.65 * depth_t))
         rot_s = pup_s.rotate(ang, expand=True, resample=Image.Resampling.BICUBIC)
         dx = int(round(math.sin(step_f * 1.52) * (total_w * 0.105 * (0.30 + 0.70 * depth_t))))
-        dy = -int(round(step_f * 2.2))
+        dy = -int(round(step_f * 1.6))
         px_r = (total_w - rot_s.width) // 2 + dx
-        py_r = stand_top_y + 12 - rot_s.height + dy
+        py_r = stand_top_y + 16 - rot_s.height + dy
         if not soften_for_dance:
             r_sh = Image.new("RGBA", rot_s.size, (18, 20, 32, 85))
             r_sh.putalpha(rot_s.split()[-1].point(lambda p: int(p * 0.28)))
@@ -2836,7 +2847,7 @@ def _compose_cutout_puppet_frame(
 
     tab_h = 68
     fixed_tab_w = int(round(total_w * 0.56))
-    stand_top_y = int(round(total_h * 0.746))
+    stand_top_y = int(round(total_h * 0.734))
     stand_cx = total_w // 2
     max_dx = max(40, int(fixed_tab_w * 0.30))
     clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
@@ -4077,6 +4088,7 @@ def _stream_cutout_intro(
     total_h: int,
     fps: int,
     uniform_canvas: bool = True,
+    shot_layouts: Optional[List[Optional[Tuple[float, float, float]]]] = None,
 ) -> float:
     """Full studio cutout sequence (6.0s):
       1. (0.9s) Clumsy messy playing-card pile spread (all poses varied!)
@@ -4214,9 +4226,10 @@ def _stream_cutout_intro(
     )
 
     # Pre-Scene 4 (1.9s): 3D Studio Tabletop + Crisp Multi-Pose 160-Cutout Stack + Insertion Into 3D Slotted Holder
-    stand_top_y = int(round(total_h * 0.746))
+    stand_top_y = int(round(total_h * 0.734))
     tab_h = 68
     fixed_stand_w = int(round(total_w * 0.56))
+    clean_stage_rgba = bokeh_bg.copy().convert("RGBA")
     base_canvas = _render_cutout_shelf_with_deck(
         bokeh_bg,
         cards_art,
@@ -4226,13 +4239,15 @@ def _stream_cutout_intro(
         total_h,
         uniform_canvas=uniform_canvas,
         soften_for_dance=False,
+        shot_layouts=shot_layouts,
     ).convert("RGBA")
 
     hand_pil, tip_ax, tip_ay = _load_hand_sprite("hand_pinch_right.png", int(total_w * 0.62))
     front_indices = [min(n - 1, 2), min(n - 1, 1), 0]
     front_bodies = []
     for ci in front_indices:
-        pb, _, _ = _build_cutout_puppet_positioned(
+        lay_ci = shot_layouts[ci] if (shot_layouts and ci < len(shot_layouts)) else None
+        pb, dx_ci, lift_ci = _build_cutout_puppet_positioned(
             cards_art[ci],
             cards_alpha[ci],
             ci,
@@ -4240,23 +4255,33 @@ def _stream_cutout_intro(
             target_h=int(total_h * 0.70),
             font_num=font_num,
             uniform_canvas=uniform_canvas,
+            shot_layout=lay_ci,
             include_stand_tab=False,
         )
-        front_bodies.append((ci, pb))
+        front_bodies.append((ci, pb, dx_ci, lift_ci))
 
     placed_canvas = base_canvas.copy()
     frames_per_drop = max(9, int(round(0.62 * fps)))
     total_stand_f = 0
+    max_dx_st = max(40, int(fixed_stand_w * 0.30))
 
-    for step_k, (ci, f_pup) in enumerate(front_bodies):
-        dest_x = (total_w - f_pup.width) // 2 + (2 - step_k) * 8
-        dest_y = stand_top_y + 16 - f_pup.height
+    for step_k, (ci, f_pup, dx_ci, lift_ci) in enumerate(front_bodies):
+        clamped_dx = int(max(-max_dx_st, min(max_dx_st, dx_ci)))
+        dest_x = (total_w - f_pup.width) // 2 + clamped_dx + (2 - step_k) * 4
+        if f_pup.width <= total_w - 8:
+            dest_x = max(4, min(total_w - f_pup.width - 4, dest_x))
+        dest_y = stand_top_y + 16 - f_pup.height - max(0, lift_ci)
         grip_target_x = dest_x + int(f_pup.width * 0.62)
         grip_target_y = dest_y + int(f_pup.height * 0.66)
 
         for f in range(frames_per_drop):
             u = f / max(1.0, frames_per_drop - 1.0)
-            fr = placed_canvas.copy()
+            is_final_lift = (step_k == len(front_bodies) - 1) and (u >= 0.72)
+            if is_final_lift:
+                fade_u = (u - 0.72) / 0.28
+                fr = Image.blend(placed_canvas, clean_stage_rgba, float(np.clip(fade_u, 0.0, 1.0)))
+            else:
+                fr = placed_canvas.copy()
 
             if u < 0.72:
                 pu = u / 0.72
@@ -4294,13 +4319,13 @@ def _stream_cutout_intro(
             proc_stdin.write(fr.convert("RGB").tobytes())
             total_stand_f += 1
 
-        # Keep settled puppet nestled cleanly inside the Image-3 fan without towering behind next drop
-        settled_w = max(48, int(round(f_pup.width * 0.64)))
-        settled_h = max(64, int(round(f_pup.height * 0.64)))
-        faded_pup = f_pup.resize((settled_w, settled_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=2.2))
+        # Keep settled puppet at natural physical scale matching the multi-pose fan
+        settled_w = max(48, int(round(f_pup.width * 0.90)))
+        settled_h = max(64, int(round(f_pup.height * 0.90)))
+        faded_pup = f_pup.resize((settled_w, settled_h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(radius=2.0))
         faded_pup.putalpha(faded_pup.split()[-1].point(lambda p: int(p * 0.24)))
-        sx_s = (total_w - settled_w) // 2 + (2 - step_k) * 16
-        sy_s = stand_top_y + 10 - settled_h
+        sx_s = (total_w - settled_w) // 2 + (2 - step_k) * 14
+        sy_s = stand_top_y + 14 - settled_h
         placed_canvas.alpha_composite(faded_pup, dest=(sx_s, sy_s))
 
     return dur_1 + dur_2 + dur_3 + (total_stand_f / float(fps))
@@ -4747,13 +4772,7 @@ def render_flipbook_video(
         if flip_style == "cutout_puppets"
         else []
     )
-    cutout_dance_bg = (
-        _render_cutout_shelf_with_deck(
-            bokeh_bg, cards_art, cards_alpha, font_num, width, height, uniform_canvas=bool(input_grid), soften_for_dance=True
-        )
-        if flip_style == "cutout_puppets"
-        else bokeh_bg
-    )
+    cutout_dance_bg = bokeh_bg
     cutout_dance_bg_rgba = cutout_dance_bg.convert("RGBA") if flip_style == "cutout_puppets" else cutout_dance_bg
 
     if preview_only:
@@ -4858,6 +4877,7 @@ def render_flipbook_video(
                 total_h=height,
                 fps=output_fps,
                 uniform_canvas=bool(input_grid),
+                shot_layouts=shot_layouts,
             )
 
         elif include_intro and flip_style == "thumb_flip":

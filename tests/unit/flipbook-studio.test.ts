@@ -224,6 +224,79 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     const psJson = await psGet.json();
     expect(psJson.data.job.artStyle).toBe("paper_sketch_blank");
 
+    const oilWarmJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: mockUserId,
+        flipDir: "C:/tmp/fb-ow-test",
+        outputVideoPath: "C:/tmp/fb-ow-test/out.mp4",
+        outFilename: "out.mp4",
+        progressPath: "C:/tmp/fb-ow-test/progress.json",
+        serverBootId: getFlipbookServerBootId(),
+        titleInput: "Oil Warm Polish",
+        sourceType: "video",
+        gridCols: 3,
+        gridRows: 2,
+        startSec: 0,
+        endSec: 8,
+        flipFps: 9,
+        flipStyle: "cutout_puppets",
+        artStyle: "oil_paint_warm",
+        aspect: "9:16",
+        isolateSubject: true,
+        anonymizeFace: false,
+        includeIntro: true,
+        coverPhotoHook: true,
+        pageLyrics: "",
+        padShape: "wide_horizontal",
+        cropBottomPercent: 8,
+        audioMode: "song_and_flip",
+        isolationBackend: "legacy",
+      },
+    });
+    const oilGfpJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: mockUserId,
+        flipDir: "C:/tmp/fb-og-test",
+        outputVideoPath: "C:/tmp/fb-og-test/out.mp4",
+        outFilename: "out.mp4",
+        progressPath: "C:/tmp/fb-og-test/progress.json",
+        serverBootId: getFlipbookServerBootId(),
+        titleInput: "Oil GFPGAN Restore",
+        sourceType: "video",
+        gridCols: 3,
+        gridRows: 2,
+        startSec: 0,
+        endSec: 8,
+        flipFps: 9,
+        flipStyle: "cutout_puppets",
+        artStyle: "oil_paint_gfpgan",
+        aspect: "9:16",
+        isolateSubject: true,
+        anonymizeFace: false,
+        includeIntro: true,
+        coverPhotoHook: true,
+        pageLyrics: "",
+        padShape: "wide_horizontal",
+        cropBottomPercent: 8,
+        audioMode: "song_and_flip",
+        isolationBackend: "legacy",
+      },
+    });
+    const owGet = await flipbookGet(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${oilWarmJob.id}`),
+      { params: Promise.resolve({}) }
+    );
+    expect(owGet.status).toBe(200);
+    expect((await owGet.json()).data.job.artStyle).toBe("oil_paint_warm");
+    const ogGet = await flipbookGet(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${oilGfpJob.id}`),
+      { params: Promise.resolve({}) }
+    );
+    expect(ogGet.status).toBe(200);
+    expect((await ogGet.json()).data.job.artStyle).toBe("oil_paint_gfpgan");
+
     const otherJob = await enqueue({
       jobType: FLIPBOOK_JOB_TYPE,
       requestPayload: {
@@ -246,6 +319,8 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     const cancelJson = await cancelRes.json();
     expect(cancelJson.data.job.status).toBe("CANCELLED");
 
-    await prisma.generationJob.deleteMany({ where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id] } } });
+    await prisma.generationJob.deleteMany({
+      where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id, oilWarmJob.id, oilGfpJob.id] } },
+    });
   });
 });

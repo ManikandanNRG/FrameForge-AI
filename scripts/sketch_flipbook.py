@@ -51,6 +51,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SEG_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_segmenter.tflite")
 MULTICLASS_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_multiclass_256x256.tflite")
 SEGFORMER_ONNX_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "segformer_b2_clothes.onnx")
+GFPGAN_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "GFPGANv1.4.onnx")
 POSE_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "pose_landmarker_heavy.task")
 FACE_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "blaze_face_short_range.tflite")
 HANDS_DIR = os.path.join(SCRIPT_DIR, "assets", "hands")
@@ -3083,6 +3084,25 @@ def _render_bokeh_shelf_backdrop(width: int, height: int, studio_bg: str = "warm
     return img.convert("RGB")
 
 
+def _cutout_stand_geometry(total_w: int, total_h: int) -> Tuple[int, int, int]:
+    """Single source of truth keeping the cardstock holder squarely ON the studio tabletop above the front lip."""
+    tab_h = max(44, int(round(total_h * 0.044)))
+    stand_top_y = int(round(total_h * 0.712))
+    fixed_tab_w = int(round(total_w * 0.68))
+    return stand_top_y, tab_h, fixed_tab_w
+
+
+def _skirt_bottom_span_in_puppet(pup_rgba: Image.Image) -> Tuple[int, int]:
+    """Returns horizontal (left, right) alpha bounds of the puppet's bottom strip entering the holder slot."""
+    a_arr = np.asarray(pup_rgba.split()[-1])
+    ph, pw = a_arr.shape[:2]
+    y0 = max(0, ph - max(18, int(round(ph * 0.14))))
+    xs = np.where(a_arr[y0:, :] > 90)[1]
+    if len(xs) >= 4:
+        return int(xs.min()), int(xs.max())
+    return int(round(pw * 0.2)), int(round(pw * 0.8))
+
+
 def _render_cutout_shelf_with_deck(
     bokeh_bg: Image.Image,
     cards_art: List[np.ndarray],
@@ -3099,20 +3119,18 @@ def _render_cutout_shelf_with_deck(
     """
     n = len(cards_art)
     base_canvas = bokeh_bg.copy().convert("RGBA")
-    stand_top_y = int(round(total_h * 0.722))
-    tab_h = 68
-    fixed_tab_w = int(round(total_w * 0.56))
+    stand_top_y, tab_h, fixed_tab_w = _cutout_stand_geometry(total_w, total_h)
     bx0 = (total_w - fixed_tab_w) // 2
     bx1 = bx0 + fixed_tab_w
 
     # 1. Ground contact shadow & 42-layer thick stacked white cardstock deck receding into the tabletop
     deck_sh = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
     ImageDraw.Draw(deck_sh).rounded_rectangle(
-        (bx0 - 20, stand_top_y + 10, bx1 + 14, stand_top_y + tab_h + 24),
-        radius=12,
-        fill=(32, 34, 48, 85),
+        (bx0 - 16, stand_top_y + tab_h - 14, bx1 + 16, stand_top_y + tab_h + 10),
+        radius=10,
+        fill=(32, 30, 28, 72),
     )
-    deck_sh = deck_sh.filter(ImageFilter.GaussianBlur(radius=12))
+    deck_sh = deck_sh.filter(ImageFilter.GaussianBlur(radius=9))
     base_canvas.alpha_composite(deck_sh)
 
     bdr = ImageDraw.Draw(base_canvas)
@@ -3576,33 +3594,57 @@ def _build_cutout_puppet_rgba(
     return out
 
 
+def _make_cardstock_panel_rgba(w: int, h: int, top_rgb=(245, 243, 239), bot_rgb=(231, 228, 223), seed: int = 7) -> Image.Image:
+    """Generates subtle vertically shaded matte cotton cardstock with light grain so the holder looks physical."""
+    t = np.linspace(0.0, 1.0, max(1, h), dtype=np.float32)[:, None, None]
+    top_arr = np.array(top_rgb, dtype=np.float32)[None, None, :]
+    bot_arr = np.array(bot_rgb, dtype=np.float32)[None, None, :]
+    grad = top_arr * (1.0 - t) + bot_arr * t
+    xs = np.linspace(-1.0, 1.0, max(1, w), dtype=np.float32)[None, :, None]
+    sheen = (1.0 - (xs * xs) * 0.45) * 3.5
+    rng = np.random.default_rng(seed)
+    grain = rng.normal(0.0, 1.15, size=(h, w, 1)).astype(np.float32)
+    rgb = np.clip(grad + sheen + grain, 0, 255).astype(np.uint8)
+    alpha = np.full((h, w, 1), 255, dtype=np.uint8)
+    return Image.fromarray(np.concatenate([rgb, alpha], axis=2), mode="RGBA")
+
+
 def _draw_fixed_cutout_stand_back(
     canvas: Image.Image,
     total_w: int,
     stand_top_y: int,
     tab_w: int,
-    tab_h: int = 68,
+    tab_h: int = 56,
+    insert_span: Optional[Tuple[int, int]] = None,
 ) -> Tuple[int, int]:
-    """Draws the 3D top fold bevel, slot shadow recess, and table contact shadow behind the inserted dancer."""
+    """Draws the grounded tabletop contact shadow, subtle rear folded bevel, and tight insertion slot crease."""
     tx0 = (total_w - tab_w) // 2
     tx1 = tx0 + tab_w
     ty0 = stand_top_y
     ty1 = ty0 + tab_h
 
-    # Table contact shadow directly under the physical holder
-    sh = Image.new("RGBA", (total_w, ty1 + 36), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle((tx0 - 10, ty1 - 8, tx1 + 10, ty1 + 14), radius=8, fill=(24, 26, 40, 115))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=7))
+    # Tight grounded table contact shadow sitting squarely ON the tabletop (never spilling past shelf lip)
+    sh = Image.new("RGBA", (total_w, ty1 + 24), (0, 0, 0, 0))
+    sh_dr = ImageDraw.Draw(sh)
+    sh_dr.rounded_rectangle((tx0 - 12, ty1 - 10, tx1 + 12, ty1 + 9), radius=9, fill=(32, 28, 24, 72))
+    sh_dr.rounded_rectangle((tx0 - 2, ty1 - 4, tx1 + 2, ty1 + 5), radius=4, fill=(24, 20, 18, 86))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
     canvas.alpha_composite(sh)
 
     dr = ImageDraw.Draw(canvas)
-    # 3D top rim & dark paper-slot crease behind the puppet's bottom
+    rim_h = max(6, int(round(tab_h * 0.14)))
     dr.polygon(
-        [(tx0 + 8, ty0 - 7), (tx1 - 8, ty0 - 7), (tx1, ty0 + 2), (tx0, ty0 + 2)],
-        fill=(228, 227, 224, 255),
-        outline=(176, 174, 172, 240),
+        [(tx0 + 6, ty0 - rim_h), (tx1 - 6, ty0 - rim_h), (tx1, ty0 + 1), (tx0, ty0 + 1)],
+        fill=(228, 224, 218, 255),
+        outline=(192, 187, 180, 225),
     )
-    dr.line([(tx0 + 12, ty0 - 1), (tx1 - 12, ty0 - 1)], fill=(68, 70, 82, 220), width=4)
+    # Subtle full-width paper seam, deepened ONLY directly behind where the dancer cutout enters the slot
+    dr.line([(tx0 + 7, ty0 - 1), (tx1 - 7, ty0 - 1)], fill=(182, 177, 171, 165), width=2)
+    if insert_span is not None:
+        ix0 = max(tx0 + 8, insert_span[0] - 2)
+        ix1 = min(tx1 - 8, insert_span[1] + 2)
+        if ix1 > ix0 + 4:
+            dr.line([(ix0, ty0 - 1), (ix1, ty0 - 1)], fill=(72, 68, 66, 205), width=3)
     return tx0, tx1
 
 
@@ -3613,58 +3655,77 @@ def _draw_fixed_cutout_stand_tab(
     tab_w: int,
     card_idx: int,
     font_num: ImageFont.ImageFont,
-    tab_h: int = 68,
+    tab_h: int = 56,
+    insert_span: Optional[Tuple[int, int]] = None,
 ) -> Tuple[int, int]:
-    """Draws the 3D physical slotted white card holder front + center folded support block (Images 1 & 2 style)."""
+    """Draws the realistic textured cardstock holder front + low-profile folded front easel brace resting ON the table."""
     tx0 = (total_w - tab_w) // 2
     tx1 = tx0 + tab_w
     ty0 = stand_top_y
     ty1 = ty0 + tab_h
-    dr = ImageDraw.Draw(canvas)
 
-    # Front cardstock face overlapping cleanly over inserted dancer bottom
+    front_panel = _make_cardstock_panel_rgba(tab_w, tab_h, top_rgb=(246, 244, 240), bot_rgb=(229, 225, 220), seed=19)
+    mask_p = Image.new("L", (tab_w, tab_h), 0)
+    ImageDraw.Draw(mask_p).rounded_rectangle((0, 0, tab_w - 1, tab_h - 1), radius=3, fill=255)
+    front_panel.putalpha(mask_p)
+    canvas.alpha_composite(front_panel, dest=(tx0, ty0))
+
+    dr = ImageDraw.Draw(canvas)
     dr.rounded_rectangle(
         (tx0, ty0, tx1, ty1),
         radius=3,
-        fill=(244, 243, 240, 255),
-        outline=(176, 174, 172, 255),
-        width=2,
+        outline=(192, 187, 180, 235),
+        width=1,
     )
-    dr.line([(tx0 + 2, ty0 + 2), (tx1 - 2, ty0 + 2)], fill=(254, 253, 250, 255), width=2)
-    # Subtle side fold shadow lines + card number placed cleanly bottom-right (Image 1/2 placement)
+    dr.line([(tx0 + 2, ty0 + 1), (tx1 - 2, ty0 + 1)], fill=(254, 253, 250, 245), width=2)
+    # Soft ambient contact crease right along the inserted dancer's bottom edge (feathered horizontally & vertically)
+    if insert_span is not None:
+        ix0 = max(tx0 + 4, insert_span[0] - 4)
+        ix1 = min(tx1 - 4, insert_span[1] + 4)
+        if ix1 > ix0 + 12:
+            ao_w = ix1 - ix0
+            ao = Image.new("RGBA", (ao_w, 12), (0, 0, 0, 0))
+            ImageDraw.Draw(ao).rectangle((4, 0, ao_w - 5, 3), fill=(36, 32, 30, 56))
+            ao = ao.filter(ImageFilter.GaussianBlur(radius=3.0))
+            canvas.alpha_composite(ao, dest=(ix0, ty0))
+
     label = str(card_idx + 1)
     bbox = dr.textbbox((0, 0), label, font=font_num)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    dr.text((tx1 - tw - 22, ty1 - th - 16), label, fill=(38, 44, 68, 245), font=font_num)
+    dr.text((tx1 - tw - max(16, int(tab_w * 0.04)), ty1 - th - max(11, int(tab_h * 0.24))), label, fill=(48, 52, 68, 238), font=font_num)
 
-    # Center 3D folded white front easel brace / pedestal clip (clean matte paper, zero text)
-    clip_w = max(140, int(round(tab_w * 0.34)))
-    clip_h = max(36, int(round(tab_h * 0.64)))
+    # Low-profile folded white front easel brace seated squarely ON tabletop (never drops off shelf front lip)
+    clip_w = max(124, int(round(tab_w * 0.30)))
+    clip_h = max(26, int(round(tab_h * 0.56)))
     cx0 = (total_w - clip_w) // 2
     cx1 = cx0 + clip_w
-    cy0 = ty1 - clip_h + 10
-    cy1 = ty1 + 10
+    cy0 = ty1 - clip_h + 4
+    cy1 = ty1 + 4
 
-    clip_sh = Image.new("RGBA", (clip_w + 28, clip_h + 24), (0, 0, 0, 0))
-    ImageDraw.Draw(clip_sh).rounded_rectangle((10, 12, 18 + clip_w, 20 + clip_h), radius=4, fill=(22, 24, 36, 118))
-    clip_sh = clip_sh.filter(ImageFilter.GaussianBlur(radius=6))
-    canvas.alpha_composite(clip_sh, dest=(cx0 - 14, cy0 - 6))
+    clip_sh = Image.new("RGBA", (clip_w + 20, clip_h + 16), (0, 0, 0, 0))
+    ImageDraw.Draw(clip_sh).rounded_rectangle((7, 8, 13 + clip_w, 12 + clip_h), radius=4, fill=(28, 24, 22, 82))
+    clip_sh = clip_sh.filter(ImageFilter.GaussianBlur(radius=4))
+    canvas.alpha_composite(clip_sh, dest=(cx0 - 10, cy0 - 4))
 
-    # Top bevel of front folded brace + shaded vertical front face
+    brace_panel = _make_cardstock_panel_rgba(clip_w, max(8, cy1 - cy0), top_rgb=(238, 235, 230), bot_rgb=(220, 216, 210), seed=31)
+    b_mask = Image.new("L", brace_panel.size, 0)
+    ImageDraw.Draw(b_mask).rounded_rectangle((0, 0, clip_w - 1, brace_panel.height - 1), radius=3, fill=255)
+    brace_panel.putalpha(b_mask)
+
     dr.polygon(
-        [(cx0 + 4, cy0 - 5), (cx1 - 4, cy0 - 5), (cx1, cy0 + 2), (cx0, cy0 + 2)],
-        fill=(250, 249, 246, 255),
-        outline=(168, 166, 164, 245),
+        [(cx0 + 4, cy0 - 4), (cx1 - 4, cy0 - 4), (cx1, cy0 + 1), (cx0, cy0 + 1)],
+        fill=(248, 246, 242, 255),
+        outline=(188, 183, 176, 230),
     )
+    canvas.alpha_composite(brace_panel, dest=(cx0, cy0))
     dr.rounded_rectangle(
-        (cx0, cy0 + 1, cx1, cy1),
+        (cx0, cy0, cx1, cy1),
         radius=3,
-        fill=(226, 224, 222, 255),
-        outline=(158, 156, 156, 255),
-        width=2,
+        outline=(182, 177, 170, 235),
+        width=1,
     )
-    dr.line([(cx0 + 3, cy0 + 3), (cx1 - 3, cy0 + 3)], fill=(246, 245, 242, 255), width=2)
+    dr.line([(cx0 + 2, cy0 + 1), (cx1 - 2, cy0 + 1)], fill=(252, 251, 248, 240), width=1)
     return tx0, tx1
 
 
@@ -3680,7 +3741,7 @@ def _compose_cutout_puppet_frame(
     uniform_canvas: bool = True,
     shot_layout: Optional[Tuple[float, float, float]] = None,
 ) -> Image.Image:
-    """Places white-bordered die-cut puppet vertically inside a 3D slotted cardstock holder on a studio tabletop."""
+    """Places white-bordered die-cut puppet vertically inside a grounded 3D cardstock holder on the studio tabletop."""
     canvas = bokeh_bg.copy() if bokeh_bg.mode == "RGBA" else bokeh_bg.copy().convert("RGBA")
     pup_body, src_dx, src_lift = _build_cutout_puppet_positioned(
         art_rgb,
@@ -3694,48 +3755,67 @@ def _compose_cutout_puppet_frame(
         include_stand_tab=False,
     )
 
-    tab_h = 68
-    fixed_tab_w = int(round(total_w * 0.56))
-    stand_top_y = int(round(total_h * 0.722))
+    stand_top_y, tab_h, fixed_tab_w = _cutout_stand_geometry(total_w, total_h)
     stand_cx = total_w // 2
-    max_dx = max(40, int(fixed_tab_w * 0.30))
+    max_dx = max(40, int(fixed_tab_w * 0.24))
     clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
 
     px = stand_cx - (pup_body.width // 2) + clamped_dx
     px = max(4, min(total_w - pup_body.width - 4, px)) if pup_body.width <= total_w - 8 else (total_w - pup_body.width) // 2
-    # Tuck bottom edge 16px inside the physical holder slot so dancer visibly stands inside the 3D holder
-    py = stand_top_y + 16 - pup_body.height - max(0, src_lift)
 
-    _draw_fixed_cutout_stand_back(canvas, total_w, stand_top_y, fixed_tab_w, tab_h=tab_h)
+    # Ensure the dancer's bottom skirt NEVER pokes outside the left or right edge of the stand holder
+    sk_l, sk_r = _skirt_bottom_span_in_puppet(pup_body)
+    margin = max(14, int(round(total_w * 0.022)))
+    needed_w = (sk_r - sk_l) + margin * 2
+    eff_tab_w = min(total_w - 24, max(fixed_tab_w, needed_w))
+    tx0 = (total_w - eff_tab_w) // 2
+    tx1 = tx0 + eff_tab_w
+    if px + sk_l < tx0 + margin:
+        px += (tx0 + margin) - (px + sk_l)
+    if px + sk_r > tx1 - margin:
+        px -= (px + sk_r) - (tx1 - margin)
+    insert_span = (max(tx0 + 6, px + sk_l), min(tx1 - 6, px + sk_r))
 
-    # Slim cardstock support stem if dancer jumps upward clear of slot
+    py = stand_top_y + 14 - pup_body.height - max(0, src_lift)
+
+    _draw_fixed_cutout_stand_back(canvas, total_w, stand_top_y, eff_tab_w, tab_h=tab_h, insert_span=insert_span)
+
     body_bottom = py + pup_body.height
-    if body_bottom < stand_top_y + 14:
-        a_arr = np.asarray(pup_body.split()[-1])
-        bot_rows = a_arr[max(0, a_arr.shape[0] - max(12, int(a_arr.shape[0] * 0.10))) :, :] > 120
-        bx_pts = np.where(bot_rows)[1]
-        if len(bx_pts) > 4:
-            sx0 = px + int(np.percentile(bx_pts, 15))
-            sx1 = px + int(np.percentile(bx_pts, 85))
-            if sx1 - sx0 < 48:
-                mid_s = (sx0 + sx1) // 2
-                sx0, sx1 = mid_s - 24, mid_s + 24
-            sx0 = max((total_w - fixed_tab_w) // 2 + 14, sx0)
-            sx1 = min((total_w + fixed_tab_w) // 2 - 14, sx1)
-            if sx1 > sx0 + 16:
-                ImageDraw.Draw(canvas).rectangle(
-                    (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 16),
-                    fill=(248, 247, 244, 255),
-                )
+    if body_bottom < stand_top_y + 12:
+        sx0 = max(tx0 + 18, insert_span[0] + 6)
+        sx1 = min(tx1 - 18, insert_span[1] - 6)
+        if sx1 - sx0 < 44:
+            mid_s = (sx0 + sx1) // 2
+            sx0, sx1 = max(tx0 + 18, mid_s - 22), min(tx1 - 18, mid_s + 22)
+        if sx1 > sx0 + 12:
+            ImageDraw.Draw(canvas).rectangle(
+                (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 14),
+                fill=(246, 244, 240, 255),
+            )
 
+    # Cast soft back-wall drop shadow (padded before blur so skirt edges never clip) faded cleanly above stand_top_y
+    sh_pad = 24
     alpha_ch = pup_body.split()[-1]
-    sh = Image.new("RGBA", pup_body.size, (16, 18, 30, 125))
-    sh.putalpha(alpha_ch.point(lambda p: int(p * 0.42)))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=9))
+    sh_alpha = Image.new("L", (pup_body.width + sh_pad * 2, pup_body.height + sh_pad * 2), 0)
+    sh_alpha.paste(alpha_ch.point(lambda p: int(p * 0.34)), (sh_pad, sh_pad))
+    sh_alpha = sh_alpha.filter(ImageFilter.GaussianBlur(radius=9))
+    sh = Image.new("RGBA", sh_alpha.size, (18, 16, 22, 255))
+    sh.putalpha(sh_alpha)
+    sh_y = py + 10 - sh_pad
+    clip_rows = max(0, stand_top_y - sh_y)
+    if clip_rows > 0:
+        sh_crop = sh.crop((0, 0, sh.width, min(sh.height, clip_rows)))
+        fade_h = min(14, sh_crop.height)
+        if fade_h > 1:
+            sh_a = np.asarray(sh_crop.split()[-1], dtype=np.float32).copy()
+            sh_a[-fade_h:, :] *= np.linspace(1.0, 0.0, fade_h, dtype=np.float32)[:, None]
+            sh_crop.putalpha(Image.fromarray(np.clip(sh_a, 0, 255).astype(np.uint8), mode="L"))
+        canvas.alpha_composite(sh_crop, dest=(px + 9 - sh_pad, sh_y))
 
-    canvas.alpha_composite(sh, dest=(px + 10, py + 12))
     canvas.alpha_composite(pup_body, dest=(px, py))
-    _draw_fixed_cutout_stand_tab(canvas, total_w, stand_top_y, fixed_tab_w, card_idx, font_num, tab_h=tab_h)
+    _draw_fixed_cutout_stand_tab(
+        canvas, total_w, stand_top_y, eff_tab_w, card_idx, font_num, tab_h=tab_h, insert_span=insert_span
+    )
     return canvas.convert("RGB")
 
 
@@ -5074,10 +5154,8 @@ def _stream_cutout_intro(
         uniform_canvas=uniform_canvas,
     )
 
-    # Pre-Scene 4 (1.9s): 3D Studio Tabletop + Crisp Multi-Pose 160-Cutout Stack + Insertion Into 3D Slotted Holder
-    stand_top_y = int(round(total_h * 0.722))
-    tab_h = 68
-    fixed_stand_w = int(round(total_w * 0.56))
+    # Pre-Scene 4 (1.9s): 3D Studio Tabletop + Crisp Multi-Pose 160-Cutout Stack + Insertion Into Grounded Holder
+    stand_top_y, tab_h, fixed_stand_w = _cutout_stand_geometry(total_w, total_h)
     clean_stage_rgba = bokeh_bg.copy().convert("RGBA")
     base_canvas = _render_cutout_shelf_with_deck(
         bokeh_bg,
@@ -5169,15 +5247,22 @@ def _stream_cutout_intro(
                 tilt_deg = 0.0
                 sh_a = 85
 
-            _draw_fixed_cutout_stand_back(fr, total_w, stand_top_y, fixed_stand_w, tab_h=tab_h)
+            sk_l_st, sk_r_st = _skirt_bottom_span_in_puppet(f_pup)
+            ins_st = (
+                max((total_w - fixed_stand_w) // 2 + 6, cur_x + sk_l_st),
+                min((total_w + fixed_stand_w) // 2 - 6, cur_x + sk_r_st),
+            )
+            _draw_fixed_cutout_stand_back(fr, total_w, stand_top_y, fixed_stand_w, tab_h=tab_h, insert_span=ins_st)
 
             pup_frame = f_pup.rotate(tilt_deg, expand=False, resample=Image.Resampling.BICUBIC) if abs(tilt_deg) > 0.25 else f_pup
-            sh_p = Image.new("RGBA", pup_frame.size, (14, 16, 28, 125))
+            sh_p = Image.new("RGBA", pup_frame.size, (16, 16, 24, 118))
             sh_p.putalpha(pup_frame.split()[-1].point(lambda p: int(p * (sh_a / 255.0))))
             sh_p = sh_p.filter(ImageFilter.GaussianBlur(radius=7))
-            fr.alpha_composite(sh_p, dest=(cur_x + 8, cur_y + 10))
+            clip_rows_st = max(0, stand_top_y - (cur_y + 10))
+            if clip_rows_st > 0:
+                fr.alpha_composite(sh_p.crop((0, 0, sh_p.width, min(sh_p.height, clip_rows_st))), dest=(cur_x + 8, cur_y + 10))
             fr.alpha_composite(pup_frame, dest=(cur_x, cur_y))
-            _draw_fixed_cutout_stand_tab(fr, total_w, stand_top_y, fixed_stand_w, ci, font_num, tab_h=tab_h)
+            _draw_fixed_cutout_stand_tab(fr, total_w, stand_top_y, fixed_stand_w, ci, font_num, tab_h=tab_h, insert_span=ins_st)
 
             if hand_pil is not None:
                 if u < 0.76:
@@ -5245,6 +5330,150 @@ def _synth_flip_asmr_wav(wav_path: str, duration: float, flip_times: List[float]
         wf.writeframes(stereo.tobytes())
 
 
+def _score_frame_sharpness(rgb_arr: np.ndarray) -> float:
+    """Weighted sharpness favoring the upper-center head/face so busy costumes never disguise a blurred face."""
+    ch, cw = rgb_arr.shape[:2]
+    gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
+    body_roi = gray[int(ch * 0.12) : int(ch * 0.78), int(cw * 0.15) : int(cw * 0.85)]
+    head_roi = gray[int(ch * 0.08) : int(ch * 0.42), int(cw * 0.28) : int(cw * 0.72)]
+    body_var = float(cv2.Laplacian(body_roi, cv2.CV_64F).var()) if body_roi.size else 0.0
+    head_var = float(cv2.Laplacian(head_roi, cv2.CV_64F).var()) if head_roi.size else body_var
+    return 0.65 * head_var + 0.35 * body_var
+
+
+def _face_oval_mask_soft(
+    h: int,
+    w: int,
+    finfo: Optional[Tuple[Tuple[float, float], Tuple[float, float], float]],
+    scale_x: float = 1.24,
+    scale_y: float = 1.28,
+    blur_k: int = 19,
+) -> np.ndarray:
+    m = np.zeros((h, w), dtype=np.uint8)
+    if finfo is None:
+        return m.astype(np.float32)
+    (cx_n, cy_n), (rx_n, ry_n), ang = finfo
+    cv2.ellipse(
+        m,
+        (int(round(cx_n * w)), int(round(cy_n * h))),
+        (max(8, int(round(rx_n * w * scale_x))), max(10, int(round(ry_n * h * scale_y)))),
+        ang,
+        0,
+        360,
+        255,
+        -1,
+    )
+    k = max(5, blur_k | 1)
+    return cv2.GaussianBlur(m.astype(np.float32) / 255.0, (k, k), k * 0.25)
+
+
+def _warm_portrait_grade(rgb_arr: np.ndarray, sharp_amt: float = 0.45) -> np.ndarray:
+    bgr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+    sm = cv2.bilateralFilter(bgr, d=5, sigmaColor=24, sigmaSpace=24)
+    blur = cv2.GaussianBlur(sm, (0, 0), 1.4)
+    sharp = cv2.addWeighted(sm, 1.0 + sharp_amt, blur, -sharp_amt, 0)
+    lab = cv2.cvtColor(sharp, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab[:, :, 0] = np.clip(np.power(np.clip(lab[:, :, 0] / 255.0, 0.0, 1.0), 0.86) * 255.0 * 1.03 + 2.0, 0, 252)
+    lab[:, :, 1] = np.clip((lab[:, :, 1] - 128.0) * 1.12 + 128.0 + 1.8, 0, 255)
+    lab[:, :, 2] = np.clip((lab[:, :, 2] - 128.0) * 1.10 + 128.0 + 2.6, 0, 255)
+    return cv2.cvtColor(cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB)
+
+
+def _crop_face_square(
+    rgb_arr: np.ndarray,
+    finfo: Tuple[Tuple[float, float], Tuple[float, float], float],
+    pad_scale: float = 2.25,
+) -> Tuple[np.ndarray, Tuple[int, int, int, int, int, int, int, int, int]]:
+    h, w, _ = rgb_arr.shape
+    (cx_n, cy_n), (rx_n, ry_n), _ = finfo
+    cx, cy = int(round(cx_n * w)), int(round(cy_n * h))
+    side = int(max(96, round(max(rx_n * w, ry_n * h) * 2.0 * pad_scale)))
+    sx0 = max(0, min(w - side, cx - side // 2)) if side <= w else cx - side // 2
+    sy0 = max(0, min(h - side, cy - side // 2)) if side <= h else cy - side // 2
+    sq = np.full((side, side, 3), 128, dtype=np.uint8)
+    ix0, iy0, ix1, iy1 = max(0, sx0), max(0, sy0), min(w, sx0 + side), min(h, sy0 + side)
+    dx0, dy0 = ix0 - sx0, iy0 - sy0
+    sq[dy0 : dy0 + (iy1 - iy0), dx0 : dx0 + (ix1 - ix0)] = rgb_arr[iy0:iy1, ix0:ix1]
+    return sq, (sx0, sy0, side, ix0, iy0, ix1, iy1, dx0, dy0)
+
+
+def _paste_face_square(
+    base_rgb: np.ndarray,
+    patch_rgb: np.ndarray,
+    coords: Tuple[int, int, int, int, int, int, int, int, int],
+    face_alpha: np.ndarray,
+) -> np.ndarray:
+    sx0, sy0, side, ix0, iy0, ix1, iy1, dx0, dy0 = coords
+    out = base_rgb.astype(np.float32).copy()
+    p_res = cv2.resize(
+        patch_rgb,
+        (side, side),
+        interpolation=cv2.INTER_AREA if patch_rgb.shape[0] > side else cv2.INTER_CUBIC,
+    ).astype(np.float32)
+    full_p = out.copy()
+    full_p[iy0:iy1, ix0:ix1] = p_res[dy0 : dy0 + (iy1 - iy0), dx0 : dx0 + (ix1 - ix0)]
+    return np.clip(out * (1.0 - face_alpha[:, :, None]) + full_p * face_alpha[:, :, None], 0, 255).astype(np.uint8)
+
+
+def _create_gfpgan_session():
+    if not os.path.exists(GFPGAN_MODEL_PATH):
+        print(f"[sketch_flipbook] Warning: GFPGAN model missing at {GFPGAN_MODEL_PATH}; falling back to warm oil polish.")
+        return None
+    try:
+        import onnxruntime as ort  # type: ignore
+
+        return ort.InferenceSession(GFPGAN_MODEL_PATH, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        print(f"[sketch_flipbook] Warning: failed to load GFPGAN ONNX session ({exc}); falling back to warm oil polish.")
+        return None
+
+
+def _run_gfpgan_face(sess, sq_rgb: np.ndarray) -> np.ndarray:
+    in_rgb = cv2.resize(sq_rgb, (512, 512), interpolation=cv2.INTER_CUBIC)
+    inp = (in_rgb.astype(np.float32) / 255.0 - 0.5) / 0.5
+    out = sess.run(None, {sess.get_inputs()[0].name: np.transpose(inp, (2, 0, 1))[None, ...]})[0][0]
+    return np.clip((np.transpose(out, (1, 2, 0)) * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+
+
+def _enhance_oil_paint_face(
+    base_oil_rgb: np.ndarray,
+    orig_rgb: np.ndarray,
+    fg_mask: Optional[np.ndarray],
+    finfo: Optional[Tuple[Tuple[float, float], Tuple[float, float], float]],
+    art_style: str,
+    gfpgan_sess=None,
+) -> np.ndarray:
+    """Applies either Option 1 (Warm Oil Polish) or Option 2A (GFPGAN v1.4 Face Restore + Warm Glow) on top of oil_paint."""
+    if finfo is None:
+        return base_oil_rgb
+    h, w = orig_rgb.shape[:2]
+    if art_style == "oil_paint_gfpgan" and gfpgan_sess is not None:
+        sq, coords = _crop_face_square(orig_rgb, finfo, pad_scale=2.25)
+        gp = _warm_portrait_grade(_run_gfpgan_face(gfpgan_sess, sq), sharp_amt=0.22)
+        fa = _face_oval_mask_soft(h, w, finfo, scale_x=1.28, scale_y=1.32, blur_k=19)
+        return _paste_face_square(base_oil_rgb, gp, coords, fa)
+
+    warm_rgb = _warm_portrait_grade(orig_rgb, sharp_amt=0.55).astype(np.float32)
+    face_m = _face_oval_mask_soft(h, w, finfo, scale_x=1.22, scale_y=1.26, blur_k=17)
+    dog = _extract_cinema_sketch_dog_lines(
+        warm_rgb.astype(np.uint8),
+        fg_mask,
+        False,
+        None,
+        dog_thresh=5.4,
+        local_diff=9.8,
+        min_component_area=20,
+        face_box_mask=face_m,
+        small_face_mode=True,
+    )
+    warm_inked = warm_rgb * (1.0 - dog[:, :, None] * 0.22) + np.array([44.0, 30.0, 26.0], dtype=np.float32) * (dog[:, :, None] * 0.22)
+    out = base_oil_rgb.astype(np.float32) * (1.0 - face_m[:, :, None]) + warm_inked * face_m[:, :, None]
+    if fg_mask is not None:
+        fg_b = np.clip((fg_mask - 0.18) / 0.50, 0.0, 1.0)[:, :, None]
+        out = np.array(BASE_PAPER_RGB, dtype=np.float32) * (1.0 - fg_b) + out * fg_b
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def extract_cards_from_video(
     ffmpeg_bin: str,
     video_path: str,
@@ -5254,14 +5483,14 @@ def extract_cards_from_video(
     max_cards: int = 300,
     cleanup_dirs: Optional[List[str]] = None,
 ) -> Tuple[List[np.ndarray], Optional[str]]:
-    """Extracts sharpest bright hero frames per beat bin (skipping motion-blur & black frames) + WAV audio."""
+    """Extracts sharpest bright hero frames per beat bin (4x oversample, face-weighted blur rejection) + WAV audio."""
     tmp_dir = tempfile.mkdtemp(prefix="flipbook_src_")
     if cleanup_dirs is not None:
         cleanup_dirs.append(tmp_dir)
     span = max(2.0, end_sec - start_sec)
     target_n = min(max_cards, max(8, int(round(span * flip_fps))))
-    # Oversample 2x so each beat slot selects the sharpest non-blurred frame in its window
-    req_n = min(max_cards * 2, max(target_n + 6, target_n * 2))
+    # Oversample 4x (safely capped) so fast motion-blur spikes & smeared Card #1 frames are skipped cleanly
+    req_n = min(960, max_cards * 4, max(target_n + 12, target_n * 4))
     eff_fps = req_n / span
 
     subprocess.run(
@@ -5301,21 +5530,28 @@ def extract_cards_from_video(
     if len(pool) <= target_n:
         frames = pool[:max_cards]
     else:
-        # Select sharpest frame inside each beat bin using center-weighted Laplacian variance
+        scores = [_score_frame_sharpness(fr) for fr in pool]
+        med_sharp = float(np.median(scores)) if scores else 0.0
+        blur_floor = max(12.0, med_sharp * 0.45)
+        n_pool = len(pool)
         frames = []
+        used_idxs = set()
         for k in range(target_n):
-            b0 = int(math.floor(k * len(pool) / float(target_n)))
-            b1 = max(b0 + 1, int(math.floor((k + 1) * len(pool) / float(target_n))))
-            best_fr = pool[b0]
-            best_sharp = -1.0
-            for cand in pool[b0:b1]:
-                ch, cw = cand.shape[:2]
-                roi = cv2.cvtColor(cand[int(ch * 0.12) : int(ch * 0.78), int(cw * 0.15) : int(cw * 0.85)], cv2.COLOR_RGB2GRAY)
-                sc = float(cv2.Laplacian(roi, cv2.CV_64F).var())
-                if sc > best_sharp:
-                    best_sharp = sc
-                    best_fr = cand
-            frames.append(best_fr)
+            b0 = int(math.floor(k * n_pool / float(target_n)))
+            b1 = max(b0 + 1, int(math.floor((k + 1) * n_pool / float(target_n))))
+            best_i = max(range(b0, b1), key=lambda idx: scores[idx])
+            if scores[best_i] < blur_floor:
+                win_w = max(2, b1 - b0)
+                search_lo = b0 if k == 0 else max(0, b0 - win_w * 2)
+                search_hi = min(n_pool, b1 + win_w * (3 if k == 0 else 2))
+                cands = [idx for idx in range(search_lo, search_hi) if scores[idx] >= blur_floor]
+                if cands:
+                    unused = [idx for idx in cands if idx not in used_idxs]
+                    pick_pool = unused if unused else cands
+                    mid_i = (b0 + b1 - 1) * 0.5
+                    best_i = min(pick_pool, key=lambda idx: (abs(idx - mid_i), -scores[idx]))
+            used_idxs.add(best_i)
+            frames.append(pool[best_i])
 
     return frames, (audio_wav if has_audio else None)
 
@@ -5597,6 +5833,8 @@ def render_flipbook_video(
     else:
         cards_art = [None] * len(cropped_frames)
 
+        base_art_style = "oil_paint" if art_style in ("oil_paint_warm", "oil_paint_gfpgan") else art_style
+
         def _stylize_one(art_idx: int) -> Tuple[int, np.ndarray]:
             cr = cropped_frames[art_idx]
             mk = masks[art_idx]
@@ -5608,7 +5846,7 @@ def render_flipbook_video(
                 src_for_art, face_sup = _anonymize_face_oval(src_for_art, finfo, mk)
             res_art = _stylize_to_card_art(
                 src_for_art,
-                art_style,
+                base_art_style,
                 mk,
                 BASE_PAPER_RGB,
                 is_clean_sheet=is_cln,
@@ -5617,7 +5855,7 @@ def render_flipbook_video(
                 face_info=finfo,
             )
             if eff_face_style == "ghibli_painted" and not is_cln and finfo is not None:
-                res_art = _draw_ghibli_face_overlay(res_art, finfo, art_style=art_style)
+                res_art = _draw_ghibli_face_overlay(res_art, finfo, art_style=base_art_style)
             return art_idx, res_art
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as style_pool:
@@ -5636,6 +5874,37 @@ def render_flipbook_video(
                         f"Painting Artwork ({art_style.replace('_', ' ').title()})",
                         f"Stylizing card {done_art}/{n_art}",
                         done_art,
+                        n_art,
+                    )
+
+        # Optional face enhancement pass (Option 1 Warm Oil Polish / Option 2A GFPGAN v1.4) when real face is shown
+        if art_style in ("oil_paint_warm", "oil_paint_gfpgan") and not anonymize_any:
+            gfpgan_sess = _create_gfpgan_session() if art_style == "oil_paint_gfpgan" else None
+            label_f = "GFPGAN v1.4 Face Restore" if gfpgan_sess is not None else "Warm Oil Face Polish"
+            for fi_idx in range(len(cards_art)):
+                if not clean_flags[fi_idx] and cards_art[fi_idx] is not None:
+                    src_f = (
+                        _recolor_costume_frame(cropped_frames[fi_idx], masks[fi_idx], face_infos[fi_idx], costume_palette=costume_palette)
+                        if costume_palette != "original"
+                        else cropped_frames[fi_idx]
+                    )
+                    cards_art[fi_idx] = _enhance_oil_paint_face(
+                        cards_art[fi_idx],
+                        src_f,
+                        masks[fi_idx],
+                        face_infos[fi_idx],
+                        art_style=art_style,
+                        gfpgan_sess=gfpgan_sess,
+                    )
+                if ((fi_idx + 1) % 5 == 0) or (fi_idx + 1 == n_art):
+                    pct_f = 68 + int(round(6 * ((fi_idx + 1) / float(n_art))))
+                    _write_flipbook_progress(
+                        progress_json,
+                        pct_f,
+                        "enhancing_faces",
+                        label_f,
+                        f"Enhancing face {fi_idx + 1}/{n_art}",
+                        fi_idx + 1,
                         n_art,
                     )
 
@@ -6065,7 +6334,7 @@ def main() -> None:
     parser.add_argument("--end-sec", type=float, default=12.0)
     parser.add_argument("--flip-fps", type=float, default=5.0)
     parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets"], default="desk_cards")
-    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint", "paper_sketch_blank"], default="flat_comic")
+    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint", "oil_paint_warm", "oil_paint_gfpgan", "paper_sketch_blank"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--isolate-subject", choices=["0", "1"], default="1")
     parser.add_argument("--anonymize-face", choices=["0", "1"], default="0")

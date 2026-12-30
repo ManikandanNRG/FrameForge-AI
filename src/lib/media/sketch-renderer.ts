@@ -212,7 +212,14 @@ export async function renderProgressiveSketchVideo(
 
 export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
 export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
-export type FlipbookArtStyle = "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint" | "paper_sketch_blank";
+export type FlipbookArtStyle =
+  | "flat_comic"
+  | "pencil_ink"
+  | "color_pencil"
+  | "oil_paint"
+  | "oil_paint_warm"
+  | "oil_paint_gfpgan"
+  | "paper_sketch_blank";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 export type FlipbookIsolationBackend = "legacy" | "sam2";
 export type FlipbookStudioBg = "warm_spotlight" | "indigo_studio";

@@ -270,7 +270,13 @@ export default function SketchStudioPage() {
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
   const [flipStudioBg, setFlipStudioBg] = useState<"warm_spotlight" | "indigo_studio">("warm_spotlight");
   const [flipArtStyle, setFlipArtStyle] = useState<
-    "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint" | "paper_sketch_blank"
+    | "flat_comic"
+    | "pencil_ink"
+    | "color_pencil"
+    | "oil_paint"
+    | "oil_paint_warm"
+    | "oil_paint_gfpgan"
+    | "paper_sketch_blank"
   >("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipFaceStyle, setFlipFaceStyle] = useState<"drawn" | "ghibli_painted" | "minimal_clean">("drawn");
@@ -987,6 +993,10 @@ export default function SketchStudioPage() {
                 ? "Colored Pencil"
                 : flipArtStyle === "oil_paint"
                 ? "Oil Paint"
+                : flipArtStyle === "oil_paint_warm"
+                ? "Oil Paint (Warm Face Polish)"
+                : flipArtStyle === "oil_paint_gfpgan"
+                ? "Oil Paint + GFPGAN v1.4 Face Restore"
                 : flipArtStyle === "paper_sketch_blank"
                 ? "5-Color Paper Sketch (Blank Face)"
                 : "B&W Pencil Ink"
@@ -1717,6 +1727,10 @@ export default function SketchStudioPage() {
                             ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on PURE SOLID WHITE paper (#FFFFFF)"
                             : flipArtStyle === "oil_paint"
                             ? "luminous hand-painted oil-paint & brush illustration with rich costume colors, clean fine ink outlines on PURE SOLID WHITE paper (#FFFFFF)"
+                            : flipArtStyle === "oil_paint_warm"
+                            ? "luminous warm-toned hand-painted oil-paint portrait illustration with radiant natural skin tones, soft fine ink outlines on PURE SOLID WHITE paper (#FFFFFF)"
+                            : flipArtStyle === "oil_paint_gfpgan"
+                            ? "crisp high-detail luminous oil-paint portrait illustration with sharp restored facial features and rich costume colors on PURE SOLID WHITE paper (#FFFFFF)"
                             : flipArtStyle === "paper_sketch_blank"
                             ? "minimal 5-color hand-drawn alcohol-marker paper sketch with flat colors, solid black hair, clean blank peach face (no eyes/nose/mouth), uniform face/hand skin tone, and bold smooth black fineliner outlines on PURE SOLID WHITE paper (#FFFFFF)"
                             : "Chammak Challo viral flipbook style: bold crisp black ink outlines with vibrant flat cel-marker colors (no muddy film shadows, PURE SOLID WHITE #FFFFFF background)";
@@ -2069,6 +2083,8 @@ export default function SketchStudioPage() {
                               | "pencil_ink"
                               | "color_pencil"
                               | "oil_paint"
+                              | "oil_paint_warm"
+                              | "oil_paint_gfpgan"
                               | "paper_sketch_blank"
                           )
                         }
@@ -2076,6 +2092,8 @@ export default function SketchStudioPage() {
                       >
                         <option value="flat_comic">🎨 Bold Cartoon / Doodle</option>
                         <option value="oil_paint">🖌️ Oil Paint (Cinema Sketch)</option>
+                        <option value="oil_paint_warm">✨ Oil Paint — Warm Face Polish ($0)</option>
+                        <option value="oil_paint_gfpgan">💎 Oil Paint + GFPGAN v1.4 Face Restore ($0 Local)</option>
                         <option value="paper_sketch_blank">🗒️ 5-Color Paper Sketch (Blank Face)</option>
                         <option value="color_pencil">🖍️ Colored Pencil</option>
                         <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>

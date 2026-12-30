@@ -40,6 +40,8 @@ const VALID_ART_STYLES = new Set<FlipbookArtStyle>([
   "pencil_ink",
   "color_pencil",
   "oil_paint",
+  "oil_paint_warm",
+  "oil_paint_gfpgan",
   "paper_sketch_blank",
 ]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);

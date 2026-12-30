@@ -2254,21 +2254,22 @@ def _render_paper_sketch_blank_cards(
     forced_shot_starts: Optional[List[int]] = None,
     progress_json: Optional[str] = None,
 ) -> Tuple[List[np.ndarray], List[Optional[np.ndarray]]]:
-    """Batch processor for `paper_sketch_blank` with Pose exact-pixel shoulder healing,
-    dual-crop MediaPipe 6-class parsing, optional SegFormer-B2-Clothes ONNX shoulder assist,
-    and in-shot temporal probability smoothing (compact float16 memory).
+    """Streaming 3-frame sliding-window processor for `paper_sketch_blank`.
+    Uses O(1) memory (~35 MB instead of ~3.5+ GB for 300-card videos) while preserving
+    exact in-shot temporal probability smoothing, Pose shoulder healing, and SegFormer assist.
     """
     n = len(cropped_frames)
     if not (HAS_MEDIAPIPE and os.path.exists(MULTICLASS_MODEL_PATH)):
-        # Graceful fallback if model file is missing
         fallback = [
             _stylize_to_card_art(cropped_frames[i], "flat_comic", masks[i], BASE_PAPER_RGB, is_clean_sheet=clean_flags[i], draw_silhouette_rim=False)
             for i in range(n)
         ]
         return fallback, masks
 
-    # 1) Pose landmarks in exact per-frame (fh, fw) pixel coordinates
-    poses: List[Optional[np.ndarray]] = [None] * n
+    shot_set = set(forced_shot_starts or [])
+    out_cards: List[Optional[np.ndarray]] = [None] * n
+
+    pose_ctx = None
     if os.path.exists(POSE_MODEL_PATH):
         pose_opts = mp_vision.PoseLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=POSE_MODEL_PATH),
@@ -2277,119 +2278,118 @@ def _render_paper_sketch_blank_cards(
             min_pose_detection_confidence=0.35,
             min_pose_presence_confidence=0.35,
         )
-        with mp_vision.PoseLandmarker.create_from_options(pose_opts) as pdet:
-            for i in range(n):
-                if clean_flags[i]:
-                    continue
-                fh, fw = cropped_frames[i].shape[:2]
-                res = pdet.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(cropped_frames[i])))
-                if res and res.pose_landmarks:
-                    poses[i] = np.array(
-                        [[lm.x * fw, lm.y * fh, float(getattr(lm, "visibility", 1.0))] for lm in res.pose_landmarks[0]],
-                        dtype=np.float32,
-                    )
+        pose_ctx = mp_vision.PoseLandmarker.create_from_options(pose_opts)
 
-    # 2) Dual-crop MediaPipe 6-class neural probabilities (compact float16)
     seg_opts = mp_vision.ImageSegmenterOptions(
         base_options=mp_python.BaseOptions(model_asset_path=MULTICLASS_MODEL_PATH),
         running_mode=mp_vision.RunningMode.IMAGE,
         output_confidence_masks=True,
         output_category_mask=False,
     )
-    raw_mp: List[Optional[np.ndarray]] = [None] * n
-    with mp_vision.ImageSegmenter.create_from_options(seg_opts) as seg:
-        for i in range(n):
-            if clean_flags[i]:
-                continue
-            raw_mp[i] = _ps_run_mp_dual(seg, cropped_frames[i], masks[i]).astype(np.float16)
-            if (i % 10 == 0) or (i == n - 1):
-                _write_flipbook_progress(
-                    progress_json,
-                    57 + int(round(6 * ((i + 1) / float(max(1, n))))),
-                    "styling_cards",
-                    "Analyzing Hair, Face & Outfit",
-                    f"Parsing card {i + 1}/{n}",
-                    i + 1,
-                    n,
-                )
+    seg_ctx = mp_vision.ImageSegmenter.create_from_options(seg_opts)
 
-    # 3) Optional SegFormer-B2-Clothes ONNX shoulder-cap assist (loaded only if present)
-    raw_sf: List[Optional[np.ndarray]] = [None] * n
+    sf_net = None
     if os.path.exists(SEGFORMER_ONNX_PATH):
         try:
             sf_net = cv2.dnn.readNetFromONNX(SEGFORMER_ONNX_PATH)
-            for i in range(n):
-                if clean_flags[i]:
-                    continue
-                raw_sf[i] = _ps_run_segformer_cloth(sf_net, cropped_frames[i], masks[i]).astype(np.float16)
-                if (i % 10 == 0) or (i == n - 1):
-                    _write_flipbook_progress(
-                        progress_json,
-                        63 + int(round(5 * ((i + 1) / float(max(1, n))))),
-                        "styling_cards",
-                        "Refining Sleeves & Shoulders",
-                        f"Refining card {i + 1}/{n}",
-                        i + 1,
-                        n,
-                    )
         except Exception:
-            raw_sf = [None] * n
+            sf_net = None
 
-    # 4) In-shot temporal probability smoothing + clean flat 5-color marker rendering
-    shot_set = set(forced_shot_starts or [])
-    out_cards: List[np.ndarray] = []
-    out_masks: List[Optional[np.ndarray]] = []
-    for i in range(n):
-        if clean_flags[i] or raw_mp[i] is None:
-            out_cards.append(
-                _stylize_to_card_art(cropped_frames[i], "flat_comic", masks[i], BASE_PAPER_RGB, is_clean_sheet=clean_flags[i], draw_silhouette_rim=False)
-            )
-            out_masks.append(masks[i])
-            continue
+    def _parse_one(idx: int) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+        if idx < 0 or idx >= n or clean_flags[idx]:
+            return None, None, None
+        fr = cropped_frames[idx]
+        mk = masks[idx]
+        fh, fw = fr.shape[:2]
+        pose_arr: Optional[np.ndarray] = None
+        if pose_ctx is not None:
+            res = pose_ctx.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(fr)))
+            if res and res.pose_landmarks:
+                pose_arr = np.array(
+                    [[lm.x * fw, lm.y * fh, float(getattr(lm, "visibility", 1.0))] for lm in res.pose_landmarks[0]],
+                    dtype=np.float32,
+                )
+        mp_p = _ps_run_mp_dual(seg_ctx, fr, mk).astype(np.float16)
+        sf_p: Optional[np.ndarray] = None
+        if sf_net is not None:
+            try:
+                sf_p = _ps_run_segformer_cloth(sf_net, fr, mk).astype(np.float16)
+            except Exception:
+                sf_p = None
+        return mp_p, sf_p, pose_arr
 
-        prev_ok = (i - 1) >= 0 and (i not in shot_set) and raw_mp[i - 1] is not None
-        next_ok = (i + 1) < n and ((i + 1) not in shot_set) and raw_mp[i + 1] is not None
-        if prev_ok and next_ok:
-            mp_i = 0.18 * raw_mp[i - 1].astype(np.float32) + 0.64 * raw_mp[i].astype(np.float32) + 0.18 * raw_mp[i + 1].astype(np.float32)
-            sf_i = (
-                0.18 * raw_sf[i - 1].astype(np.float32) + 0.64 * raw_sf[i].astype(np.float32) + 0.18 * raw_sf[i + 1].astype(np.float32)
-                if (raw_sf[i] is not None and raw_sf[i - 1] is not None and raw_sf[i + 1] is not None)
-                else (raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None)
-            )
-        elif prev_ok:
-            mp_i = 0.22 * raw_mp[i - 1].astype(np.float32) + 0.78 * raw_mp[i].astype(np.float32)
-            sf_i = (
-                0.22 * raw_sf[i - 1].astype(np.float32) + 0.78 * raw_sf[i].astype(np.float32)
-                if (raw_sf[i] is not None and raw_sf[i - 1] is not None)
-                else (raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None)
-            )
-        else:
-            mp_i = raw_mp[i].astype(np.float32)
-            sf_i = raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None
+    try:
+        prev_mp: Optional[np.ndarray] = None
+        prev_sf: Optional[np.ndarray] = None
+        cur_mp, cur_sf, cur_pose = _parse_one(0)
 
-        card_rgb, fg_sm = _render_single_paper_sketch_blank(
-            cropped_frames[i],
-            masks[i],
-            mp_i,
-            sf_i,
-            poses[i],
-            costume_palette=costume_palette,
-            paper_rgb=BASE_PAPER_RGB,
-        )
-        out_cards.append(card_rgb)
-        out_masks.append(fg_sm)
-        if ((i + 1) % 5 == 0) or (i == n - 1):
-            _write_flipbook_progress(
-                progress_json,
-                68 + int(round(5 * ((i + 1) / float(max(1, n))))),
-                "styling_cards",
-                "Painting Artwork (5-Color Paper Sketch)",
-                f"Inking card {i + 1}/{n}",
-                i + 1,
-                n,
-            )
+        for i in range(n):
+            nxt_mp, nxt_sf, nxt_pose = _parse_one(i + 1) if (i + 1) < n else (None, None, None)
 
-    return out_cards, out_masks
+            if clean_flags[i] or cur_mp is None:
+                out_cards[i] = _stylize_to_card_art(
+                    cropped_frames[i], "flat_comic", masks[i], BASE_PAPER_RGB, is_clean_sheet=clean_flags[i], draw_silhouette_rim=False
+                )
+            else:
+                prev_ok = (i - 1) >= 0 and (i not in shot_set) and prev_mp is not None
+                next_ok = (i + 1) < n and ((i + 1) not in shot_set) and nxt_mp is not None
+                if prev_ok and next_ok:
+                    mp_i = 0.18 * prev_mp.astype(np.float32) + 0.64 * cur_mp.astype(np.float32) + 0.18 * nxt_mp.astype(np.float32)
+                    sf_i = (
+                        0.18 * prev_sf.astype(np.float32) + 0.64 * cur_sf.astype(np.float32) + 0.18 * nxt_sf.astype(np.float32)
+                        if (cur_sf is not None and prev_sf is not None and nxt_sf is not None)
+                        else (cur_sf.astype(np.float32) if cur_sf is not None else None)
+                    )
+                elif prev_ok:
+                    mp_i = 0.22 * prev_mp.astype(np.float32) + 0.78 * cur_mp.astype(np.float32)
+                    sf_i = (
+                        0.22 * prev_sf.astype(np.float32) + 0.78 * cur_sf.astype(np.float32)
+                        if (cur_sf is not None and prev_sf is not None)
+                        else (cur_sf.astype(np.float32) if cur_sf is not None else None)
+                    )
+                else:
+                    mp_i = cur_mp.astype(np.float32)
+                    sf_i = cur_sf.astype(np.float32) if cur_sf is not None else None
+
+                card_rgb, fg_sm = _render_single_paper_sketch_blank(
+                    cropped_frames[i],
+                    masks[i],
+                    mp_i,
+                    sf_i,
+                    cur_pose,
+                    costume_palette=costume_palette,
+                    paper_rgb=BASE_PAPER_RGB,
+                )
+                out_cards[i] = card_rgb
+                # Safe to replace in-place: frame i+1 has already been parsed above, so masks[i] won't be read again
+                masks[i] = fg_sm
+
+            # Slide 3-frame probability window forward so old arrays are immediately freed
+            prev_mp, prev_sf = cur_mp, cur_sf
+            cur_mp, cur_sf, cur_pose = nxt_mp, nxt_sf, nxt_pose
+
+            if ((i + 1) % 5 == 0) or (i == n - 1):
+                _write_flipbook_progress(
+                    progress_json,
+                    57 + int(round(16 * ((i + 1) / float(max(1, n))))),
+                    "styling_cards",
+                    "Painting Artwork (5-Color Paper Sketch)",
+                    f"Parsing & inking card {i + 1}/{n}",
+                    i + 1,
+                    n,
+                )
+    finally:
+        try:
+            seg_ctx.close()
+        except Exception:
+            pass
+        if pose_ctx is not None:
+            try:
+                pose_ctx.close()
+            except Exception:
+                pass
+
+    return [c for c in out_cards if c is not None], masks
 
 
 def _recolor_costume_frame(

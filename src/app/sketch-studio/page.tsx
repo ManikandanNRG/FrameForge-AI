@@ -269,7 +269,9 @@ export default function SketchStudioPage() {
   const [flipFps, setFlipFps] = useState<number>(5);
   const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
   const [flipStudioBg, setFlipStudioBg] = useState<"warm_spotlight" | "indigo_studio">("warm_spotlight");
-  const [flipArtStyle, setFlipArtStyle] = useState<"flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint">("flat_comic");
+  const [flipArtStyle, setFlipArtStyle] = useState<
+    "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint" | "paper_sketch_blank"
+  >("flat_comic");
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipFaceStyle, setFlipFaceStyle] = useState<"drawn" | "ghibli_painted" | "minimal_clean">("drawn");
   const [flipCostumePalette, setFlipCostumePalette] = useState<
@@ -985,6 +987,8 @@ export default function SketchStudioPage() {
                 ? "Colored Pencil"
                 : flipArtStyle === "oil_paint"
                 ? "Oil Paint"
+                : flipArtStyle === "paper_sketch_blank"
+                ? "5-Color Paper Sketch (Blank Face)"
                 : "B&W Pencil Ink"
             }`
           );
@@ -1713,6 +1717,8 @@ export default function SketchStudioPage() {
                             ? "hand-drawn colored-pencil sketch illustration with warm diagonal pencil strokes and crisp dark graphite outlines on PURE SOLID WHITE paper (#FFFFFF)"
                             : flipArtStyle === "oil_paint"
                             ? "luminous hand-painted oil-paint & brush illustration with rich costume colors, clean fine ink outlines on PURE SOLID WHITE paper (#FFFFFF)"
+                            : flipArtStyle === "paper_sketch_blank"
+                            ? "minimal 5-color hand-drawn alcohol-marker paper sketch with flat colors, solid black hair, clean blank peach face (no eyes/nose/mouth), uniform face/hand skin tone, and bold smooth black fineliner outlines on PURE SOLID WHITE paper (#FFFFFF)"
                             : "Chammak Challo viral flipbook style: bold crisp black ink outlines with vibrant flat cel-marker colors (no muddy film shadows, PURE SOLID WHITE #FFFFFF background)";
                         const fallbackPrompt = [
                           poseGridAnalysis
@@ -2057,12 +2063,20 @@ export default function SketchStudioPage() {
                       <select
                         value={flipArtStyle}
                         onChange={(e) =>
-                          setFlipArtStyle(e.target.value as "flat_comic" | "pencil_ink" | "color_pencil" | "oil_paint")
+                          setFlipArtStyle(
+                            e.target.value as
+                              | "flat_comic"
+                              | "pencil_ink"
+                              | "color_pencil"
+                              | "oil_paint"
+                              | "paper_sketch_blank"
+                          )
                         }
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
                         <option value="flat_comic">🎨 Bold Cartoon / Doodle</option>
                         <option value="oil_paint">🖌️ Oil Paint (Cinema Sketch)</option>
+                        <option value="paper_sketch_blank">🗒️ 5-Color Paper Sketch (Blank Face)</option>
                         <option value="color_pencil">🖍️ Colored Pencil</option>
                         <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
                       </select>
@@ -2134,17 +2148,20 @@ export default function SketchStudioPage() {
                         </label>
                         <select
                           value={flipFaceStyle}
+                          disabled={flipArtStyle === "paper_sketch_blank"}
                           onChange={(e) =>
                             setFlipFaceStyle(e.target.value as "drawn" | "ghibli_painted" | "minimal_clean")
                           }
-                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-800"
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-800 disabled:opacity-60"
                         >
                           <option value="drawn">✏️ Drawn Video Face (Default)</option>
                           <option value="ghibli_painted">🎨 Ghibli / Painted Character (No Likeness)</option>
                           <option value="minimal_clean">🛡️ Smooth Painted Silhouette (No Face)</option>
                         </select>
                         <span className="block text-[9px] text-slate-500 mt-1">
-                          Keeps dance &amp; hair while painting a stylized non-claimable character face.
+                          {flipArtStyle === "paper_sketch_blank"
+                            ? "Locked to clean flat blank face matching neck & arms (5-Color Paper Sketch)."
+                            : "Keeps dance & hair while painting a stylized non-claimable character face."}
                         </span>
                       </div>
                       <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2">

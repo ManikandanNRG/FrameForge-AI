@@ -185,6 +185,45 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     const listJson = await listRes.json();
     expect(listJson.data.activeJob?.id).toBe(ownJob.id);
 
+    const paperSketchJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: mockUserId,
+        flipDir: "C:/tmp/fb-ps-test",
+        outputVideoPath: "C:/tmp/fb-ps-test/out.mp4",
+        outFilename: "out.mp4",
+        progressPath: "C:/tmp/fb-ps-test/progress.json",
+        serverBootId: getFlipbookServerBootId(),
+        titleInput: "Paper Sketch Blank Face",
+        sourceType: "video",
+        gridCols: 3,
+        gridRows: 2,
+        startSec: 0,
+        endSec: 8,
+        flipFps: 9,
+        flipStyle: "cutout_puppets",
+        artStyle: "paper_sketch_blank",
+        aspect: "9:16",
+        isolateSubject: true,
+        anonymizeFace: true,
+        includeIntro: true,
+        coverPhotoHook: false,
+        pageLyrics: "",
+        padShape: "wide_horizontal",
+        cropBottomPercent: 8,
+        audioMode: "song_and_flip",
+        costumePalette: "emerald_gold",
+        isolationBackend: "legacy",
+      },
+    });
+    const psGet = await flipbookGet(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${paperSketchJob.id}`),
+      { params: Promise.resolve({}) }
+    );
+    expect(psGet.status).toBe(200);
+    const psJson = await psGet.json();
+    expect(psJson.data.job.artStyle).toBe("paper_sketch_blank");
+
     const otherJob = await enqueue({
       jobType: FLIPBOOK_JOB_TYPE,
       requestPayload: {
@@ -207,6 +246,6 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     const cancelJson = await cancelRes.json();
     expect(cancelJson.data.job.status).toBe("CANCELLED");
 
-    await prisma.generationJob.deleteMany({ where: { id: { in: [ownJob.id, otherJob.id] } } });
+    await prisma.generationJob.deleteMany({ where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id] } } });
   });
 });

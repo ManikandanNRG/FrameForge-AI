@@ -49,6 +49,8 @@ ASPECT_DIMS = {
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SEG_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_segmenter.tflite")
+MULTICLASS_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "selfie_multiclass_256x256.tflite")
+SEGFORMER_ONNX_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "segformer_b2_clothes.onnx")
 POSE_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "pose_landmarker_heavy.task")
 FACE_MODEL_PATH = os.path.join(SCRIPT_DIR, "assets", "models", "blaze_face_short_range.tflite")
 HANDS_DIR = os.path.join(SCRIPT_DIR, "assets", "hands")
@@ -1909,6 +1911,484 @@ COSTUME_PALETTES: Dict[str, Dict] = {
     "warm_saffron": {"hue": 15.0, "accent_hue": 170.0, "tint_s": 118.0, "sat_mult": 1.15},
     "peacock_teal": {"hue": 89.0, "accent_hue": 10.0, "tint_s": 110.0, "sat_mult": 1.12},
 }
+
+# Minimal 2-tone flat alcohol-marker saree/outfit pairs for `paper_sketch_blank` (hi_rgb, lo_rgb)
+PAPER_SKETCH_PALETTES: Dict[str, Tuple[Tuple[float, float, float], Tuple[float, float, float]]] = {
+    "emerald_gold": ((26.0, 174.0, 86.0), (15.0, 132.0, 63.0)),
+    "crimson_rose": ((214.0, 48.0, 68.0), (156.0, 26.0, 44.0)),
+    "royal_violet": ((126.0, 62.0, 198.0), (84.0, 34.0, 146.0)),
+    "warm_saffron": ((238.0, 128.0, 28.0), (190.0, 84.0, 16.0)),
+    "peacock_teal": ((20.0, 164.0, 168.0), (12.0, 118.0, 126.0)),
+}
+
+_SF_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_SF_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+
+def _ps_run_mp_box(segmenter, rgb_arr: np.ndarray, sx0: int, sy0: int, side: int) -> Tuple[np.ndarray, np.ndarray]:
+    h, w, _ = rgb_arr.shape
+    sq_rgb = np.full((side, side, 3), 128, dtype=np.uint8)
+    ix0, iy0 = max(0, sx0), max(0, sy0)
+    ix1, iy1 = min(w, sx0 + side), min(h, sy0 + side)
+    dx0, dy0 = ix0 - sx0, iy0 - sy0
+    dx1, dy1 = dx0 + (ix1 - ix0), dy0 + (iy1 - iy0)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return np.zeros((h, w, 6), dtype=np.float32), np.zeros((h, w), dtype=np.float32)
+    sq_rgb[dy0:dy1, dx0:dx1] = rgb_arr[iy0:iy1, ix0:ix1]
+    sq_in = cv2.resize(sq_rgb, (256, 256), interpolation=cv2.INTER_AREA if side > 256 else cv2.INTER_CUBIC)
+    res = segmenter.segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(sq_in)))
+    probs_sq = np.stack([m.numpy_view().squeeze() for m in res.confidence_masks], axis=-1).astype(np.float32)
+    probs_side = cv2.resize(probs_sq, (side, side), interpolation=cv2.INTER_CUBIC)
+    out_p = np.zeros((h, w, 6), dtype=np.float32)
+    out_w = np.zeros((h, w), dtype=np.float32)
+    out_p[iy0:iy1, ix0:ix1] = np.clip(probs_side[dy0:dy1, dx0:dx1], 0.0, 1.0)
+    w_box = np.ones((iy1 - iy0, ix1 - ix0), dtype=np.float32)
+    pad_f = max(8, int(min(w_box.shape) * 0.12))
+    if sy0 + side < h:
+        w_box[-pad_f:, :] *= np.linspace(1.0, 0.0, pad_f, dtype=np.float32)[:, None]
+    out_w[iy0:iy1, ix0:ix1] = w_box
+    return out_p, out_w
+
+
+def _ps_run_mp_dual(segmenter, rgb_arr: np.ndarray, fg_mask: Optional[np.ndarray]) -> np.ndarray:
+    h, w, _ = rgb_arr.shape
+    mask = fg_mask if fg_mask is not None else np.ones((h, w), dtype=np.float32)
+    ys, xs = np.where(mask > 0.30)
+    if len(xs) < 20:
+        side = max(h, w)
+        p, _ = _ps_run_mp_box(segmenter, rgb_arr, (w - side) // 2, (h - side) // 2, side)
+        return p
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    bw, bh = max(1, x1 - x0 + 1), max(1, y1 - y0 + 1)
+    s1 = int(max(64, round(max(bw, bh) * 1.16)))
+    p1, w1 = _ps_run_mp_box(segmenter, rgb_arr, int(round((x0 + x1) * 0.5 - s1 * 0.5)), int(round((y0 + y1) * 0.5 - s1 * 0.5)), s1)
+    uh = int(round(bh * 0.56))
+    ys_u, xs_u = np.where(mask[y0:min(h, y0 + uh), :] > 0.30)
+    if len(xs_u) >= 20:
+        ux0, ux1 = int(xs_u.min()), int(xs_u.max())
+        s2 = int(max(64, round(max(max(1, ux1 - ux0 + 1), max(1, uh)) * 1.18)))
+        p2, w2 = _ps_run_mp_box(segmenter, rgb_arr, int(round((ux0 + ux1) * 0.5 - s2 * 0.5)), int(round((y0 + min(h, y0 + uh)) * 0.5 - s2 * 0.5)), s2)
+        w2b = w2 * 1.5
+        d = np.maximum(1e-4, w1 + w2b)
+        fused = (p1 * w1[:, :, None] + p2 * w2b[:, :, None]) / d[:, :, None]
+        fused[(w1 + w2) < 1e-3, 0] = 1.0
+        return fused
+    return p1
+
+
+def _ps_run_segformer_cloth(net, rgb_arr: np.ndarray, fg_mask: Optional[np.ndarray]) -> np.ndarray:
+    """Returns float32 clothes probability map (H, W) from SegFormer-B2-Clothes ONNX (classes 4,5,6,7,8,17)."""
+    h, w, _ = rgb_arr.shape
+    mask = fg_mask if fg_mask is not None else np.ones((h, w), dtype=np.float32)
+    ys, xs = np.where(mask > 0.30)
+    if len(xs) >= 20:
+        x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+        bw, bh = max(1, x1 - x0 + 1), max(1, y1 - y0 + 1)
+        side = int(max(128, round(max(bw, bh) * 1.14)))
+        sx0 = int(round((x0 + x1) * 0.5 - side * 0.5))
+        sy0 = int(round((y0 + y1) * 0.5 - side * 0.5))
+    else:
+        side = max(h, w)
+        sx0, sy0 = (w - side) // 2, (h - side) // 2
+
+    sq = np.full((side, side, 3), 128, dtype=np.uint8)
+    ix0, iy0 = max(0, sx0), max(0, sy0)
+    ix1, iy1 = min(w, sx0 + side), min(h, sy0 + side)
+    dx0, dy0 = ix0 - sx0, iy0 - sy0
+    dx1, dy1 = dx0 + (ix1 - ix0), dy0 + (iy1 - iy0)
+    sq[dy0:dy1, dx0:dx1] = rgb_arr[iy0:iy1, ix0:ix1]
+
+    in_rgb = cv2.resize(sq, (512, 512), interpolation=cv2.INTER_AREA if side > 512 else cv2.INTER_CUBIC)
+    inp = (in_rgb.astype(np.float32) / 255.0 - _SF_MEAN) / _SF_STD
+    net.setInput(np.transpose(inp, (2, 0, 1))[None, ...])
+    logits = net.forward()[0]
+    logits = logits - logits.max(axis=0, keepdims=True)
+    ex = np.exp(logits)
+    probs = ex / np.maximum(1e-8, ex.sum(axis=0, keepdims=True))
+    cloth_hw = probs[4] + probs[5] + probs[6] + probs[7] + probs[8] + probs[17]
+    cloth_side = cv2.resize(cloth_hw, (side, side), interpolation=cv2.INTER_CUBIC)
+    out = np.zeros((h, w), dtype=np.float32)
+    out[iy0:iy1, ix0:ix1] = np.clip(cloth_side[dy0:dy1, dx0:dx1], 0.0, 1.0)
+    return out
+
+
+def _ps_fill_holes(mask: np.ndarray, max_area: int = 1200) -> np.ndarray:
+    inv = (~mask).astype(np.uint8)
+    n, lbl, stats, _ = cv2.connectedComponentsWithStats(inv)
+    out = mask.copy()
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        if x == 0 or y == 0 or x + bw >= inv.shape[1] or y + bh >= inv.shape[0]:
+            continue
+        if area <= max_area:
+            out[lbl == i] = True
+    return out
+
+
+def _ps_smooth_contour(cnt: np.ndarray, eps_ratio: float = 0.0036) -> np.ndarray:
+    peri = cv2.arcLength(cnt, True)
+    return cv2.approxPolyDP(cnt, max(1.0, eps_ratio * peri), True)
+
+
+def _ps_resolve_cloth_pair(rgb_arr: np.ndarray, clo_m: np.ndarray, costume_palette: str) -> Tuple[np.ndarray, np.ndarray]:
+    if costume_palette in PAPER_SKETCH_PALETTES:
+        hi, lo = PAPER_SKETCH_PALETTES[costume_palette]
+        return np.array(hi, dtype=np.float32), np.array(lo, dtype=np.float32)
+    # "original": derive clean vibrant 2-tone marker pair from source clothing's dominant hue
+    if int(clo_m.sum()) >= 120:
+        hsv = cv2.cvtColor(cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2HSV).astype(np.float32)
+        sat_ok = clo_m & (hsv[:, :, 1] >= 40.0) & (hsv[:, :, 2] >= 35.0)
+        if int(sat_ok.sum()) >= 80:
+            hist_h = np.bincount(np.clip(hsv[:, :, 0][sat_ok].astype(np.int32), 0, 179), minlength=180)
+            dom_h = float(np.argmax(hist_h))
+            dom_s = float(np.clip(np.percentile(hsv[:, :, 1][sat_ok], 70), 145.0, 225.0))
+        else:
+            dom_h, dom_s = 108.0, 175.0
+        hi_hsv = np.uint8([[[int(round(dom_h)), int(round(dom_s)), 198]]])
+        lo_hsv = np.uint8([[[int(round(dom_h)), int(round(min(240.0, dom_s * 1.06))), 142]]])
+        hi_rgb = cv2.cvtColor(cv2.cvtColor(hi_hsv, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB)[0, 0].astype(np.float32)
+        lo_rgb = cv2.cvtColor(cv2.cvtColor(lo_hsv, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB)[0, 0].astype(np.float32)
+        return hi_rgb, lo_rgb
+    hi, lo = PAPER_SKETCH_PALETTES["emerald_gold"]
+    return np.array(hi, dtype=np.float32), np.array(lo, dtype=np.float32)
+
+
+def _render_single_paper_sketch_blank(
+    rgb_arr: np.ndarray,
+    fg_mask: Optional[np.ndarray],
+    mp_probs: np.ndarray,
+    sf_cloth: Optional[np.ndarray],
+    pose_pts: Optional[np.ndarray],
+    costume_palette: str = "original",
+    paper_rgb: Tuple[int, int, int] = BASE_PAPER_RGB,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Minimal 5-color hand-drawn alcohol-marker paper sketch with blank face (zero likeness),
+    identical flat cream-peach skin across face/neck/arms/hands, solid ink-black hair,
+    Pose-healed shoulders, spotless arms, real neural jawline, and 2x supersampled black fineliner ink.
+    """
+    h, w, _ = rgb_arr.shape
+    base_fg = fg_mask.astype(np.float32) if fg_mask is not None else np.ones((h, w), dtype=np.float32)
+    fg_sm = cv2.GaussianBlur(base_fg, (11, 11), 2.5)
+    fg_bin = fg_sm > 0.42
+
+    p_hair = cv2.GaussianBlur(mp_probs[:, :, 1], (9, 9), 2.0)
+    p_bskin = cv2.GaussianBlur(mp_probs[:, :, 2], (9, 9), 2.0)
+    p_face = cv2.GaussianBlur(mp_probs[:, :, 3], (9, 9), 2.0)
+    p_cloth = cv2.GaussianBlur(mp_probs[:, :, 4], (9, 9), 2.0)
+    sf_c = cv2.GaussianBlur(sf_cloth, (9, 9), 2.0) if sf_cloth is not None else None
+
+    cls_map = np.where(fg_bin, np.argmax(np.stack([p_hair, p_bskin, p_face, p_cloth], axis=-1), axis=-1) + 1, 0).astype(np.uint8)
+
+    for cid in (4, 3, 2, 1):
+        m = (cls_map == cid).astype(np.uint8)
+        n, cl, st, _ = cv2.connectedComponentsWithStats(m)
+        for lid in range(1, n):
+            if int(st[lid, cv2.CC_STAT_AREA]) < 220:
+                comp = (cl == lid)
+                ring = (cv2.dilate(comp.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & (~comp) & fg_bin & (cls_map != 0)
+                vals = cls_map[ring]
+                if len(vals) > 0:
+                    cls_map[comp] = int(np.bincount(vals).argmax())
+
+    hair_m = (cls_map == 1)
+    face_m = (cls_map == 3)
+
+    # Exact-pixel Pose shoulder cap healing + optional SegFormer upper-shoulder union
+    if pose_pts is not None:
+        sh_l, sh_r, el_l, el_r = pose_pts[11], pose_pts[12], pose_pts[13], pose_pts[14]
+        sh_dist = float(np.hypot(sh_l[0] - sh_r[0], sh_l[1] - sh_r[1]))
+        cap_r = max(22, int(round(sh_dist * 0.31)))
+        for sh, el in ((sh_l, el_l), (sh_r, el_r)):
+            if sh[2] < 0.35 or el[2] < 0.25:
+                continue
+            sx, sy, ex, ey = sh[0], sh[1], el[0], el[1]
+            mx, my = sx + (ex - sx) * 0.34, sy + (ey - sy) * 0.34
+            zone = np.zeros((h, w), dtype=np.uint8)
+            cv2.circle(zone, (int(round(sx)), int(round(sy - cap_r * 0.26))), cap_r, 255, -1)
+            cv2.line(zone, (int(round(sx)), int(round(sy - cap_r * 0.16))), (int(round(mx)), int(round(my))), 255, thickness=max(26, int(round(cap_r * 2.0))))
+            zone_b = (zone > 0) & fg_bin & (~hair_m) & (~face_m)
+
+            if sf_c is not None:
+                cls_map[(sf_c > 0.30) & zone_b & (cls_map == 2)] = 4
+
+            cloth_z = ((cls_map == 4) & zone_b).astype(np.uint8)
+            if float(cloth_z.sum()) >= max(140.0, float(zone_b.sum()) * 0.22):
+                ys_z, xs_z = np.where(cloth_z > 0)
+                hull = cv2.convexHull(np.stack([xs_z, ys_z], axis=1).astype(np.int32))
+                hm = np.zeros((h, w), dtype=np.uint8)
+                cv2.fillConvexPoly(hm, hull, 255)
+                cls_map[(hm > 0) & zone_b & (cls_map == 2)] = 4
+
+    # Fill enclosed hip/skirt holes (prevents saree zari trim from showing as peach holes)
+    ys_fg = np.where(fg_bin)[0]
+    if len(ys_fg) > 0:
+        fg_y0, fg_y1 = int(ys_fg.min()), int(ys_fg.max())
+        fg_h = max(1, fg_y1 - fg_y0)
+        f_ys = np.where(cls_map == 3)[0]
+        face_bot = int(f_ys.max()) if len(f_ys) > 0 else (fg_y0 + int(fg_h * 0.25))
+        hip_y = max(face_bot + int(fg_h * 0.14), fg_y0 + int(fg_h * 0.38))
+        bg_side = cv2.dilate((~fg_bin).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+        bg_side[max(0, h - 14):, :] = False
+        bs = (cls_map == 2).astype(np.uint8)
+        nb, lb, sb, _ = cv2.connectedComponentsWithStats(bs)
+        for bid in range(1, nb):
+            bx, by, bbw, bbh, barea = sb[bid]
+            if by < hip_y:
+                continue
+            comp = (lb == bid)
+            ring = (cv2.dilate(comp.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0) & (~comp)
+            tc = float((cls_map[ring] == 4).sum())
+            tb = float((bg_side & ring).sum())
+            if tc > 0 and barea < int(fg_h * fg_h * 0.055) and (tc / max(1.0, tc + tb)) > 0.78:
+                cls_map[comp] = 4
+
+    hair_f = _ps_fill_holes((cls_map == 1) & fg_bin, 600) & fg_bin
+    face_f = _ps_fill_holes((cls_map == 3) & fg_bin & (~hair_f), 600) & fg_bin & (~hair_f)
+    clo_f = _ps_fill_holes((cls_map == 4) & fg_bin & (~hair_f) & (~face_f), 2800) & fg_bin & (~hair_f) & (~face_f)
+    out = np.zeros_like(cls_map)
+    out[fg_bin] = 2
+    out[clo_f] = 4
+    out[face_f] = 3
+    out[hair_f] = 1
+
+    # Remove disconnected clothes blobs on bare arms/elbows/wrists (< 12% of main garment area)
+    clo_u8 = (out == 4).astype(np.uint8)
+    nc, lc, sc, _ = cv2.connectedComponentsWithStats(clo_u8)
+    if nc > 1:
+        mc = 1 + int(np.argmax(sc[1:, cv2.CC_STAT_AREA]))
+        ma = float(sc[mc, cv2.CC_STAT_AREA])
+        for cid in range(1, nc):
+            if cid != mc and float(sc[cid, cv2.CC_STAT_AREA]) < ma * 0.12:
+                out[lc == cid] = 2
+
+    hair_m = (cv2.GaussianBlur((out == 1).astype(np.float32), (9, 9), 2.0) > 0.5) & fg_bin
+    face_m = (out == 3) & fg_bin & (~hair_m)
+    clo_m = (cv2.GaussianBlur((out == 4).astype(np.float32), (11, 11), 2.4) > 0.5) & fg_bin & (~hair_m) & (~face_m)
+    skin_m = fg_bin & (~hair_m) & (~clo_m)
+    body_skin_m = skin_m & (~face_m)
+
+    col_paper = np.array(paper_rgb, dtype=np.float32)
+    col_hair = np.array([22.0, 18.0, 24.0], dtype=np.float32)
+    col_skin = np.array([244.0, 207.0, 175.0], dtype=np.float32)
+    col_cloth_hi, col_cloth_lo = _ps_resolve_cloth_pair(rgb_arr, clo_m, costume_palette)
+
+    bgr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+    bgr_sm = cv2.bilateralFilter(cv2.edgePreservingFilter(bgr, flags=1, sigma_s=40, sigma_r=0.25), 9, 45, 45)
+    lab_s = cv2.cvtColor(bgr_sm, cv2.COLOR_BGR2LAB).astype(np.float32)[:, :, 0]
+    clo_l = lab_s[clo_m]
+    if len(clo_l) > 200:
+        l_split = float(np.percentile(clo_l, 42))
+        cloth_hi_sm = cv2.GaussianBlur((clo_m & (lab_s >= l_split)).astype(np.float32), (13, 13), 3.0)
+        w_hi = np.clip((cloth_hi_sm - 0.35) / 0.30, 0.0, 1.0)
+        cloth_rgb = col_cloth_lo[None, None, :] * (1.0 - w_hi[:, :, None]) + col_cloth_hi[None, None, :] * w_hi[:, :, None]
+    else:
+        cloth_rgb = np.full((h, w, 3), col_cloth_hi, dtype=np.float32)
+
+    wh = cv2.GaussianBlur(hair_m.astype(np.float32), (5, 5), 1.0)
+    ws = cv2.GaussianBlur(skin_m.astype(np.float32), (5, 5), 1.0)
+    wc = cv2.GaussianBlur(clo_m.astype(np.float32), (5, 5), 1.0)
+    wsum = np.maximum(1e-4, wh + ws + wc)
+    fg_soft = np.clip((fg_sm - 0.25) / 0.40, 0.0, 1.0)
+    flat_rgb = col_hair * (wh / wsum)[:, :, None] + col_skin * (ws / wsum)[:, :, None] + cloth_rgb * (wc / wsum)[:, :, None]
+    canvas = col_paper * (1.0 - fg_soft[:, :, None]) + flat_rgb * fg_soft[:, :, None]
+
+    ss = 2
+    ink_ss = np.zeros((h * ss, w * ss), dtype=np.uint8)
+    pen_outer = max(3, int(round(w * 0.0038 * ss)))
+    pen_inner = max(3, int(round(w * 0.0029 * ss)))
+
+    def _draw(mask_bool, thickness, eps_r=0.0038, min_peri=32.0, ext=False):
+        mode = cv2.RETR_EXTERNAL if ext else cv2.RETR_LIST
+        cnts, _ = cv2.findContours(mask_bool.astype(np.uint8) * 255, mode, cv2.CHAIN_APPROX_NONE)
+        if ext and cnts:
+            cnts = [max(cnts, key=cv2.contourArea)]
+        scaled = [(_ps_smooth_contour(c, eps_r) * ss).astype(np.int32) for c in cnts if cv2.arcLength(c, True) >= min_peri]
+        if scaled:
+            cv2.polylines(ink_ss, scaled, True, 255, thickness=thickness, lineType=cv2.LINE_AA)
+
+    _draw(fg_sm > 0.44, pen_outer, eps_r=0.0030, min_peri=40.0, ext=True)
+    _draw(hair_m, pen_inner, eps_r=0.0036, min_peri=32.0)
+    _draw(skin_m, pen_inner, eps_r=0.0036, min_peri=32.0)
+
+    if face_m.any() and body_skin_m.any():
+        nf, lf, sf_st, _ = cv2.connectedComponentsWithStats(face_m.astype(np.uint8))
+        if nf > 1:
+            best_f = 1 + int(np.argmax(sf_st[1:, cv2.CC_STAT_AREA]))
+            f_main = (lf == best_f).astype(np.uint8)
+            b_dil = cv2.dilate(body_skin_m.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
+            fy_top, fy_h = int(sf_st[best_f, cv2.CC_STAT_TOP]), int(sf_st[best_f, cv2.CC_STAT_HEIGHT])
+            ys_j, xs_j = np.where((f_main > 0) & b_dil & (np.arange(h)[:, None] >= fy_top + int(fy_h * 0.45)))
+            if len(xs_j) >= 12:
+                ux = np.unique(xs_j).astype(np.float32)
+                uy = np.array([float(ys_j[xs_j == int(x)].max()) for x in ux], dtype=np.float32)
+                if len(ux) >= 8:
+                    xm, xs_s = float(ux.mean()), max(1.0, float(ux.std()))
+                    coef = np.polyfit((ux - xm) / xs_s, uy, deg=2)
+                    xs_p = np.linspace(float(ux.min()), float(ux.max()), 36)
+                    ys_p = np.polyval(coef, (xs_p - xm) / xs_s)
+                    cv2.polylines(ink_ss, [np.stack([xs_p * ss, ys_p * ss], axis=1).astype(np.int32).reshape(-1, 1, 2)], False, 255, thickness=pen_inner, lineType=cv2.LINE_AA)
+
+    gray_c = cv2.cvtColor(bgr_sm, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    raw_fold = ((cv2.GaussianBlur(gray_c, (15, 15), 3.4) - cv2.GaussianBlur(gray_c, (3, 3), 1.0)) > 6.2) & (cv2.erode(clo_m.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0)
+    nf2, lf2, sf2, _ = cv2.connectedComponentsWithStats(raw_fold.astype(np.uint8))
+    folds = np.zeros((h, w), dtype=np.uint8)
+    for fid in range(1, nf2):
+        if max(int(sf2[fid, cv2.CC_STAT_WIDTH]), int(sf2[fid, cv2.CC_STAT_HEIGHT])) >= 48 and int(sf2[fid, cv2.CC_STAT_AREA]) >= 80:
+            folds[lf2 == fid] = 255
+    folds_ss = cv2.resize(folds, (w * ss, h * ss), interpolation=cv2.INTER_LINEAR)
+    _, folds_ss = cv2.threshold(cv2.GaussianBlur(folds_ss, (3, 3), 0.7), 105, 255, cv2.THRESH_BINARY)
+    folds_ss = cv2.dilate(folds_ss, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(2, pen_inner - 1), max(2, pen_inner - 1))))
+    ink_ss = np.maximum(ink_ss, folds_ss)
+
+    ink_alpha = cv2.resize(ink_ss, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    out_rgb = canvas * (1.0 - ink_alpha[:, :, None] * 0.94) + np.array([22.0, 18.0, 24.0], dtype=np.float32) * (ink_alpha[:, :, None] * 0.94)
+    return np.clip(out_rgb, 0, 255).astype(np.uint8), fg_sm
+
+
+def _render_paper_sketch_blank_cards(
+    cropped_frames: List[np.ndarray],
+    masks: List[Optional[np.ndarray]],
+    clean_flags: List[bool],
+    costume_palette: str = "original",
+    forced_shot_starts: Optional[List[int]] = None,
+    progress_json: Optional[str] = None,
+) -> Tuple[List[np.ndarray], List[Optional[np.ndarray]]]:
+    """Batch processor for `paper_sketch_blank` with Pose exact-pixel shoulder healing,
+    dual-crop MediaPipe 6-class parsing, optional SegFormer-B2-Clothes ONNX shoulder assist,
+    and in-shot temporal probability smoothing (compact float16 memory).
+    """
+    n = len(cropped_frames)
+    if not (HAS_MEDIAPIPE and os.path.exists(MULTICLASS_MODEL_PATH)):
+        # Graceful fallback if model file is missing
+        fallback = [
+            _stylize_to_card_art(cropped_frames[i], "flat_comic", masks[i], BASE_PAPER_RGB, is_clean_sheet=clean_flags[i], draw_silhouette_rim=False)
+            for i in range(n)
+        ]
+        return fallback, masks
+
+    # 1) Pose landmarks in exact per-frame (fh, fw) pixel coordinates
+    poses: List[Optional[np.ndarray]] = [None] * n
+    if os.path.exists(POSE_MODEL_PATH):
+        pose_opts = mp_vision.PoseLandmarkerOptions(
+            base_options=mp_python.BaseOptions(model_asset_path=POSE_MODEL_PATH),
+            running_mode=mp_vision.RunningMode.IMAGE,
+            num_poses=1,
+            min_pose_detection_confidence=0.35,
+            min_pose_presence_confidence=0.35,
+        )
+        with mp_vision.PoseLandmarker.create_from_options(pose_opts) as pdet:
+            for i in range(n):
+                if clean_flags[i]:
+                    continue
+                fh, fw = cropped_frames[i].shape[:2]
+                res = pdet.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(cropped_frames[i])))
+                if res and res.pose_landmarks:
+                    poses[i] = np.array(
+                        [[lm.x * fw, lm.y * fh, float(getattr(lm, "visibility", 1.0))] for lm in res.pose_landmarks[0]],
+                        dtype=np.float32,
+                    )
+
+    # 2) Dual-crop MediaPipe 6-class neural probabilities (compact float16)
+    seg_opts = mp_vision.ImageSegmenterOptions(
+        base_options=mp_python.BaseOptions(model_asset_path=MULTICLASS_MODEL_PATH),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        output_confidence_masks=True,
+        output_category_mask=False,
+    )
+    raw_mp: List[Optional[np.ndarray]] = [None] * n
+    with mp_vision.ImageSegmenter.create_from_options(seg_opts) as seg:
+        for i in range(n):
+            if clean_flags[i]:
+                continue
+            raw_mp[i] = _ps_run_mp_dual(seg, cropped_frames[i], masks[i]).astype(np.float16)
+            if (i % 10 == 0) or (i == n - 1):
+                _write_flipbook_progress(
+                    progress_json,
+                    57 + int(round(6 * ((i + 1) / float(max(1, n))))),
+                    "styling_cards",
+                    "Analyzing Hair, Face & Outfit",
+                    f"Parsing card {i + 1}/{n}",
+                    i + 1,
+                    n,
+                )
+
+    # 3) Optional SegFormer-B2-Clothes ONNX shoulder-cap assist (loaded only if present)
+    raw_sf: List[Optional[np.ndarray]] = [None] * n
+    if os.path.exists(SEGFORMER_ONNX_PATH):
+        try:
+            sf_net = cv2.dnn.readNetFromONNX(SEGFORMER_ONNX_PATH)
+            for i in range(n):
+                if clean_flags[i]:
+                    continue
+                raw_sf[i] = _ps_run_segformer_cloth(sf_net, cropped_frames[i], masks[i]).astype(np.float16)
+                if (i % 10 == 0) or (i == n - 1):
+                    _write_flipbook_progress(
+                        progress_json,
+                        63 + int(round(5 * ((i + 1) / float(max(1, n))))),
+                        "styling_cards",
+                        "Refining Sleeves & Shoulders",
+                        f"Refining card {i + 1}/{n}",
+                        i + 1,
+                        n,
+                    )
+        except Exception:
+            raw_sf = [None] * n
+
+    # 4) In-shot temporal probability smoothing + clean flat 5-color marker rendering
+    shot_set = set(forced_shot_starts or [])
+    out_cards: List[np.ndarray] = []
+    out_masks: List[Optional[np.ndarray]] = []
+    for i in range(n):
+        if clean_flags[i] or raw_mp[i] is None:
+            out_cards.append(
+                _stylize_to_card_art(cropped_frames[i], "flat_comic", masks[i], BASE_PAPER_RGB, is_clean_sheet=clean_flags[i], draw_silhouette_rim=False)
+            )
+            out_masks.append(masks[i])
+            continue
+
+        prev_ok = (i - 1) >= 0 and (i not in shot_set) and raw_mp[i - 1] is not None
+        next_ok = (i + 1) < n and ((i + 1) not in shot_set) and raw_mp[i + 1] is not None
+        if prev_ok and next_ok:
+            mp_i = 0.18 * raw_mp[i - 1].astype(np.float32) + 0.64 * raw_mp[i].astype(np.float32) + 0.18 * raw_mp[i + 1].astype(np.float32)
+            sf_i = (
+                0.18 * raw_sf[i - 1].astype(np.float32) + 0.64 * raw_sf[i].astype(np.float32) + 0.18 * raw_sf[i + 1].astype(np.float32)
+                if (raw_sf[i] is not None and raw_sf[i - 1] is not None and raw_sf[i + 1] is not None)
+                else (raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None)
+            )
+        elif prev_ok:
+            mp_i = 0.22 * raw_mp[i - 1].astype(np.float32) + 0.78 * raw_mp[i].astype(np.float32)
+            sf_i = (
+                0.22 * raw_sf[i - 1].astype(np.float32) + 0.78 * raw_sf[i].astype(np.float32)
+                if (raw_sf[i] is not None and raw_sf[i - 1] is not None)
+                else (raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None)
+            )
+        else:
+            mp_i = raw_mp[i].astype(np.float32)
+            sf_i = raw_sf[i].astype(np.float32) if raw_sf[i] is not None else None
+
+        card_rgb, fg_sm = _render_single_paper_sketch_blank(
+            cropped_frames[i],
+            masks[i],
+            mp_i,
+            sf_i,
+            poses[i],
+            costume_palette=costume_palette,
+            paper_rgb=BASE_PAPER_RGB,
+        )
+        out_cards.append(card_rgb)
+        out_masks.append(fg_sm)
+        if ((i + 1) % 5 == 0) or (i == n - 1):
+            _write_flipbook_progress(
+                progress_json,
+                68 + int(round(5 * ((i + 1) / float(max(1, n))))),
+                "styling_cards",
+                "Painting Artwork (5-Color Paper Sketch)",
+                f"Inking card {i + 1}/{n}",
+                i + 1,
+                n,
+            )
+
+    return out_cards, out_masks
 
 
 def _recolor_costume_frame(
@@ -4922,8 +5402,12 @@ def render_flipbook_video(
     face_style: Optional[str] = None,
     costume_palette: str = "original",
 ) -> None:
-    eff_face_style = face_style if face_style in ("drawn", "ghibli_painted", "minimal_clean") else ("minimal_clean" if anonymize_face else "drawn")
-    anonymize_any = eff_face_style != "drawn"
+    eff_face_style = (
+        "minimal_clean"
+        if art_style == "paper_sketch_blank"
+        else (face_style if face_style in ("drawn", "ghibli_painted", "minimal_clean") else ("minimal_clean" if anonymize_face else "drawn"))
+    )
+    anonymize_any = (eff_face_style != "drawn") or (art_style == "paper_sketch_blank")
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["9:16"])
     cleanup_dirs: List[str] = []
     extracted_wav: Optional[str] = None
@@ -5100,49 +5584,60 @@ def render_flipbook_video(
 
     cpu_workers = min(6, max(2, os.cpu_count() or 4))
     n_art = max(1, len(cropped_frames))
-    cards_art: List[Optional[np.ndarray]] = [None] * len(cropped_frames)
-
-    def _stylize_one(art_idx: int) -> Tuple[int, np.ndarray]:
-        cr = cropped_frames[art_idx]
-        mk = masks[art_idx]
-        is_cln = clean_flags[art_idx]
-        finfo = face_infos[art_idx]
-        src_for_art = _recolor_costume_frame(cr, mk, finfo, costume_palette=costume_palette) if (not is_cln and costume_palette != "original") else cr
-        face_sup: Optional[np.ndarray] = None
-        if anonymize_any and not is_cln and finfo is not None:
-            src_for_art, face_sup = _anonymize_face_oval(src_for_art, finfo, mk)
-        res_art = _stylize_to_card_art(
-            src_for_art,
-            art_style,
-            mk,
-            BASE_PAPER_RGB,
-            is_clean_sheet=is_cln,
-            draw_silhouette_rim=(flip_style != "cutout_puppets"),
-            face_suppress_mask=face_sup,
-            face_info=finfo,
+    if art_style == "paper_sketch_blank":
+        cards_art_list, masks = _render_paper_sketch_blank_cards(
+            cropped_frames,
+            masks,
+            clean_flags,
+            costume_palette=costume_palette,
+            forced_shot_starts=forced_shot_starts,
+            progress_json=progress_json,
         )
-        if eff_face_style == "ghibli_painted" and not is_cln and finfo is not None:
-            res_art = _draw_ghibli_face_overlay(res_art, finfo, art_style=art_style)
-        return art_idx, res_art
+        cards_art: List[Optional[np.ndarray]] = list(cards_art_list)
+    else:
+        cards_art = [None] * len(cropped_frames)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as style_pool:
-        futures = [style_pool.submit(_stylize_one, i) for i in range(len(cropped_frames))]
-        done_art = 0
-        for fut in concurrent.futures.as_completed(futures):
-            art_idx, res_art = fut.result()
-            cards_art[art_idx] = res_art
-            done_art += 1
-            if (done_art % 5 == 0) or (done_art == n_art):
-                pct_s = 57 + int(round(16 * (done_art / float(n_art))))
-                _write_flipbook_progress(
-                    progress_json,
-                    pct_s,
-                    "styling_cards",
-                    f"Painting Artwork ({art_style.replace('_', ' ').title()})",
-                    f"Stylizing card {done_art}/{n_art}",
-                    done_art,
-                    n_art,
-                )
+        def _stylize_one(art_idx: int) -> Tuple[int, np.ndarray]:
+            cr = cropped_frames[art_idx]
+            mk = masks[art_idx]
+            is_cln = clean_flags[art_idx]
+            finfo = face_infos[art_idx]
+            src_for_art = _recolor_costume_frame(cr, mk, finfo, costume_palette=costume_palette) if (not is_cln and costume_palette != "original") else cr
+            face_sup: Optional[np.ndarray] = None
+            if anonymize_any and not is_cln and finfo is not None:
+                src_for_art, face_sup = _anonymize_face_oval(src_for_art, finfo, mk)
+            res_art = _stylize_to_card_art(
+                src_for_art,
+                art_style,
+                mk,
+                BASE_PAPER_RGB,
+                is_clean_sheet=is_cln,
+                draw_silhouette_rim=(flip_style != "cutout_puppets"),
+                face_suppress_mask=face_sup,
+                face_info=finfo,
+            )
+            if eff_face_style == "ghibli_painted" and not is_cln and finfo is not None:
+                res_art = _draw_ghibli_face_overlay(res_art, finfo, art_style=art_style)
+            return art_idx, res_art
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as style_pool:
+            futures = [style_pool.submit(_stylize_one, i) for i in range(len(cropped_frames))]
+            done_art = 0
+            for fut in concurrent.futures.as_completed(futures):
+                art_idx, res_art = fut.result()
+                cards_art[art_idx] = res_art
+                done_art += 1
+                if (done_art % 5 == 0) or (done_art == n_art):
+                    pct_s = 57 + int(round(16 * (done_art / float(n_art))))
+                    _write_flipbook_progress(
+                        progress_json,
+                        pct_s,
+                        "styling_cards",
+                        f"Painting Artwork ({art_style.replace('_', ' ').title()})",
+                        f"Stylizing card {done_art}/{n_art}",
+                        done_art,
+                        n_art,
+                    )
 
     font_num = _load_card_font(28)
     backdrop_pil = Image.fromarray(_render_desk_backdrop(width, height, warm_wood=False), mode="RGB")
@@ -5570,7 +6065,7 @@ def main() -> None:
     parser.add_argument("--end-sec", type=float, default=12.0)
     parser.add_argument("--flip-fps", type=float, default=5.0)
     parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets"], default="desk_cards")
-    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint"], default="flat_comic")
+    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint", "paper_sketch_blank"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--isolate-subject", choices=["0", "1"], default="1")
     parser.add_argument("--anonymize-face", choices=["0", "1"], default="0")

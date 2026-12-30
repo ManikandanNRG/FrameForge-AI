@@ -35,7 +35,13 @@ const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
 const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 
 const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip", "cutout_puppets"]);
-const VALID_ART_STYLES = new Set<FlipbookArtStyle>(["flat_comic", "pencil_ink", "color_pencil", "oil_paint"]);
+const VALID_ART_STYLES = new Set<FlipbookArtStyle>([
+  "flat_comic",
+  "pencil_ink",
+  "color_pencil",
+  "oil_paint",
+  "paper_sketch_blank",
+]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_FACE_STYLES = new Set<FlipbookFaceStyle>(["drawn", "ghibli_painted", "minimal_clean"]);
 const VALID_COSTUME_PALETTES = new Set<FlipbookCostumePalette>([

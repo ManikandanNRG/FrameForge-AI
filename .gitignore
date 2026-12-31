@@ -52,3 +52,6 @@ coverage/
 .venv_sam2/
 __pycache__/
 *.pyc
+
+# large local AI model weights (exceed GitHub 100 MB limit; keep locally on disk)
+scripts/assets/models/*.onnx

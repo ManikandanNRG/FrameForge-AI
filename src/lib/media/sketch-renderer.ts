@@ -312,6 +312,7 @@ export type FlipbookStickmanType =
   | "sketch_mannequin"
   | "solid_line";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
+export type FlipbookAudioSyncMode = "sync_to_dance" | "from_start" | "loop_full";
 export type FlipbookIsolationBackend = "legacy" | "sam2";
 export type FlipbookStudioBg = "warm_spotlight" | "indigo_studio";
 export type FlipbookFaceStyle = "drawn" | "ghibli_painted" | "minimal_clean";
@@ -387,6 +388,8 @@ export interface RenderFlipbookOptions {
   costumePalette?: FlipbookCostumePalette;
   stickmanType?: FlipbookStickmanType;
   stickmanShowFace?: boolean;
+  audioSyncMode?: FlipbookAudioSyncMode;
+  audioOffsetSec?: number;
   onSpawn?: (pid: number | undefined, killTree: () => void) => void;
 }
 
@@ -557,6 +560,13 @@ export async function renderFlipbookVideo(
   const costumePalette: FlipbookCostumePalette = opts.costumePalette ?? "original";
   const stickmanType: FlipbookStickmanType = opts.stickmanType ?? "classic_hollow";
   const stickmanShowFace = opts.stickmanShowFace !== false;
+  const audioSyncMode: FlipbookAudioSyncMode =
+    opts.audioSyncMode === "sync_to_dance" || opts.audioSyncMode === "loop_full"
+      ? opts.audioSyncMode
+      : "from_start";
+  const audioOffsetSec = Number.isFinite(opts.audioOffsetSec)
+    ? Math.max(-30, Math.min(30, Number(opts.audioOffsetSec)))
+    : 0;
 
   let lyricsFilePath: string | undefined;
   if (opts.pageLyrics && opts.pageLyrics.trim()) {
@@ -613,6 +623,8 @@ export async function renderFlipbookVideo(
     "--costume-palette", costumePalette,
     "--stickman-type", stickmanType,
     "--stickman-show-face", stickmanShowFace ? "1" : "0",
+    "--audio-sync", audioSyncMode,
+    "--audio-offset-sec", String(audioOffsetSec),
     ...(opts.progressJsonPath ? ["--progress-json", opts.progressJsonPath] : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),

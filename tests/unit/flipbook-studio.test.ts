@@ -367,4 +367,60 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
       where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id, oilWarmJob.id, oilGfpJob.id, stickJob.id] } },
     });
   });
+
+  it("validates flipbook probe-video, thumbnail, and ai-pack routes cleanly", async () => {
+    const { POST: probePost } = await import("@/app/api/sketch-studio/flipbook/probe-video/route");
+    const emptyProbe = await probePost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook/probe-video", {
+        method: "POST",
+        body: new FormData(),
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(emptyProbe.status).toBe(422);
+
+    const escapeProbe = new FormData();
+    escapeProbe.append("existingVideoPath", "C:/Windows/System32/cmd.exe");
+    const escapeProbeRes = await probePost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook/probe-video", {
+        method: "POST",
+        body: escapeProbe,
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(escapeProbeRes.status).toBe(403);
+
+    const { POST: thumbPost } = await import("@/app/api/sketch-studio/flipbook/thumbnail/route");
+    const escapeThumb = new FormData();
+    escapeThumb.append("existingVideoPath", "C:/Windows/System32/cmd.exe");
+    const escapeThumbRes = await thumbPost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook/thumbnail", {
+        method: "POST",
+        body: escapeThumb,
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(escapeThumbRes.status).toBe(403);
+
+    const { POST: aiPackPost } = await import("@/app/api/sketch-studio/flipbook/ai-pack/route");
+    const aiRes = await aiPackPost(
+      new NextRequest("http://localhost:3000/api/sketch-studio/flipbook/ai-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Pavazha Malli Dance",
+          flipStyle: "solo_stickman",
+          artStyle: "stickman",
+          stickmanType: "classic_hollow",
+          durationSec: 12,
+        }),
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(aiRes.status).toBe(200);
+    const aiJson = await aiRes.json();
+    expect(["ai", "local_fallback"]).toContain(aiJson.data.source);
+    expect(Array.isArray(aiJson.data.pack.titles)).toBe(true);
+    expect(aiJson.data.pack.titles.length).toBeGreaterThanOrEqual(1);
+  });
 });

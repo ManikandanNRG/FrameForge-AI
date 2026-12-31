@@ -14,6 +14,7 @@ import {
   SKETCH_ASPECT_DIMENSIONS,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookAudioSyncMode,
   type FlipbookCostumePalette,
   type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
@@ -83,6 +84,8 @@ export interface FlipbookJobPayload {
   costumePalette?: FlipbookCostumePalette;
   stickmanType?: FlipbookStickmanType;
   stickmanShowFace?: boolean;
+  audioSyncMode?: FlipbookAudioSyncMode;
+  audioOffsetSec?: number;
   isolationBackend: FlipbookIsolationBackend;
   sam2Clicks?: Sam2ShotClick[];
 }
@@ -374,6 +377,8 @@ export function launchFlipbookJobInBackground(jobId: string): void {
         costumePalette: reqPayload.costumePalette,
         stickmanType: reqPayload.stickmanType,
         stickmanShowFace: reqPayload.stickmanShowFace,
+        audioSyncMode: reqPayload.audioSyncMode,
+        audioOffsetSec: reqPayload.audioOffsetSec,
         isolationBackend: reqPayload.isolationBackend,
         sam2Clicks: reqPayload.sam2Clicks,
         progressJsonPath: reqPayload.progressPath,

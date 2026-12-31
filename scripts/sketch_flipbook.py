@@ -5703,6 +5703,8 @@ def render_flipbook_video(
     costume_palette: str = "original",
     stickman_type: str = "classic_hollow",
     stickman_show_face: bool = True,
+    audio_sync: str = "from_start",
+    audio_offset_sec: float = 0.0,
 ) -> None:
     if flip_style == "solo_stickman":
         art_style = "stickman"
@@ -6403,14 +6405,21 @@ def render_flipbook_video(
             tmp_vid = None
         elif audio_mode in ("song_and_flip", "song_only", "custom_audio") and song_source and os.path.exists(song_source):
             fade_st = max(0.0, total_dur - 1.0)
+            net_shift = (intro_dur if audio_sync == "sync_to_dance" else 0.0) + float(audio_offset_sec)
+            delay_ms = max(0, int(round(net_shift * 1000.0))) if net_shift > 0.02 else 0
+            seek_sec = max(0.0, -net_shift) if net_shift < -0.02 else 0.0
+            song_input_args = (["-stream_loop", "-1"] if audio_sync == "loop_full" else []) + (
+                ["-ss", f"{seek_sec:.3f}"] if seek_sec > 0.0 else []
+            ) + ["-i", song_source]
+            delay_filter = f"adelay={delay_ms}|{delay_ms}," if delay_ms > 0 else ""
             if audio_mode == "song_and_flip":
                 mux_cmd = [
                     ffmpeg_bin, "-y",
                     "-i", tmp_vid,
-                    "-stream_loop", "-1", "-i", song_source,
+                    *song_input_args,
                     "-i", tmp_flip_wav,
                     "-filter_complex",
-                    f"[1:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume=0.88,afade=t=out:st={fade_st:.3f}:d=1.0[s];[2:a]volume=0.65[f];[s][f]amix=inputs=2:duration=first:normalize=0[aout]",
+                    f"[1:a]{delay_filter}apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume=0.88,afade=t=out:st={fade_st:.3f}:d=1.0[s];[2:a]volume=0.65[f];[s][f]amix=inputs=2:duration=first:normalize=0[aout]",
                     "-map", "0:v:0", "-map", "[aout]",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                     output_path,
@@ -6419,9 +6428,9 @@ def render_flipbook_video(
                 mux_cmd = [
                     ffmpeg_bin, "-y",
                     "-i", tmp_vid,
-                    "-stream_loop", "-1", "-i", song_source,
+                    *song_input_args,
                     "-map", "0:v:0", "-map", "1:a:0",
-                    "-af", f"atrim=0:{total_dur:.3f},afade=t=in:st=0:d=0.25,afade=t=out:st={fade_st:.3f}:d=1.0",
+                    "-af", f"{delay_filter}apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.25,afade=t=out:st={fade_st:.3f}:d=1.0",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                     output_path,
                 ]
@@ -6483,6 +6492,8 @@ def main() -> None:
     parser.add_argument("--costume-palette", choices=["original", "emerald_gold", "crimson_rose", "royal_violet", "warm_saffron", "peacock_teal"], default="original")
     parser.add_argument("--stickman-type", choices=["classic_hollow", "cap_mascot", "hiphop_thin", "sketch_mannequin", "solid_line"], default="classic_hollow")
     parser.add_argument("--stickman-show-face", choices=["0", "1"], default="1")
+    parser.add_argument("--audio-sync", choices=["sync_to_dance", "from_start", "loop_full"], default="from_start")
+    parser.add_argument("--audio-offset-sec", type=float, default=0.0)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
@@ -6547,6 +6558,8 @@ def main() -> None:
         costume_palette=args.costume_palette,
         stickman_type=args.stickman_type,
         stickman_show_face=(args.stickman_show_face == "1"),
+        audio_sync=args.audio_sync,
+        audio_offset_sec=max(-30.0, min(30.0, args.audio_offset_sec)),
     )
     _write_flipbook_progress(args.progress_json, 100, "completed", "Render Complete", "Flipbook video ready!")
 

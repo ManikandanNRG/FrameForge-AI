@@ -20,6 +20,7 @@ import {
   renderFlipbookVideo,
   type FlipbookArtStyle,
   type FlipbookAudioMode,
+  type FlipbookAudioSyncMode,
   type FlipbookCostumePalette,
   type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
@@ -159,6 +160,11 @@ export const POST = apiHandler(async (req) => {
   const stickmanShowFace =
     formData.get("stickmanShowFace") !== "0" && formData.get("stickmanShowFace") !== "false";
   const aspect: SketchAspectRatio = VALID_ASPECTS.has(rawAspect) ? rawAspect : "9:16";
+  const rawAudioSync = String(formData.get("audioSyncMode") || "from_start").trim() as FlipbookAudioSyncMode;
+  const audioSyncMode: FlipbookAudioSyncMode =
+    rawAudioSync === "sync_to_dance" || rawAudioSync === "loop_full" ? rawAudioSync : "from_start";
+  const rawAudioOffset = Number(formData.get("audioOffsetSec") ?? 0);
+  const audioOffsetSec = Number.isFinite(rawAudioOffset) ? Math.max(-30, Math.min(30, rawAudioOffset)) : 0;
   const audioMode: FlipbookAudioMode = VALID_AUDIO_MODES.has(rawAudioMode) ? rawAudioMode : "song_and_flip";
 
   const startSec = Math.max(0, Number(formData.get("startSec") ?? 0) || 0);
@@ -380,6 +386,8 @@ export const POST = apiHandler(async (req) => {
     costumePalette,
     stickmanType,
     stickmanShowFace,
+    audioSyncMode,
+    audioOffsetSec,
     isolationBackend: sourceType === "video" && artStyle !== "stickman" ? isolationBackend : "legacy",
     sam2Clicks: sourceType === "video" && artStyle !== "stickman" ? sam2Clicks : undefined,
   };

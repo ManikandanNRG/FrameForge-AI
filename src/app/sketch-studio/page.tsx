@@ -292,6 +292,41 @@ export default function SketchStudioPage() {
     "classic_hollow" | "cap_mascot" | "hiphop_thin" | "sketch_mannequin" | "solid_line"
   >("classic_hollow");
   const [stickmanShowFace, setStickmanShowFace] = useState<boolean>(true);
+  const [flipAudioSyncMode, setFlipAudioSyncMode] = useState<"sync_to_dance" | "from_start" | "loop_full">("from_start");
+  const [flipAudioOffsetSec, setFlipAudioOffsetSec] = useState<number>(0);
+  const [flipProbing, setFlipProbing] = useState<boolean>(false);
+  const [flipExtractingTrimAudio, setFlipExtractingTrimAudio] = useState<boolean>(false);
+  const [flipProbedVideo, setFlipProbedVideo] = useState<{
+    sourceVideoPath: string;
+    filename: string;
+    durationSeconds: number;
+    width: number;
+    height: number;
+    hasAudio: boolean;
+    audioPath: string | null;
+    audioFilename: string | null;
+    audioDurationSeconds: number | null;
+  } | null>(null);
+  const [rightPreviewTab, setRightPreviewTab] = useState<"output" | "source">("output");
+  const sourceVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [flipAiLoading, setFlipAiLoading] = useState<boolean>(false);
+  const [flipAiPack, setFlipAiPack] = useState<{
+    source: "ai" | "local_fallback";
+    providerId: string;
+    modelId: string;
+    notice: string | null;
+    pack: {
+      titles: string[];
+      description: string;
+      hashtags: string;
+      openingHookCaption: string;
+      thumbnailPrompts: string[];
+    };
+  } | null>(null);
+  const [flipThumbStyle, setFlipThumbStyle] = useState<
+    "eyes_wip" | "diagonal_split" | "color_spotlight" | "hero_color_bloom"
+  >("diagonal_split");
+  const [flipThumbLoading, setFlipThumbLoading] = useState<boolean>(false);
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipFaceStyle, setFlipFaceStyle] = useState<"drawn" | "ghibli_painted" | "minimal_clean">("drawn");
   const [flipCostumePalette, setFlipCostumePalette] = useState<
@@ -456,7 +491,10 @@ export default function SketchStudioPage() {
     announcedFlipJobRef.current = alertKey;
 
     if (job.status === "SUCCEEDED") {
-      if (job.result?.media) setActiveVideo(job.result.media);
+      if (job.result?.media) {
+        setActiveVideo(job.result.media);
+        setRightPreviewTab("output");
+      }
       if (job.result?.projectId) setActiveProjectId(job.result.projectId);
       await loadProjects();
       const msg = `"${job.title}" (${job.artStyle.replace(/_/g, " ")}, ${job.flipFps} fps) is ready (${job.result?.durationSeconds ?? 0}s).`;
@@ -875,10 +913,129 @@ export default function SketchStudioPage() {
     }
   }
 
+  async function probeFlipbookVideo(file: File | null, trimAudioOnly = false) {
+    const existingPath = !file ? (flipProbedVideo?.sourceVideoPath || detectedShotsResult?.sourceVideoPath) : undefined;
+    if (!file && !existingPath) return;
+    if (trimAudioOnly) setFlipExtractingTrimAudio(true);
+    else setFlipProbing(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      if (file) form.append("video", file);
+      else if (existingPath) form.append("existingVideoPath", existingPath);
+      if (trimAudioOnly) {
+        form.append("trimAudio", "1");
+        form.append("startSec", String(flipStartSec));
+        form.append("endSec", String(flipEndSec));
+      }
+      const r = await fetch("/api/sketch-studio/flipbook/probe-video", { method: "POST", body: form });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Failed to probe video metadata");
+      const info = d.data as {
+        sourceVideoPath: string;
+        filename: string;
+        durationSeconds: number;
+        width: number;
+        height: number;
+        hasAudio: boolean;
+        audioPath: string | null;
+        audioFilename: string | null;
+        audioDurationSeconds: number | null;
+      };
+      setFlipProbedVideo(info);
+      if (!trimAudioOnly) {
+        setFlipStartSec(0);
+        setFlipEndSec(Math.max(2, Math.round(info.durationSeconds * 10) / 10));
+        setRightPreviewTab("source");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Could not read video duration & audio.");
+    } finally {
+      setFlipProbing(false);
+      setFlipExtractingTrimAudio(false);
+    }
+  }
+
+  async function generateFlipbookAiPack() {
+    setFlipAiLoading(true);
+    setError(null);
+    try {
+      const estIntro =
+        flipIncludeIntro && flipStyle !== "solo_stickman"
+          ? flipStyle === "desk_cards"
+            ? 4.3
+            : flipStyle === "cutout_puppets"
+            ? 6.0
+            : 1.85
+          : 0;
+      const r = await fetch("/api/sketch-studio/flipbook/ai-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title:
+            songOrMovie.trim() ||
+            flipProbedVideo?.filename.replace(/\.[^.]+$/, "") ||
+            flipVideoFile?.name.replace(/\.[^.]+$/, "") ||
+            "Dance Flipbook",
+          flipStyle,
+          artStyle: flipStyle === "solo_stickman" ? "stickman" : flipArtStyle,
+          stickmanType,
+          durationSec: Math.max(2, flipEndSec - flipStartSec) + estIntro + 1.0,
+          lyricHint: flipPageLyrics.split("\n")[0] || "",
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "AI Pack generation failed");
+      setFlipAiPack(d.data);
+    } catch (err: any) {
+      setError(err?.message || "AI Pack error");
+    } finally {
+      setFlipAiLoading(false);
+    }
+  }
+
+  async function generateFlipbookThumbnail() {
+    const reusePath = flipProbedVideo?.sourceVideoPath || detectedShotsResult?.sourceVideoPath || extractedVideo?.sourceVideoPath;
+    if (!flipVideoFile && !reusePath && !activeVideo?.storagePath) {
+      setError("Upload a video clip first to generate a thumbnail.");
+      return;
+    }
+    setFlipThumbLoading(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      if (reusePath) form.append("existingVideoPath", reusePath);
+      else if (flipVideoFile) form.append("video", flipVideoFile);
+      if (activeVideo?.storagePath) form.append("renderedVideoPath", activeVideo.storagePath);
+      form.append("startSec", String(flipStartSec));
+      form.append("endSec", String(flipEndSec));
+      form.append("aspect", aspect);
+      form.append("thumbStyle", flipThumbStyle);
+      form.append("flipStyle", flipStyle);
+      form.append("artStyle", flipStyle === "solo_stickman" ? "stickman" : flipArtStyle);
+      form.append("stickmanType", stickmanType);
+      form.append("stickmanShowFace", stickmanShowFace ? "1" : "0");
+      const r = await fetch("/api/sketch-studio/flipbook/thumbnail", { method: "POST", body: form });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error?.message || "Thumbnail generation failed");
+      if (d.data?.thumbnailPath) {
+        setGeneratedThumb({
+          path: d.data.thumbnailPath,
+          filename: d.data.thumbnailFilename || "flipbook-thumbnail.png",
+        });
+        setRightPreviewTab("output");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Thumbnail generation failed");
+    } finally {
+      setFlipThumbLoading(false);
+    }
+  }
+
   async function runFlipbook(previewOnly: boolean) {
     const reuseVideoPath =
-      flipSourceType === "video" && !flipVideoFile
-        ? (detectedShotsResult?.sourceVideoPath || extractedVideo?.sourceVideoPath)
+      flipSourceType === "video"
+        ? (flipProbedVideo?.sourceVideoPath || detectedShotsResult?.sourceVideoPath || (!flipVideoFile ? extractedVideo?.sourceVideoPath : undefined))
         : undefined;
 
     if (flipSourceType === "video" && !flipVideoFile && !reuseVideoPath) {
@@ -929,9 +1086,7 @@ export default function SketchStudioPage() {
       const form = new FormData();
       form.append("sourceType", flipSourceType);
       if (flipSourceType === "video") {
-        if (flipVideoFile && !detectedShotsResult?.sourceVideoPath) {
-          form.append("video", flipVideoFile);
-        } else if (reuseVideoPath) {
+        if (reuseVideoPath) {
           form.append("existingVideoPath", reuseVideoPath);
         } else if (flipVideoFile) {
           form.append("video", flipVideoFile);
@@ -966,6 +1121,8 @@ export default function SketchStudioPage() {
       if (flipPageLyrics.trim()) form.append("pageLyrics", flipPageLyrics.trim());
       form.append("cropBottomPercent", String(flipSourceType === "grid" ? 0 : flipCropBottomPercent));
       form.append("audioMode", flipAudioMode);
+      form.append("audioSyncMode", flipAudioSyncMode);
+      form.append("audioOffsetSec", String(flipAudioOffsetSec));
       form.append("isolationBackend", useSam2Now ? "sam2" : "legacy");
       if (useSam2Now && detectedShotsResult) {
         const clicksList = detectedShotsResult.shots.map((s) => {
@@ -1731,22 +1888,36 @@ export default function SketchStudioPage() {
                             const f = e.target.files?.[0] || null;
                             setFlipVideoFile(f);
                             setFlipPreviewPath(null);
+                            setFlipProbedVideo(null);
                             resetDetectedShots();
+                            if (f) void probeFlipbookVideo(f, false);
                           }}
                         />
                         <div className="h-9 w-9 rounded-lg bg-white border border-amber-200 flex items-center justify-center shrink-0">
-                          <Upload className="h-4 w-4 text-amber-600" />
+                          {flipProbing ? (
+                            <RefreshCw className="h-4 w-4 text-amber-600 animate-spin" />
+                          ) : (
+                            <Upload className="h-4 w-4 text-amber-600" />
+                          )}
                         </div>
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-slate-900 truncate">
-                            {flipVideoFile
+                            {flipProbing
+                              ? "Reading video duration & extracting audio MP3…"
+                              : flipVideoFile
                               ? `Selected Video: ${flipVideoFile.name}`
+                              : flipProbedVideo
+                              ? `Loaded: ${flipProbedVideo.filename}`
                               : extractedVideo?.sourceVideoPath
                               ? "Ready: Using Step 0 Video (or click to pick another MP4)"
                               : "Click to Upload Dance / Action Clip (MP4 / MOV / WEBM)"}
                           </p>
                           <p className="text-[10px] text-slate-500">
-                            Tip: 5–12 second dance or walking sections flip smoothest cleanly synced to song audio.
+                            {flipProbedVideo
+                              ? `Detected ${flipProbedVideo.durationSeconds.toFixed(1)}s · ${flipProbedVideo.width}×${flipProbedVideo.height} · ${
+                                  flipProbedVideo.hasAudio ? "Audio extracted below" : "No audio track"
+                                } · Preview on right →`
+                              : "Auto-fills Start/End duration, extracts MP3 audio, and opens Source Video preview on the right."}
                           </p>
                         </div>
                       </label>
@@ -1775,10 +1946,10 @@ export default function SketchStudioPage() {
                           <input
                             type="number"
                             min={2}
-                            step={0.5}
+                            step={0.1}
                             value={flipEndSec}
                             onChange={(e) => {
-                              setFlipEndSec(Math.max(flipStartSec + 2, Number(e.target.value) || 8));
+                              setFlipEndSec(Math.max(flipStartSec + 1, Number(e.target.value) || 8));
                               resetDetectedShots();
                             }}
                             className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-900"
@@ -1838,6 +2009,81 @@ export default function SketchStudioPage() {
                           />
                         </div>
                       </div>
+
+                      {/* Live Output Timing Breakdown */}
+                      {(() => {
+                        const sliceDur = Math.max(1, flipEndSec - flipStartSec);
+                        const introDur =
+                          flipIncludeIntro && flipStyle !== "solo_stickman"
+                            ? flipStyle === "desk_cards"
+                              ? 4.3
+                              : flipStyle === "cutout_puppets"
+                              ? 6.0
+                              : 1.85
+                            : 0;
+                        const holdDur = 1.0;
+                        const totalOut = sliceDur + introDur + holdDur;
+                        const srcAudDur = flipProbedVideo?.audioDurationSeconds;
+                        const audioShorter =
+                          flipAudioMode !== "mute" &&
+                          flipAudioMode !== "paper_asmr" &&
+                          typeof srcAudDur === "number" &&
+                          srcAudDur + 0.2 < totalOut;
+                        return (
+                          <div className="rounded-lg border border-amber-200 bg-white px-2.5 py-2 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                              <span className="font-bold text-slate-700">
+                                ⏱ Clip: <span className="text-slate-900">{sliceDur.toFixed(1)}s</span>
+                                {" + "}Hook: <span className="text-amber-800">{introDur.toFixed(2)}s</span>
+                                {" + "}Hold: <span className="text-slate-900">{holdDur.toFixed(1)}s</span>
+                              </span>
+                              <span className="font-extrabold text-amber-950 bg-amber-100 px-2 py-0.5 rounded-full">
+                                Total MP4: {totalOut.toFixed(1)}s
+                              </span>
+                            </div>
+                            {audioShorter && (
+                              <p className="text-[9.5px] font-semibold text-rose-700">
+                                ⚠ Extracted audio ({srcAudDur?.toFixed(1)}s) is shorter than {totalOut.toFixed(1)}s MP4 — pick &ldquo;Loop Seamlessly&rdquo; or &ldquo;Sync to Dance Start&rdquo; below, or adjust in Video Editor.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Separate Extracted MP3 Audio Player & Download */}
+                      {flipProbedVideo?.audioPath && (
+                        <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-2.5 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-extrabold text-indigo-950 flex items-center gap-1.5">
+                              <Music className="h-3.5 w-3.5 text-indigo-600" />
+                              Extracted Audio ({flipProbedVideo.audioDurationSeconds?.toFixed(1) ?? "?"}s)
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={flipExtractingTrimAudio}
+                                onClick={() => void probeFlipbookVideo(null, true)}
+                                className="rounded-md border border-indigo-200 bg-white hover:bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 disabled:opacity-50"
+                              >
+                                {flipExtractingTrimAudio ? "Trimming…" : "Re-Extract Trimmed MP3"}
+                              </button>
+                              <a
+                                href={fileUrl(flipProbedVideo.audioPath, `${flipProbedVideo.audioPath}-${flipProbedVideo.audioDurationSeconds}`)}
+                                download={flipProbedVideo.audioFilename || "song_audio.mp3"}
+                                className="inline-flex items-center gap-1 rounded-md bg-indigo-600 hover:bg-indigo-700 px-2 py-0.5 text-[10px] font-bold text-white"
+                              >
+                                <Download className="h-3 w-3" />
+                                Download MP3
+                              </a>
+                            </div>
+                          </div>
+                          <audio
+                            controls
+                            src={fileUrl(flipProbedVideo.audioPath, `${flipProbedVideo.audioPath}-${flipProbedVideo.audioDurationSeconds}`)}
+                            className="w-full h-8"
+                          />
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-3 rounded-xl border border-dashed border-amber-300 bg-amber-50/40 p-3">
@@ -2261,6 +2507,47 @@ export default function SketchStudioPage() {
                       </select>
                     </div>
                   </div>
+
+                  {/* Audio Start Timing & Fine Offset Nudge */}
+                  {flipAudioMode !== "mute" && flipAudioMode !== "paper_asmr" && (
+                    <div className="grid gap-2 sm:grid-cols-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 items-end">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                          Audio Start Timing (vs Opening Hook)
+                        </label>
+                        <select
+                          value={flipAudioSyncMode}
+                          onChange={(e) =>
+                            setFlipAudioSyncMode(e.target.value as "sync_to_dance" | "from_start" | "loop_full")
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+                        >
+                          <option value="from_start">▶ Start song at 0:00 (plays over Opening Hook)</option>
+                          <option value="sync_to_dance">🎯 Sync song to Card #1 (delays by Opening Hook)</option>
+                          <option value="loop_full">🔁 Loop audio seamlessly to fill full MP4</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
+                          Audio Nudge (sec)
+                        </label>
+                        <input
+                          type="number"
+                          min={-30}
+                          max={30}
+                          step={0.1}
+                          value={flipAudioOffsetSec}
+                          onChange={(e) =>
+                            setFlipAudioOffsetSec(
+                              Math.max(-30, Math.min(30, Number(e.target.value) || 0))
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-900"
+                          title="Negative starts earlier into the song; positive delays song start."
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {(flipStyle === "solo_stickman" || flipArtStyle === "stickman") && (
                     <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
@@ -2769,6 +3056,126 @@ export default function SketchStudioPage() {
                     </div>
                   )}
 
+                  {/* Tab 2 Thumbnail Generator (Dropdown matching Drawing Sketch) */}
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-extrabold text-amber-950">
+                        🔥 Thumbnail Style:
+                      </span>
+                      <select
+                        value={flipThumbStyle}
+                        onChange={(e) =>
+                          setFlipThumbStyle(
+                            e.target.value as
+                              | "eyes_wip"
+                              | "diagonal_split"
+                              | "color_spotlight"
+                              | "hero_color_bloom"
+                          )
+                        }
+                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+                      >
+                        <option value="diagonal_split">⚡ 45° Diagonal Split (Real ↔ Art/Stickman)</option>
+                        <option value="eyes_wip">👁️ Eyes WIP Focus</option>
+                        <option value="color_spotlight">🎯 Color Pop Spotlight</option>
+                        <option value="hero_color_bloom">🌺 Hero Color Bloom</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={flipThumbLoading || flipRendering || (!flipVideoFile && !flipProbedVideo && !activeVideo)}
+                      onClick={() => void generateFlipbookThumbnail()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      {flipThumbLoading ? "Creating Thumbnail…" : "Generate Thumbnail PNG"}
+                    </button>
+                  </div>
+
+                  {/* Tab 2 Gemini AI YouTube Pack */}
+                  <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-extrabold text-violet-950 flex items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+                          AI Shorts Pack (Titles, Hashtags &amp; Hook Caption)
+                        </p>
+                        <p className="text-[9.5px] text-violet-800/80">
+                          Uses your server-side Gemini API key from Settings (falls back transparently if offline).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={flipAiLoading}
+                        onClick={() => void generateFlipbookAiPack()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs transition disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {flipAiLoading ? "Generating…" : "Generate AI Pack"}
+                      </button>
+                    </div>
+                    {flipAiPack && (
+                      <div className="rounded-lg border border-violet-200 bg-white p-2.5 space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span
+                            className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-full ${
+                              flipAiPack.source === "ai"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {flipAiPack.source === "ai"
+                              ? `Live AI · ${flipAiPack.providerId} (${flipAiPack.modelId})`
+                              : "Local Template Fallback"}
+                          </span>
+                          {flipAiPack.notice && (
+                            <span className="text-[9.5px] text-amber-800">{flipAiPack.notice}</span>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-extrabold text-slate-700">Suggested Titles:</p>
+                          {flipAiPack.pack.titles.map((t, ti) => (
+                            <div key={ti} className="flex items-center justify-between gap-2 bg-slate-50 rounded px-2 py-1">
+                              <span className="text-slate-900 font-semibold">{t}</span>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(t, `fb_title_${ti}`)}
+                                className="text-slate-500 hover:text-slate-900 shrink-0"
+                                title="Copy title"
+                              >
+                                {copiedKey === `fb_title_${ti}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 bg-amber-50 rounded px-2 py-1">
+                          <span>
+                            <strong className="text-amber-950">Opening Hook Caption:</strong>{" "}
+                            {flipAiPack.pack.openingHookCaption}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(flipAiPack.pack.openingHookCaption, "fb_hook")}
+                            className="text-amber-800 hover:text-amber-950 shrink-0"
+                          >
+                            {copiedKey === "fb_hook" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 bg-slate-50 rounded px-2 py-1">
+                          <span className="truncate text-slate-700">{flipAiPack.pack.hashtags}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(`${flipAiPack.pack.description}\n\n${flipAiPack.pack.hashtags}`, "fb_desc")}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 shrink-0"
+                          >
+                            {copiedKey === "fb_desc" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                            Copy Desc + Tags
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {flipPreviewPath && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2778,13 +3185,13 @@ export default function SketchStudioPage() {
                         <span className="text-[10px] text-amber-800">
                           {flipSourceType === "video"
                             ? `Final MP4: ~${(
-                                Math.max(2, flipEndSec - flipStartSec) +
-                                (flipIncludeIntro
+                                Math.max(1, flipEndSec - flipStartSec) +
+                                (flipIncludeIntro && flipStyle !== "solo_stickman"
                                   ? flipStyle === "desk_cards"
                                     ? 4.3
                                     : flipStyle === "cutout_puppets"
                                     ? 6.0
-                                    : 1.1
+                                    : 1.85
                                   : 0) +
                                 1.0
                               ).toFixed(1)}s`
@@ -3561,11 +3968,34 @@ export default function SketchStudioPage() {
           {/* Right Column: Dynamic Preview, Trace Sheet & Library */}
           <div className="lg:col-span-5 space-y-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {aspect} Output Preview
-                </h2>
-                {activeVideo && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRightPreviewTab("output")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      rightPreviewTab === "output" || !flipProbedVideo
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {aspect} Output Preview
+                  </button>
+                  {flipProbedVideo && (
+                    <button
+                      type="button"
+                      onClick={() => setRightPreviewTab("source")}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                        rightPreviewTab === "source"
+                          ? "bg-amber-600 text-white"
+                          : "bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100"
+                      }`}
+                    >
+                      🎬 Source Video ({flipProbedVideo.durationSeconds.toFixed(1)}s)
+                    </button>
+                  )}
+                </div>
+                {activeVideo && rightPreviewTab === "output" && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Link
                       href={`/editor?importPath=${encodeURIComponent(activeVideo.storagePath)}&importTitle=${encodeURIComponent(projects.find((p) => p.id === activeProjectId)?.title || activeVideo.filename)}`}
@@ -3587,28 +4017,70 @@ export default function SketchStudioPage() {
                 )}
               </div>
 
-              <div className={`mx-auto w-full ${previewAspectClass} rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center`}>
-                {activeVideo ? (
-                  <video
-                    key={activeVideo.id}
-                    src={fileUrl(activeVideo.storagePath, activeVideo.id)}
-                    controls
-                    playsInline
-                    className="w-full h-full object-contain bg-black"
-                  />
-                ) : previewSrc ? (
-                  <img
-                    src={previewSrc}
-                    alt="Uploaded sketch source preview"
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <div className="p-6 text-center text-xs text-slate-400 space-y-2">
-                    <PenTool className="h-8 w-8 mx-auto text-slate-300" />
-                    <p>Upload an image on the left, tune your Whiteboard / Plotter settings, and render.</p>
+              {rightPreviewTab === "source" && flipProbedVideo ? (
+                <div className="space-y-2">
+                  <div className={`mx-auto w-full ${previewAspectClass} rounded-xl overflow-hidden border border-amber-200 bg-black flex items-center justify-center`}>
+                    <video
+                      ref={sourceVideoRef}
+                      key={flipProbedVideo.sourceVideoPath}
+                      src={fileUrl(flipProbedVideo.sourceVideoPath, flipProbedVideo.sourceVideoPath)}
+                      controls
+                      playsInline
+                      className="w-full h-full object-contain bg-black"
+                    />
                   </div>
-                )}
-              </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = Math.round((sourceVideoRef.current?.currentTime ?? 0) * 10) / 10;
+                        setFlipStartSec(Math.max(0, Math.min(t, Math.max(0, flipEndSec - 1))));
+                        resetDetectedShots();
+                      }}
+                      className="flex-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 text-[11px] font-bold text-amber-950"
+                    >
+                      ⏮ Set Trim Start Here
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = Math.round((sourceVideoRef.current?.currentTime ?? flipProbedVideo.durationSeconds) * 10) / 10;
+                        setFlipEndSec(Math.max(flipStartSec + 1, Math.min(flipProbedVideo.durationSeconds, t)));
+                        resetDetectedShots();
+                      }}
+                      className="flex-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 text-[11px] font-bold text-amber-950"
+                    >
+                      ⏭ Set Trim End Here
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-500 text-center">
+                    Scrub to any dance step or lyric line, then tap Set Start / End to sync your flipbook slice.
+                  </p>
+                </div>
+              ) : (
+                <div className={`mx-auto w-full ${previewAspectClass} rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center`}>
+                  {activeVideo ? (
+                    <video
+                      key={activeVideo.id}
+                      src={fileUrl(activeVideo.storagePath, activeVideo.id)}
+                      controls
+                      playsInline
+                      className="w-full h-full object-contain bg-black"
+                    />
+                  ) : previewSrc ? (
+                    <img
+                      src={previewSrc}
+                      alt="Uploaded sketch source preview"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="p-6 text-center text-xs text-slate-400 space-y-2">
+                      <PenTool className="h-8 w-8 mx-auto text-slate-300" />
+                      <p>Upload an image on the left, tune your Whiteboard / Plotter settings, and render.</p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {traceSheetPath && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">

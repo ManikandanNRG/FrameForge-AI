@@ -116,7 +116,7 @@ type PointerVariant =
   | "clean";
 type AspectRatioOption = "9:16" | "16:9" | "1:1";
 type SurfaceOption = "paper" | "whiteboard" | "chalkboard";
-type DrawModeOption = "lines_color" | "lines_only";
+type DrawModeOption = "lines_color" | "lines_only" | "pencil_color";
 type DrawSequenceOption = "full_bw_then_color" | "vignette_by_vignette";
 type ColorOrderOption = "subject_first" | "background_first" | "sweep";
 type PenHoldOption = "light" | "medium" | "strong";
@@ -234,6 +234,14 @@ export default function SketchStudioPage() {
   const [fitMode, setFitMode] = useState<FitModeOption>("contain");
   const [surface, setSurface] = useState<SurfaceOption>("paper");
   const [drawMode, setDrawMode] = useState<DrawModeOption>("lines_color");
+  const [pencilFocusPoints, setPencilFocusPoints] = useState<Array<{ x: number; y: number }>>([]);
+  const [pencilProgress, setPencilProgress] = useState<{
+    percent: number;
+    stage: string;
+    label: string;
+    detail?: string;
+  } | null>(null);
+  const pencilProgTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [drawSequence, setDrawSequence] = useState<DrawSequenceOption>("full_bw_then_color");
   const [colorOrder, setColorOrder] = useState<ColorOrderOption>("subject_first");
   const [penHold, setPenHold] = useState<PenHoldOption>("medium");
@@ -1028,7 +1036,7 @@ export default function SketchStudioPage() {
     }
   }
 
-  function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string) {
+  function buildFormData(mode: "preview" | "thumbnail" | "video", reuseProjectId?: string, progressId?: string) {
     const form = new FormData();
     if (selectedFile) form.append("file", selectedFile);
     if (!selectedFile && sourceImagePathInput) form.append("sourceImagePath", sourceImagePathInput);
@@ -1039,7 +1047,7 @@ export default function SketchStudioPage() {
     form.append("panelLayout", panelLayout);
     form.append("artStyle", artStyle);
     form.append("pointer", pointer);
-    form.append("aspect", aspect);
+    form.append("aspect", drawMode === "pencil_color" ? "9:16" : aspect);
     form.append("fitMode", fitMode);
     form.append("surface", surface);
     form.append("drawMode", drawMode);
@@ -1049,6 +1057,14 @@ export default function SketchStudioPage() {
     form.append("linesRatio", String(linesRatio));
     form.append("durationSeconds", String(durationSeconds));
     form.append("audioStyle", audioStyle);
+    if (drawMode === "pencil_color" && mode === "video") {
+      if (pencilFocusPoints.length > 0) {
+        form.append("focusPoints", JSON.stringify(pencilFocusPoints));
+      }
+      if (progressId) {
+        form.append("progressId", progressId);
+      }
+    }
     if (audioStyle === "custom_audio" && mode === "video") {
       if (customAudioFile) {
         form.append("customAudioFile", customAudioFile);
@@ -1106,13 +1122,36 @@ export default function SketchStudioPage() {
     setRendering(true);
     setError(null);
     setElapsedSec(0);
+    setPencilProgress(
+      drawMode === "pencil_color"
+        ? { percent: 2, stage: "preparing", label: "Preparing Artwork", detail: "Starting Pencil then Colour..." }
+        : null
+    );
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    const progressId =
+      drawMode === "pencil_color"
+        ? `pc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+        : undefined;
+    if (pencilProgTimerRef.current) {
+      clearInterval(pencilProgTimerRef.current);
+      pencilProgTimerRef.current = null;
+    }
+    if (progressId) {
+      pencilProgTimerRef.current = setInterval(async () => {
+        try {
+          const pr = await fetch(`/api/sketch-studio?progressId=${encodeURIComponent(progressId)}`);
+          if (!pr.ok) return;
+          const pd = await pr.json();
+          if (pd?.data?.progress) setPencilProgress(pd.data.progress);
+        } catch {}
+      }, 1500);
+    }
 
     try {
       const r = await fetch("/api/sketch-studio", {
         method: "POST",
-        body: buildFormData("video", reuseId),
+        body: buildFormData("video", reuseId, progressId),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error?.message || "Failed to render progressive sketch video");
@@ -1134,6 +1173,11 @@ export default function SketchStudioPage() {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
+      if (pencilProgTimerRef.current) {
+        clearInterval(pencilProgTimerRef.current);
+        pencilProgTimerRef.current = null;
+      }
+      setPencilProgress(null);
       setRendering(false);
     }
   }
@@ -2868,11 +2912,11 @@ export default function SketchStudioPage() {
                   <label className="block text-[11px] font-bold text-slate-700">
                     How should it be drawn?
                   </label>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() => setDrawMode("lines_color")}
-                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
                         drawMode === "lines_color"
                           ? "border-slate-900 bg-slate-900 text-white"
                           : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -2883,13 +2927,27 @@ export default function SketchStudioPage() {
                     <button
                       type="button"
                       onClick={() => setDrawMode("lines_only")}
-                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
                         drawMode === "lines_only"
                           ? "border-slate-900 bg-slate-900 text-white"
                           : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                       }`}
                     >
                       Lines Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawMode("pencil_color");
+                        setAspect("9:16");
+                      }}
+                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
+                        drawMode === "pencil_color"
+                          ? "border-indigo-700 bg-indigo-700 text-white"
+                          : "border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
+                      }`}
+                    >
+                      ✏️ Pencil then Colour
                     </button>
                   </div>
                 </div>
@@ -2909,7 +2967,7 @@ export default function SketchStudioPage() {
                       <button
                         key={o.id}
                         type="button"
-                        disabled={drawMode === "lines_only"}
+                        disabled={drawMode !== "lines_color"}
                         onClick={() => setColorOrder(o.id)}
                         className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition disabled:opacity-40 ${
                           colorOrder === o.id
@@ -2950,8 +3008,8 @@ export default function SketchStudioPage() {
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">Format</label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(["9:16", "16:9", "1:1"] as const).map((a) => (
+                  <div className={drawMode === "pencil_color" ? "grid grid-cols-1 gap-1" : "grid grid-cols-3 gap-1"}>
+                    {(drawMode === "pencil_color" ? (["9:16"] as const) : (["9:16", "16:9", "1:1"] as const)).map((a) => (
                       <button
                         key={a}
                         type="button"
@@ -2962,7 +3020,7 @@ export default function SketchStudioPage() {
                             : "border-slate-200 bg-slate-50 text-slate-700"
                         }`}
                       >
-                        {a}
+                        {drawMode === "pencil_color" ? "9:16 (1080×1920 only)" : a}
                       </button>
                     ))}
                   </div>
@@ -3124,6 +3182,81 @@ export default function SketchStudioPage() {
                   </div>
                 </div>
 
+                {/* Pencil then Colour Phase Bar & Optional Face Click Picker */}
+                {drawMode === "pencil_color" && (
+                  <div className="space-y-2.5 pt-2 border-t border-indigo-200">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-indigo-950">
+                          Pencil then Colour Stages ({durationSeconds}s · 9:16 · 30 fps)
+                        </span>
+                        <span className="text-[10px] font-semibold text-indigo-700">
+                          Soft grey shading → Exact upload on final hold
+                        </span>
+                      </div>
+                      <div className="h-5 w-full rounded-lg overflow-hidden border border-indigo-300 flex text-[10px] font-bold">
+                        <div style={{ width: "7%" }} className="bg-slate-200 text-slate-800 flex items-center justify-center">
+                          Line
+                        </div>
+                        <div style={{ width: "8%" }} className="bg-rose-200 text-rose-950 flex items-center justify-center">
+                          Eyes
+                        </div>
+                        <div style={{ width: "33%" }} className="bg-slate-700 text-white flex items-center justify-center">
+                          Light-Skin Shade 33%
+                        </div>
+                        <div style={{ width: "42%" }} className="bg-amber-200 text-amber-950 flex items-center justify-center">
+                          Colouring 42%
+                        </div>
+                        <div style={{ width: "10%" }} className="bg-emerald-200 text-emerald-950 flex items-center justify-center">
+                          Hold
+                        </div>
+                      </div>
+                    </div>
+
+                    {previewSrc && (
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-indigo-950">
+                            🎯 Face Focus (Optional — Auto BlazeFace if empty)
+                          </span>
+                          {pencilFocusPoints.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setPencilFocusPoints([])}
+                              className="text-[10px] font-bold text-indigo-700 hover:underline"
+                            >
+                              Clear ({pencilFocusPoints.length})
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-600">
+                          Click face(s) below so outlines, shading &amp; colouring start there first. Leave empty for automatic BlazeFace detection.
+                        </p>
+                        <div
+                          className="relative mx-auto max-h-56 w-fit cursor-crosshair overflow-hidden rounded-lg border border-indigo-300 bg-white"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                            const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+                            setPencilFocusPoints((prev) => [...prev.slice(-5), { x, y }]);
+                          }}
+                        >
+                          <img src={previewSrc} alt="Click to mark face focus" className="block max-h-56 w-auto select-none pointer-events-none" />
+                          {pencilFocusPoints.map((pt, idx) => (
+                            <span
+                              key={`${pt.x}-${pt.y}-${idx}`}
+                              style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
+                              className="absolute -translate-x-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-emerald-500 border-2 border-white text-[10px] font-black text-white flex items-center justify-center shadow"
+                            >
+                              {idx + 1}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Live Lines vs Colour Split Bar */}
                 {drawMode === "lines_color" && (
                   <div className="space-y-1.5 pt-1 border-t border-slate-200">
@@ -3160,7 +3293,8 @@ export default function SketchStudioPage() {
                 )}
               </div>
 
-              {/* 1-Click Curiosity WIP Thumbnail Generator */}
+              {/* 1-Click Curiosity WIP Thumbnail Generator (hidden for pencil_color) */}
+              {drawMode !== "pencil_color" && (
               <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] font-extrabold text-amber-950 mr-1">
@@ -3199,9 +3333,30 @@ export default function SketchStudioPage() {
                   {thumbLoading ? "Creating Thumbnail…" : "Generate WIP Thumbnail PNG"}
                 </button>
               </div>
+              )}
 
-              {/* Action Buttons: Fast 2s Trace Preview + Full Render */}
+              {/* Live progress bar while Pencil then Colour renders */}
+              {rendering && drawMode === "pencil_color" && pencilProgress && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-indigo-950">
+                    <span>{pencilProgress.label}</span>
+                    <span className="font-mono">{pencilProgress.percent}% · {elapsedSec}s</span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-indigo-100 overflow-hidden">
+                    <div
+                      style={{ width: `${Math.max(2, Math.min(100, pencilProgress.percent))}%` }}
+                      className="h-full bg-indigo-600 transition-all duration-300"
+                    />
+                  </div>
+                  {pencilProgress.detail && (
+                    <p className="text-[10px] text-indigo-800">{pencilProgress.detail}</p>
+                  )}
+                </div>
+              )}
+
+              {/* Action Buttons: Fast 2s Trace Preview (hidden for pencil_color) + Full Render */}
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                {drawMode !== "pencil_color" && (
                 <button
                   type="button"
                   disabled={previewing || rendering || (!selectedFile && !activeStill)}
@@ -3211,6 +3366,7 @@ export default function SketchStudioPage() {
                   <Eye className="h-4 w-4 text-slate-600" />
                   {previewing ? "Tracing Preview…" : "Fast Trace Preview (2s)"}
                 </button>
+                )}
 
                 <button
                   type="button"

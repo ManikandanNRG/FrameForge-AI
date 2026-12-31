@@ -17,7 +17,7 @@ export type SketchPointerVariant =
 export type SketchAspectRatio = "9:16" | "16:9" | "1:1";
 export type SketchFitMode = "contain" | "cover";
 export type SketchSurface = "paper" | "whiteboard" | "chalkboard";
-export type SketchDrawMode = "lines_color" | "lines_only";
+export type SketchDrawMode = "lines_color" | "lines_only" | "pencil_color";
 export type SketchDrawSequence = "full_bw_then_color" | "vignette_by_vignette";
 export type SketchColorOrder = "subject_first" | "background_first" | "sweep";
 export type SketchPenHold = "light" | "medium" | "strong";
@@ -53,6 +53,8 @@ export interface RenderProgressiveSketchOptions {
   thumbnailOnly?: boolean;
   thumbStyle?: SketchThumbnailStyle;
   openingHook?: SketchOpeningHook;
+  focusPoints?: Array<{ x: number; y: number }>;
+  progressJsonPath?: string;
 }
 
 export interface RenderProgressiveSketchResult {
@@ -129,6 +131,88 @@ export async function renderProgressiveSketchVideo(
   const fitMode: SketchFitMode = opts.fitMode ?? "contain";
   const surface: SketchSurface = opts.surface ?? "paper";
   const drawMode: SketchDrawMode = opts.drawMode ?? "lines_color";
+
+  if (drawMode === "pencil_color") {
+    if (opts.previewOnly || opts.thumbnailOnly) {
+      return {
+        success: false,
+        outputPath: opts.outputVideoPath,
+        width: 1080,
+        height: 1920,
+        error: "Trace preview and WIP thumbnails are not supported for Pencil then Colour mode.",
+      };
+    }
+    const pcScriptPath = path.resolve(process.cwd(), "scripts", "pencil_color_video.py");
+    if (!existsSync(pcScriptPath)) {
+      return {
+        success: false,
+        outputPath: opts.outputVideoPath,
+        width: 1080,
+        height: 1920,
+        error: `Missing renderer script at ${pcScriptPath}`,
+      };
+    }
+    const handMap: Record<SketchPointerVariant, string> = {
+      plotter: "plotter_head.png",
+      hand: "hand_tan.png",
+      hand_light: "hand_light.png",
+      hand_tan: "hand_tan.png",
+      hand_dark: "hand_dark.png",
+      feather_pen: "feather_pen.png",
+      peacock_feather: "peacock_feather.png",
+      clean: "",
+    };
+    const handFile = handMap[pointer];
+    const handPath = handFile ? path.resolve(process.cwd(), "scripts", "assets", "hands", handFile) : "";
+    const focusArgs: string[] = [];
+    for (const pt of (opts.focusPoints ?? []).slice(0, 6)) {
+      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        const cx = Math.max(0, Math.min(1, pt.x)).toFixed(4);
+        const cy = Math.max(0, Math.min(1, pt.y)).toFixed(4);
+        focusArgs.push("--focus", `${cx},${cy}`);
+      }
+    }
+    const pcArgs = [
+      ...(pythonBin === "py" ? ["-3"] : []),
+      pcScriptPath,
+      "--input", opts.inputImagePath,
+      "--output", opts.outputVideoPath,
+      "--duration", String(duration),
+      "--fps", String(fps),
+      "--ffmpeg", ffmpegBin,
+      ...(handPath && existsSync(handPath) ? ["--hand", handPath] : []),
+      ...focusArgs,
+      ...(opts.progressJsonPath ? ["--progress-json", opts.progressJsonPath] : []),
+    ];
+    const pcRes = await new Promise<{ code: number; stderr: string }>((resolve) => {
+      const child = spawn(pythonBin, pcArgs, { windowsHide: true });
+      let stderr = "";
+      child.stderr.on("data", (d) => {
+        stderr += d.toString();
+      });
+      child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+      child.on("error", (err) => resolve({ code: 1, stderr: err.message }));
+    });
+    if (pcRes.code !== 0 || !existsSync(opts.outputVideoPath)) {
+      return {
+        success: false,
+        outputPath: opts.outputVideoPath,
+        width: 1080,
+        height: 1920,
+        error: pcRes.stderr.slice(-600) || "Pencil then Colour render failed.",
+      };
+    }
+    const pcProbe = (await probeMedia(opts.outputVideoPath)) as Record<string, Record<string, unknown>> | null;
+    const pcDur = pcProbe?.format ? Number(pcProbe.format.duration) : duration;
+    return {
+      success: true,
+      outputPath: opts.outputVideoPath,
+      width: 1080,
+      height: 1920,
+      durationSeconds: Number.isFinite(pcDur) && pcDur > 0 ? Math.round(pcDur * 100) / 100 : duration,
+    };
+  }
+
   const drawSequence: SketchDrawSequence = opts.drawSequence ?? "full_bw_then_color";
   const colorOrder: SketchColorOrder = opts.colorOrder ?? "subject_first";
   const penHold: SketchPenHold = opts.penHold ?? "medium";

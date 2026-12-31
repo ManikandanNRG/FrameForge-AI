@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db/client";
 import { requireUserId } from "@/lib/auth/session";
 import { DEFAULT_CHANNEL_PRESETS } from "@/lib/series/channel-presets";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { isWithinRoot, normalizeRoot, resolveSafe } from "@/lib/media/paths";
 import { fileSize, sha256File } from "@/lib/media/checksum";
@@ -40,7 +41,7 @@ const VALID_POINTERS = new Set<SketchPointerVariant>([
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_FIT = new Set<SketchFitMode>(["contain", "cover"]);
 const VALID_SURFACES = new Set<SketchSurface>(["paper", "whiteboard", "chalkboard"]);
-const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only"]);
+const VALID_DRAW_MODES = new Set<SketchDrawMode>(["lines_color", "lines_only", "pencil_color"]);
 const VALID_DRAW_SEQUENCES = new Set<SketchDrawSequence>(["full_bw_then_color", "vignette_by_vignette"]);
 const VALID_COLOR_ORDERS = new Set<SketchColorOrder>(["subject_first", "background_first", "sweep"]);
 const VALID_PEN_HOLD = new Set<SketchPenHold>(["light", "medium", "strong"]);
@@ -88,8 +89,22 @@ async function ensureSketchSeries(ownerId: string) {
  * GET — lists the user's cinemascenescetch projects & rendered sketch videos cleanly,
  * completely isolated from Inedible Kitchen and TVKadviser multi-scene pipelines.
  */
-export const GET = apiHandler(async () => {
+export const GET = apiHandler(async (req) => {
   const ownerId = await requireUserId();
+  const url = new URL(req.url);
+  const progressId = url.searchParams.get("progressId")?.trim();
+  if (progressId && /^[a-zA-Z0-9_-]{8,64}$/.test(progressId)) {
+    const pFile = path.join(os.tmpdir(), "sketch-studio-progress", `${progressId}.json`);
+    if (existsSync(pFile)) {
+      try {
+        const raw = await readFile(pFile, "utf-8");
+        return { progress: JSON.parse(raw) };
+      } catch {
+        return { progress: null };
+      }
+    }
+    return { progress: null };
+  }
   const series = await ensureSketchSeries(ownerId);
 
   const projects = await prisma.project.findMany({
@@ -160,6 +175,24 @@ export const POST = apiHandler(async (req) => {
   const rawFit = String(formData.get("fitMode") || "contain").trim() as SketchFitMode;
   const rawSurface = String(formData.get("surface") || "paper").trim() as SketchSurface;
   const rawDrawMode = String(formData.get("drawMode") || "lines_color").trim() as SketchDrawMode;
+  const rawFocusPoints = String(formData.get("focusPoints") || "").trim();
+  const rawProgressId = String(formData.get("progressId") || "").trim();
+  const safeProgressId = /^[a-zA-Z0-9_-]{8,64}$/.test(rawProgressId) ? rawProgressId : "";
+  let focusPoints: Array<{ x: number; y: number }> = [];
+  if (rawFocusPoints) {
+    try {
+      const parsed = JSON.parse(rawFocusPoints);
+      if (Array.isArray(parsed)) {
+        focusPoints = parsed
+          .slice(0, 6)
+          .map((pt) => ({ x: Number(pt?.x), y: Number(pt?.y) }))
+          .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y))
+          .map((pt) => ({ x: Math.max(0, Math.min(1, pt.x)), y: Math.max(0, Math.min(1, pt.y)) }));
+      }
+    } catch {
+      throw badRequest("Invalid focusPoints JSON format.");
+    }
+  }
   const rawDrawSequence = String(formData.get("drawSequence") || "full_bw_then_color").trim() as SketchDrawSequence;
   const rawColorOrder = String(formData.get("colorOrder") || "subject_first").trim() as SketchColorOrder;
   const rawPenHold = String(formData.get("penHold") || "medium").trim() as SketchPenHold;
@@ -180,10 +213,13 @@ export const POST = apiHandler(async (req) => {
   const existingProjectId = String(formData.get("projectId") || "").trim();
 
   const pointer: SketchPointerVariant = VALID_POINTERS.has(rawPointer) ? rawPointer : "plotter";
-  const aspect: SketchAspectRatio = VALID_ASPECTS.has(rawAspect) ? rawAspect : "9:16";
+  const drawMode: SketchDrawMode = VALID_DRAW_MODES.has(rawDrawMode) ? rawDrawMode : "lines_color";
+  if (drawMode === "pencil_color" && (previewOnly || thumbnailOnly)) {
+    throw badRequest("Trace preview and WIP thumbnails are not supported for Pencil then Colour mode.");
+  }
+  const aspect: SketchAspectRatio = drawMode === "pencil_color" ? "9:16" : (VALID_ASPECTS.has(rawAspect) ? rawAspect : "9:16");
   const fitMode: SketchFitMode = VALID_FIT.has(rawFit) ? rawFit : "contain";
   const surface: SketchSurface = VALID_SURFACES.has(rawSurface) ? rawSurface : "paper";
-  const drawMode: SketchDrawMode = VALID_DRAW_MODES.has(rawDrawMode) ? rawDrawMode : "lines_color";
   const drawSequence: SketchDrawSequence = VALID_DRAW_SEQUENCES.has(rawDrawSequence)
     ? rawDrawSequence
     : "full_bw_then_color";
@@ -489,24 +525,39 @@ export const POST = apiHandler(async (req) => {
   const videoFilename = `cinema-sketch-${pointer}-${surface}-v${Date.now()}.mp4`;
   const videoPath = resolveSafe(videoDir, videoFilename);
 
-  const rendered = await renderProgressiveSketchVideo({
-    inputImagePath: sourceImagePath,
-    outputVideoPath: videoPath,
-    pointer,
-    aspect,
-    fitMode,
-    surface,
-    drawMode,
-    drawSequence,
-    colorOrder,
-    penHold,
-    linesRatio,
-    durationSeconds,
-    fps: 30,
-    audioStyle,
-    customAudioPath: resolvedCustomAudioPath,
-    openingHook,
-  });
+  const progressDir = path.join(os.tmpdir(), "sketch-studio-progress");
+  const progressJsonPath = safeProgressId && drawMode === "pencil_color" ? path.join(progressDir, `${safeProgressId}.json`) : undefined;
+  if (progressJsonPath) {
+    await mkdir(progressDir, { recursive: true });
+  }
+
+  let rendered;
+  try {
+    rendered = await renderProgressiveSketchVideo({
+      inputImagePath: sourceImagePath,
+      outputVideoPath: videoPath,
+      pointer,
+      aspect,
+      fitMode,
+      surface,
+      drawMode,
+      drawSequence,
+      colorOrder,
+      penHold,
+      linesRatio,
+      durationSeconds,
+      fps: 30,
+      audioStyle,
+      customAudioPath: resolvedCustomAudioPath,
+      openingHook,
+      focusPoints: drawMode === "pencil_color" ? focusPoints : undefined,
+      progressJsonPath,
+    });
+  } finally {
+    if (progressJsonPath) {
+      await rm(progressJsonPath, { force: true }).catch(() => {});
+    }
+  }
 
   if (!rendered.success || !existsSync(videoPath)) {
     throw badRequest(rendered.error || "Sketch rendering failed.");

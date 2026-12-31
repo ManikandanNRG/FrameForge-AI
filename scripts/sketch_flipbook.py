@@ -3616,20 +3616,23 @@ def _draw_fixed_cutout_stand_back(
     tab_w: int,
     tab_h: int = 56,
     insert_span: Optional[Tuple[int, int]] = None,
+    offset_x: int = 0,
+    draw_table_shadow: bool = True,
 ) -> Tuple[int, int]:
     """Draws the grounded tabletop contact shadow, subtle rear folded bevel, and tight insertion slot crease."""
-    tx0 = (total_w - tab_w) // 2
+    tx0 = (total_w - tab_w) // 2 + offset_x
     tx1 = tx0 + tab_w
     ty0 = stand_top_y
     ty1 = ty0 + tab_h
 
-    # Tight grounded table contact shadow sitting squarely ON the tabletop (never spilling past shelf lip)
-    sh = Image.new("RGBA", (total_w, ty1 + 24), (0, 0, 0, 0))
-    sh_dr = ImageDraw.Draw(sh)
-    sh_dr.rounded_rectangle((tx0 - 12, ty1 - 10, tx1 + 12, ty1 + 9), radius=9, fill=(32, 28, 24, 72))
-    sh_dr.rounded_rectangle((tx0 - 2, ty1 - 4, tx1 + 2, ty1 + 5), radius=4, fill=(24, 20, 18, 86))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
-    canvas.alpha_composite(sh)
+    if draw_table_shadow:
+        # Tight grounded table contact shadow sitting squarely ON the tabletop (never spilling past shelf lip)
+        sh = Image.new("RGBA", (total_w, ty1 + 24), (0, 0, 0, 0))
+        sh_dr = ImageDraw.Draw(sh)
+        sh_dr.rounded_rectangle((tx0 - 12, ty1 - 10, tx1 + 12, ty1 + 9), radius=9, fill=(32, 28, 24, 72))
+        sh_dr.rounded_rectangle((tx0 - 2, ty1 - 4, tx1 + 2, ty1 + 5), radius=4, fill=(24, 20, 18, 86))
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
+        canvas.alpha_composite(sh)
 
     dr = ImageDraw.Draw(canvas)
     rim_h = max(6, int(round(tab_h * 0.14)))
@@ -3657,9 +3660,11 @@ def _draw_fixed_cutout_stand_tab(
     font_num: ImageFont.ImageFont,
     tab_h: int = 56,
     insert_span: Optional[Tuple[int, int]] = None,
+    offset_x: int = 0,
+    num_jitter: Tuple[int, int] = (0, 0),
 ) -> Tuple[int, int]:
     """Draws the realistic textured cardstock holder front + low-profile folded front easel brace resting ON the table."""
-    tx0 = (total_w - tab_w) // 2
+    tx0 = (total_w - tab_w) // 2 + offset_x
     tx1 = tx0 + tab_w
     ty0 = stand_top_y
     ty1 = ty0 + tab_h
@@ -3693,12 +3698,18 @@ def _draw_fixed_cutout_stand_tab(
     bbox = dr.textbbox((0, 0), label, font=font_num)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    dr.text((tx1 - tw - max(16, int(tab_w * 0.04)), ty1 - th - max(11, int(tab_h * 0.24))), label, fill=(48, 52, 68, 238), font=font_num)
+    nx_off, ny_off = num_jitter
+    dr.text(
+        (tx1 - tw - max(16, int(tab_w * 0.04)) + nx_off, ty1 - th - max(11, int(tab_h * 0.24)) + ny_off),
+        label,
+        fill=(48, 52, 68, 238),
+        font=font_num,
+    )
 
     # Low-profile folded white front easel brace seated squarely ON tabletop (never drops off shelf front lip)
     clip_w = max(124, int(round(tab_w * 0.30)))
     clip_h = max(26, int(round(tab_h * 0.56)))
-    cx0 = (total_w - clip_w) // 2
+    cx0 = (total_w - clip_w) // 2 + offset_x
     cx1 = cx0 + clip_w
     cy0 = ty1 - clip_h + 4
     cy1 = ty1 + 4
@@ -3757,10 +3768,30 @@ def _compose_cutout_puppet_frame(
 
     stand_top_y, tab_h, fixed_tab_w = _cutout_stand_geometry(total_w, total_h)
     stand_cx = total_w // 2
-    max_dx = max(40, int(fixed_tab_w * 0.24))
-    clamped_dx = int(max(-max_dx, min(max_dx, src_dx)))
 
-    px = stand_cx - (pup_body.width // 2) + clamped_dx
+    # Plan B: Heavy base mostly anchored on tabletop + lively hand-swapped cutout card slip inside the slot
+    rng = np.random.default_rng(seed * 31 + card_idx * 17 + 7)
+    res_s = total_w / 720.0
+    stand_dx = int(round(float(rng.uniform(-2.0, 2.0)) * res_s))
+    stand_dy = int(round(float(rng.uniform(-1.0, 1.0)) * res_s))
+    stand_ang = float(rng.uniform(-0.15, 0.15))
+    card_slip_x = int(round(float(rng.uniform(-5.5, 5.5)) * res_s))
+    card_slip_y = int(round(float(rng.uniform(-6.0, 6.0)) * res_s))
+    card_ang = float(rng.uniform(-0.95, 0.95))
+    num_jitter = (
+        int(round(float(rng.uniform(-1.5, 1.5)) * res_s)),
+        int(round(float(rng.uniform(-1.0, 1.0)) * res_s)),
+    )
+
+    # Independent cutout insertion tilt inside the slot
+    if abs(card_ang) > 0.05:
+        pup_body = pup_body.rotate(card_ang, expand=True, resample=Image.Resampling.BICUBIC)
+
+    eff_stand_y = stand_top_y + stand_dy
+    max_dx = max(40, int(fixed_tab_w * 0.24))
+    clamped_dx = int(max(-max_dx, min(max_dx, src_dx + card_slip_x)))
+
+    px = stand_cx + stand_dx - (pup_body.width // 2) + clamped_dx
     px = max(4, min(total_w - pup_body.width - 4, px)) if pup_body.width <= total_w - 8 else (total_w - pup_body.width) // 2
 
     # Ensure the dancer's bottom skirt NEVER pokes outside the left or right edge of the stand holder
@@ -3768,7 +3799,8 @@ def _compose_cutout_puppet_frame(
     margin = max(14, int(round(total_w * 0.022)))
     needed_w = (sk_r - sk_l) + margin * 2
     eff_tab_w = min(total_w - 24, max(fixed_tab_w, needed_w))
-    tx0 = (total_w - eff_tab_w) // 2
+    stand_dx_clamped = max(12 - (total_w - eff_tab_w) // 2, min((total_w - 12 - eff_tab_w) - (total_w - eff_tab_w) // 2, stand_dx))
+    tx0 = (total_w - eff_tab_w) // 2 + stand_dx_clamped
     tx1 = tx0 + eff_tab_w
     if px + sk_l < tx0 + margin:
         px += (tx0 + margin) - (px + sk_l)
@@ -3776,24 +3808,44 @@ def _compose_cutout_puppet_frame(
         px -= (px + sk_r) - (tx1 - margin)
     insert_span = (max(tx0 + 6, px + sk_l), min(tx1 - 6, px + sk_r))
 
-    py = stand_top_y + 14 - pup_body.height - max(0, src_lift)
+    py = eff_stand_y + 14 + card_slip_y - pup_body.height - max(0, src_lift)
 
-    _draw_fixed_cutout_stand_back(canvas, total_w, stand_top_y, eff_tab_w, tab_h=tab_h, insert_span=insert_span)
+    # Tabletop ground contact shadow stays anchored directly under the shifted holder on the flat table
+    ty1_sh = eff_stand_y + tab_h
+    base_sh = Image.new("RGBA", (total_w, ty1_sh + 24), (0, 0, 0, 0))
+    bsh_dr = ImageDraw.Draw(base_sh)
+    bsh_dr.rounded_rectangle((tx0 - 12, ty1_sh - 10, tx1 + 12, ty1_sh + 9), radius=9, fill=(32, 28, 24, 72))
+    bsh_dr.rounded_rectangle((tx0 - 2, ty1_sh - 4, tx1 + 2, ty1_sh + 5), radius=4, fill=(24, 20, 18, 86))
+    base_sh = base_sh.filter(ImageFilter.GaussianBlur(radius=6))
+    canvas.alpha_composite(base_sh)
+
+    # Compose stand back + cutout + stand front onto a transparent layer so the whole piece tilts together organically
+    assembly = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    _draw_fixed_cutout_stand_back(
+        assembly,
+        total_w,
+        eff_stand_y,
+        eff_tab_w,
+        tab_h=tab_h,
+        insert_span=insert_span,
+        offset_x=stand_dx_clamped,
+        draw_table_shadow=False,
+    )
 
     body_bottom = py + pup_body.height
-    if body_bottom < stand_top_y + 12:
+    if body_bottom < eff_stand_y + 12:
         sx0 = max(tx0 + 18, insert_span[0] + 6)
         sx1 = min(tx1 - 18, insert_span[1] - 6)
         if sx1 - sx0 < 44:
             mid_s = (sx0 + sx1) // 2
             sx0, sx1 = max(tx0 + 18, mid_s - 22), min(tx1 - 18, mid_s + 22)
         if sx1 > sx0 + 12:
-            ImageDraw.Draw(canvas).rectangle(
-                (sx0, max(0, body_bottom - 6), sx1, stand_top_y + 14),
+            ImageDraw.Draw(assembly).rectangle(
+                (sx0, max(0, body_bottom - 6), sx1, eff_stand_y + 14),
                 fill=(246, 244, 240, 255),
             )
 
-    # Cast soft back-wall drop shadow (padded before blur so skirt edges never clip) faded cleanly above stand_top_y
+    # Cast soft back-wall drop shadow (padded before blur so skirt edges never clip) faded cleanly above eff_stand_y
     sh_pad = 24
     alpha_ch = pup_body.split()[-1]
     sh_alpha = Image.new("L", (pup_body.width + sh_pad * 2, pup_body.height + sh_pad * 2), 0)
@@ -3802,7 +3854,7 @@ def _compose_cutout_puppet_frame(
     sh = Image.new("RGBA", sh_alpha.size, (18, 16, 22, 255))
     sh.putalpha(sh_alpha)
     sh_y = py + 10 - sh_pad
-    clip_rows = max(0, stand_top_y - sh_y)
+    clip_rows = max(0, eff_stand_y - sh_y)
     if clip_rows > 0:
         sh_crop = sh.crop((0, 0, sh.width, min(sh.height, clip_rows)))
         fade_h = min(14, sh_crop.height)
@@ -3810,12 +3862,28 @@ def _compose_cutout_puppet_frame(
             sh_a = np.asarray(sh_crop.split()[-1], dtype=np.float32).copy()
             sh_a[-fade_h:, :] *= np.linspace(1.0, 0.0, fade_h, dtype=np.float32)[:, None]
             sh_crop.putalpha(Image.fromarray(np.clip(sh_a, 0, 255).astype(np.uint8), mode="L"))
-        canvas.alpha_composite(sh_crop, dest=(px + 9 - sh_pad, sh_y))
+        assembly.alpha_composite(sh_crop, dest=(px + 9 - sh_pad, sh_y))
 
-    canvas.alpha_composite(pup_body, dest=(px, py))
+    assembly.alpha_composite(pup_body, dest=(px, py))
     _draw_fixed_cutout_stand_tab(
-        canvas, total_w, stand_top_y, eff_tab_w, card_idx, font_num, tab_h=tab_h, insert_span=insert_span
+        assembly,
+        total_w,
+        eff_stand_y,
+        eff_tab_w,
+        card_idx,
+        font_num,
+        tab_h=tab_h,
+        insert_span=insert_span,
+        offset_x=stand_dx_clamped,
+        num_jitter=num_jitter,
     )
+    if abs(stand_ang) > 0.05:
+        assembly = assembly.rotate(
+            stand_ang,
+            resample=Image.Resampling.BICUBIC,
+            center=(stand_cx + stand_dx_clamped, eff_stand_y + tab_h // 2),
+        )
+    canvas.alpha_composite(assembly)
     return canvas.convert("RGB")
 
 
@@ -5633,7 +5701,14 @@ def render_flipbook_video(
     studio_bg: str = "warm_spotlight",
     face_style: Optional[str] = None,
     costume_palette: str = "original",
+    stickman_type: str = "classic_hollow",
+    stickman_show_face: bool = True,
 ) -> None:
+    if flip_style == "solo_stickman":
+        art_style = "stickman"
+    if art_style == "stickman" and flip_style == "cutout_puppets":
+        flip_style = "solo_stickman"
+    is_stickman = art_style == "stickman"
     eff_face_style = (
         "minimal_clean"
         if art_style == "paper_sketch_blank"
@@ -5693,11 +5768,16 @@ def render_flipbook_video(
         (bool(input_grid) and _is_clean_white_paper_card(cr)) or _is_clean_white_paper_card(cr)
         for cr in cropped_frames
     ]
-    need_isolator = (isolate_subject or flip_style == "cutout_puppets") and not all(clean_flags)
-    use_sam2 = (isolation_backend == "sam2") and bool(input_video) and need_isolator and (not preview_only)
+    need_isolator = (not is_stickman) and (isolate_subject or flip_style == "cutout_puppets") and not all(clean_flags)
+    use_sam2 = (not is_stickman) and (isolation_backend == "sam2") and bool(input_video) and need_isolator and (not preview_only)
     forced_shot_starts: Optional[List[int]] = None
 
-    if use_sam2:
+    if is_stickman:
+        clean_flags = [True] * len(cropped_frames)
+        raw_masks: List[Optional[np.ndarray]] = [None] * len(cropped_frames)
+        masks: List[Optional[np.ndarray]] = raw_masks
+        face_infos = [None] * len(cropped_frames)
+    elif use_sam2:
         _write_flipbook_progress(
             progress_json,
             10,
@@ -5816,7 +5896,47 @@ def render_flipbook_video(
 
     cpu_workers = min(6, max(2, os.cpu_count() or 4))
     n_art = max(1, len(cropped_frames))
-    if art_style == "paper_sketch_blank":
+    if is_stickman:
+        from stickman_renderer import render_stickman_cards
+
+        _write_flipbook_progress(
+            progress_json,
+            24,
+            "stickman_poses",
+            "Tracking Stickman Poses",
+            f"Extracting MediaPipe poses for {n_art} frames...",
+            0,
+            n_art,
+        )
+        shot_cuts = _detect_visual_shot_boundaries(
+            cropped_frames, min_shot_len=max(3, int(round(flip_fps * 0.4)))
+        )
+        if flip_style == "solo_stickman":
+            stick_w, stick_h = width, height
+        elif flip_style == "thumb_flip":
+            stick_w, stick_h = (640, 820) if pad_shape == "tall_portrait" else (860, 560)
+        else:
+            stick_w, stick_h = 720, 1080
+        cards_art = list(
+            render_stickman_cards(
+                cropped_frames,
+                stickman_type=stickman_type,
+                show_face=stickman_show_face,
+                shot_starts=shot_cuts,
+                card_w=stick_w,
+                card_h=stick_h,
+                progress_cb=lambda done_s, tot_s: _write_flipbook_progress(
+                    progress_json,
+                    28 + int(round(46 * (done_s / float(max(1, tot_s))))),
+                    "styling_cards",
+                    f"Drawing Stickman ({stickman_type.replace('_', ' ').title()})",
+                    f"Rendering stickman card {done_s}/{tot_s}",
+                    done_s,
+                    tot_s,
+                ),
+            )
+        )
+    elif art_style == "paper_sketch_blank":
         cards_art_list, masks = _render_paper_sketch_blank_cards(
             cropped_frames,
             masks,
@@ -5915,7 +6035,7 @@ def render_flipbook_video(
         else max(3.0, (len(cards_art) * (3 if len(cards_art) <= 12 else 1)) / max(2.0, flip_fps))
     )
     lyric_entries = _parse_lyrics_spec(lyrics_spec, span_hint)
-    cover_hook_active = bool(cover_photo_hook and input_video and not clean_flags[0] and not anonymize_any)
+    cover_hook_active = bool(cover_photo_hook and input_video and not is_stickman and not clean_flags[0] and not anonymize_any)
     cover_card_rgb = cropped_frames[0] if cover_hook_active else cards_art[0]
 
     # Precompute fixed L-bracket backdrop for desk_cards so registration corners remain anchored on desk
@@ -5984,6 +6104,8 @@ def render_flipbook_video(
                     card_seed=50 + k,
                     pad_shape=pad_shape,
                 )
+            elif flip_style == "solo_stickman":
+                fr = Image.fromarray(cards_art[c_idx], mode="RGB")
             elif flip_style == "cutout_puppets":
                 fr = _compose_cutout_puppet_frame(
                     cutout_dance_bg,
@@ -6174,6 +6296,10 @@ def render_flipbook_video(
                         uniform_canvas=bool(input_grid),
                         shot_layout=shot_layouts[c_idx] if c_idx < len(shot_layouts) else None,
                     )
+                elif flip_style == "solo_stickman":
+                    fr_img = Image.fromarray(art, mode="RGB")
+                    if fr_img.size != (width, height):
+                        fr_img = fr_img.resize((width, height), Image.Resampling.LANCZOS)
                 else:
                     fr_img = _compose_desk_card_frame(
                         desk_with_brackets_rgb, art, c_idx, width, height, font_num, seed=200 + s_idx
@@ -6224,6 +6350,10 @@ def render_flipbook_video(
                 cam_time_sec=end_t_sec,
                 apply_handheld_motion=True,
             )
+        elif flip_style == "solo_stickman":
+            last_fr = Image.fromarray(cards_art[-1], mode="RGB")
+            if last_fr.size != (width, height):
+                last_fr = last_fr.resize((width, height), Image.Resampling.LANCZOS)
         elif flip_style == "cutout_puppets":
             last_fr = _compose_cutout_puppet_frame(
                 cutout_dance_bg,
@@ -6329,8 +6459,8 @@ def main() -> None:
     parser.add_argument("--start-sec", type=float, default=0.0)
     parser.add_argument("--end-sec", type=float, default=12.0)
     parser.add_argument("--flip-fps", type=float, default=5.0)
-    parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets"], default="desk_cards")
-    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint", "oil_paint_warm", "oil_paint_gfpgan", "paper_sketch_blank"], default="flat_comic")
+    parser.add_argument("--flip-style", choices=["desk_cards", "thumb_flip", "cutout_puppets", "solo_stickman"], default="desk_cards")
+    parser.add_argument("--art-style", choices=["flat_comic", "pencil_ink", "color_pencil", "oil_paint", "oil_paint_warm", "oil_paint_gfpgan", "paper_sketch_blank", "stickman"], default="flat_comic")
     parser.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], default="9:16")
     parser.add_argument("--isolate-subject", choices=["0", "1"], default="1")
     parser.add_argument("--anonymize-face", choices=["0", "1"], default="0")
@@ -6351,6 +6481,8 @@ def main() -> None:
     parser.add_argument("--studio-bg", choices=["warm_spotlight", "indigo_studio"], default="warm_spotlight")
     parser.add_argument("--face-style", choices=["drawn", "ghibli_painted", "minimal_clean"], default=None)
     parser.add_argument("--costume-palette", choices=["original", "emerald_gold", "crimson_rose", "royal_violet", "warm_saffron", "peacock_teal"], default="original")
+    parser.add_argument("--stickman-type", choices=["classic_hollow", "cap_mascot", "hiphop_thin", "sketch_mannequin", "solid_line"], default="classic_hollow")
+    parser.add_argument("--stickman-show-face", choices=["0", "1"], default="1")
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
@@ -6413,6 +6545,8 @@ def main() -> None:
         studio_bg=args.studio_bg,
         face_style=args.face_style,
         costume_palette=args.costume_palette,
+        stickman_type=args.stickman_type,
+        stickman_show_face=(args.stickman_show_face == "1"),
     )
     _write_flipbook_progress(args.progress_json, 100, "completed", "Render Complete", "Flipbook video ready!")
 

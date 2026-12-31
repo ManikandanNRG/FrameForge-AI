@@ -294,7 +294,7 @@ export async function renderProgressiveSketchVideo(
   };
 }
 
-export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets";
+export type FlipbookStyle = "desk_cards" | "thumb_flip" | "cutout_puppets" | "solo_stickman";
 export type FlipbookPadShape = "wide_horizontal" | "tall_portrait";
 export type FlipbookArtStyle =
   | "flat_comic"
@@ -303,7 +303,14 @@ export type FlipbookArtStyle =
   | "oil_paint"
   | "oil_paint_warm"
   | "oil_paint_gfpgan"
-  | "paper_sketch_blank";
+  | "paper_sketch_blank"
+  | "stickman";
+export type FlipbookStickmanType =
+  | "classic_hollow"
+  | "cap_mascot"
+  | "hiphop_thin"
+  | "sketch_mannequin"
+  | "solid_line";
 export type FlipbookAudioMode = "song_and_flip" | "song_only" | "paper_asmr" | "custom_audio" | "mute";
 export type FlipbookIsolationBackend = "legacy" | "sam2";
 export type FlipbookStudioBg = "warm_spotlight" | "indigo_studio";
@@ -378,6 +385,8 @@ export interface RenderFlipbookOptions {
   studioBg?: FlipbookStudioBg;
   faceStyle?: FlipbookFaceStyle;
   costumePalette?: FlipbookCostumePalette;
+  stickmanType?: FlipbookStickmanType;
+  stickmanShowFace?: boolean;
   onSpawn?: (pid: number | undefined, killTree: () => void) => void;
 }
 
@@ -546,6 +555,8 @@ export async function renderFlipbookVideo(
       ? "minimal_clean"
       : "drawn";
   const costumePalette: FlipbookCostumePalette = opts.costumePalette ?? "original";
+  const stickmanType: FlipbookStickmanType = opts.stickmanType ?? "classic_hollow";
+  const stickmanShowFace = opts.stickmanShowFace !== false;
 
   let lyricsFilePath: string | undefined;
   if (opts.pageLyrics && opts.pageLyrics.trim()) {
@@ -600,6 +611,8 @@ export async function renderFlipbookVideo(
     "--studio-bg", studioBg,
     "--face-style", faceStyle,
     "--costume-palette", costumePalette,
+    "--stickman-type", stickmanType,
+    "--stickman-show-face", stickmanShowFace ? "1" : "0",
     ...(opts.progressJsonPath ? ["--progress-json", opts.progressJsonPath] : []),
     "--ffmpeg", ffmpegBin,
     ...(opts.previewOnly ? ["--preview-only"] : []),

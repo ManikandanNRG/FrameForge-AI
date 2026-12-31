@@ -297,6 +297,50 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     expect(ogGet.status).toBe(200);
     expect((await ogGet.json()).data.job.artStyle).toBe("oil_paint_gfpgan");
 
+    expect(existsSync(path.resolve(process.cwd(), "scripts", "stickman_renderer.py"))).toBe(true);
+    const stickJob = await enqueue({
+      jobType: FLIPBOOK_JOB_TYPE,
+      requestPayload: {
+        ownerId: mockUserId,
+        flipDir: "C:/tmp/fb-stick-test",
+        outputVideoPath: "C:/tmp/fb-stick-test/out.mp4",
+        outFilename: "out.mp4",
+        progressPath: "C:/tmp/fb-stick-test/progress.json",
+        serverBootId: getFlipbookServerBootId(),
+        titleInput: "Stickman Dance",
+        sourceType: "video",
+        gridCols: 3,
+        gridRows: 2,
+        startSec: 0,
+        endSec: 8,
+        flipFps: 9,
+        flipStyle: "solo_stickman",
+        artStyle: "stickman",
+        stickmanType: "sketch_mannequin",
+        stickmanShowFace: true,
+        aspect: "9:16",
+        isolateSubject: false,
+        anonymizeFace: false,
+        includeIntro: false,
+        coverPhotoHook: false,
+        pageLyrics: "",
+        padShape: "wide_horizontal",
+        cropBottomPercent: 8,
+        audioMode: "song_and_flip",
+        isolationBackend: "legacy",
+      },
+    });
+    const stickGet = await flipbookGet(
+      new NextRequest(`http://localhost:3000/api/sketch-studio/flipbook?jobId=${stickJob.id}`),
+      { params: Promise.resolve({}) }
+    );
+    expect(stickGet.status).toBe(200);
+    const stickJson = await stickGet.json();
+    expect(stickJson.data.job.flipStyle).toBe("solo_stickman");
+    expect(stickJson.data.job.artStyle).toBe("stickman");
+    expect(stickJson.data.job.stickmanType).toBe("sketch_mannequin");
+    expect(stickJson.data.job.stickmanShowFace).toBe(true);
+
     const otherJob = await enqueue({
       jobType: FLIPBOOK_JOB_TYPE,
       requestPayload: {
@@ -320,7 +364,7 @@ describe("Cinema Sketch Feature 1 — Flipbook & Desk-Card Animator", () => {
     expect(cancelJson.data.job.status).toBe("CANCELLED");
 
     await prisma.generationJob.deleteMany({
-      where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id, oilWarmJob.id, oilGfpJob.id] } },
+      where: { id: { in: [ownJob.id, otherJob.id, paperSketchJob.id, oilWarmJob.id, oilGfpJob.id, stickJob.id] } },
     });
   });
 });

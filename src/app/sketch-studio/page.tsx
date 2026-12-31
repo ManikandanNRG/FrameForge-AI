@@ -221,6 +221,7 @@ export default function SketchStudioPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // SpeedPaint & WhiteboardAnimation Controls
+  const [activeStudioTab, setActiveStudioTab] = useState<"drawing" | "flipbook" | "doodle">("drawing");
   const [activeTemplate, setActiveTemplate] = useState<string>("cinema_shorts");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sourceImagePathInput, setSourceImagePathInput] = useState<string | null>(null);
@@ -254,7 +255,7 @@ export default function SketchStudioPage() {
   const [openingHook, setOpeningHook] = useState<OpeningHookOption>("none");
 
   // Song Video -> Keyframe Extractor & 4-Frame Doodle Collage Builder
-  const [showVideoBuilder, setShowVideoBuilder] = useState(false);
+  const [showVideoBuilder, setShowVideoBuilder] = useState(true);
   const [extractingVideo, setExtractingVideo] = useState(false);
   const [extractedVideo, setExtractedVideo] = useState<{
     sourceVideoPath?: string;
@@ -266,7 +267,7 @@ export default function SketchStudioPage() {
   } | null>(null);
 
   // Feature 1: Flipbook & Desk-Card Stop-Motion Studio state
-  const [showFlipbookStudio, setShowFlipbookStudio] = useState(false);
+  const [showFlipbookStudio, setShowFlipbookStudio] = useState(true);
   const [flipSourceType, setFlipSourceType] = useState<"video" | "grid">("video");
   const [flipVideoFile, setFlipVideoFile] = useState<File | null>(null);
   const [flipGridFile, setFlipGridFile] = useState<File | null>(null);
@@ -275,7 +276,7 @@ export default function SketchStudioPage() {
   const [flipStartSec, setFlipStartSec] = useState<number>(0);
   const [flipEndSec, setFlipEndSec] = useState<number>(8);
   const [flipFps, setFlipFps] = useState<number>(5);
-  const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets">("desk_cards");
+  const [flipStyle, setFlipStyle] = useState<"desk_cards" | "thumb_flip" | "cutout_puppets" | "solo_stickman">("desk_cards");
   const [flipStudioBg, setFlipStudioBg] = useState<"warm_spotlight" | "indigo_studio">("warm_spotlight");
   const [flipArtStyle, setFlipArtStyle] = useState<
     | "flat_comic"
@@ -285,7 +286,12 @@ export default function SketchStudioPage() {
     | "oil_paint_warm"
     | "oil_paint_gfpgan"
     | "paper_sketch_blank"
+    | "stickman"
   >("flat_comic");
+  const [stickmanType, setStickmanType] = useState<
+    "classic_hollow" | "cap_mascot" | "hiphop_thin" | "sketch_mannequin" | "solid_line"
+  >("classic_hollow");
+  const [stickmanShowFace, setStickmanShowFace] = useState<boolean>(true);
   const [flipIsolateSubject, setFlipIsolateSubject] = useState<boolean>(true);
   const [flipFaceStyle, setFlipFaceStyle] = useState<"drawn" | "ghibli_painted" | "minimal_clean">("drawn");
   const [flipCostumePalette, setFlipCostumePalette] = useState<
@@ -492,6 +498,7 @@ export default function SketchStudioPage() {
           const dSaved = await rSaved.json();
           if (dSaved.data?.job) {
             setShowFlipbookStudio(true);
+            setActiveStudioTab("flipbook");
             await applyFlipbookJobSnapshot(dSaved.data.job as FlipbookJobState);
             return;
           }
@@ -503,6 +510,7 @@ export default function SketchStudioPage() {
       const dList = await rList.json();
       if (dList.data?.activeJob) {
         setShowFlipbookStudio(true);
+        setActiveStudioTab("flipbook");
         await applyFlipbookJobSnapshot(dList.data.activeJob as FlipbookJobState);
       }
     } catch {
@@ -747,6 +755,7 @@ export default function SketchStudioPage() {
     }
     setTraceSheetPath(null);
     setGeneratedThumb(null);
+    setActiveStudioTab("drawing");
     setError(null);
   }
 
@@ -881,7 +890,9 @@ export default function SketchStudioPage() {
       return;
     }
 
+    const isStickmanNow = flipStyle === "solo_stickman" || flipArtStyle === "stickman";
     const useSam2Now =
+      !isStickmanNow &&
       flipSourceType === "video" &&
       (flipIsolateSubject || flipStyle === "cutout_puppets") &&
       flipIsolationBackend === "sam2" &&
@@ -938,7 +949,9 @@ export default function SketchStudioPage() {
       );
       form.append("flipStyle", flipStyle);
       form.append("studioBg", flipStudioBg);
-      form.append("artStyle", flipArtStyle);
+      form.append("artStyle", isStickmanNow ? "stickman" : flipArtStyle);
+      form.append("stickmanType", stickmanType);
+      form.append("stickmanShowFace", stickmanShowFace ? "1" : "0");
       form.append("aspect", aspect);
       form.append("startSec", String(flipStartSec));
       form.append("endSec", String(flipEndSec));
@@ -993,9 +1006,13 @@ export default function SketchStudioPage() {
                 ? "Desk Cards"
                 : flipStyle === "cutout_puppets"
                 ? "Paper-Cutout Puppets"
+                : flipStyle === "solo_stickman"
+                ? "Solo 2D Stickman"
                 : "Thumb Pad"
             } · ${
-              flipArtStyle === "flat_comic"
+              isStickmanNow
+                ? `Stickman (${stickmanType.replace(/_/g, " ")}${stickmanShowFace ? ", face on" : ""})`
+                : flipArtStyle === "flat_comic"
                 ? "Bold Cartoon / Doodle"
                 : flipArtStyle === "color_pencil"
                 ? "Colored Pencil"
@@ -1304,7 +1321,70 @@ export default function SketchStudioPage() {
           </div>
         )}
 
-        {/* Quick-Start Templates (SpeedPaint style) */}
+        {/* Clean Top Navigation Tabs: 1. Drawing Sketch · 2. Flipbook & Stickman · 3. Doodle Collage */}
+        <div className="grid gap-2.5 sm:grid-cols-3 rounded-2xl border border-slate-200 bg-slate-100/80 p-1.5">
+          {(
+            [
+              {
+                id: "drawing" as const,
+                badge: "1",
+                title: "Drawing Sketch",
+                subtitle: "Image prompts, speed-paint & Pencil-then-Colour",
+                activeCls: "bg-white border-rose-300 text-rose-800 shadow-xs ring-1 ring-rose-500/20",
+                badgeCls: "bg-rose-600 text-white",
+              },
+              {
+                id: "flipbook" as const,
+                badge: "2",
+                title: "Flipbook & Stickman",
+                subtitle: "Desk cards, thumb pad, cutouts & 5 stickman styles",
+                activeCls: "bg-white border-amber-300 text-amber-900 shadow-xs ring-1 ring-amber-500/20",
+                badgeCls: "bg-amber-600 text-white",
+              },
+              {
+                id: "doodle" as const,
+                badge: "3",
+                title: "Doodle Collage",
+                subtitle: "Song MP4 → 4-frame oil-paint / doodle sheet",
+                activeCls: "bg-white border-indigo-300 text-indigo-900 shadow-xs ring-1 ring-indigo-500/20",
+                badgeCls: "bg-indigo-600 text-white",
+              },
+            ]
+          ).map((tab) => {
+            const isActive = activeStudioTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveStudioTab(tab.id);
+                  if (tab.id === "flipbook") setShowFlipbookStudio(true);
+                  if (tab.id === "doodle") setShowVideoBuilder(true);
+                }}
+                className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                  isActive
+                    ? tab.activeCls
+                    : "border-transparent text-slate-600 hover:bg-white/70 hover:text-slate-900"
+                }`}
+              >
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold ${
+                    isActive ? tab.badgeCls : "bg-slate-200 text-slate-600"
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-extrabold truncate">{tab.title}</span>
+                  <span className="block text-[10px] text-slate-500 truncate">{tab.subtitle}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Quick-Start Templates (Drawing Sketch tab only) */}
+        {activeStudioTab === "drawing" && (
         <div className="space-y-2">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
             Start From A Preset Template
@@ -1327,11 +1407,13 @@ export default function SketchStudioPage() {
             ))}
           </div>
         </div>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left Column: Video Collage Builder + Art Prompt Helper + Upload & SpeedPaint/Whiteboard Controls */}
+          {/* Left Column: Active Studio Tab Workspace */}
           <div className="lg:col-span-7 space-y-5">
-            {/* Step 0: Song Video -> Keyframe Picker + 4-Frame Oil-Paint / Doodle Collage Builder */}
+            {/* Tab 3: Song Video -> Keyframe Picker + 4-Frame Oil-Paint / Doodle Collage Builder */}
+            {activeStudioTab === "doodle" && (
             <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1580,8 +1662,10 @@ export default function SketchStudioPage() {
                 </div>
               )}
             </div>
+            )}
 
-            {/* Feature 1: Flipbook & Desk-Card Stop-Motion Studio */}
+            {/* Tab 2: Flipbook, Desk-Card & 2D Stickman Studio */}
+            {activeStudioTab === "flipbook" && (
             <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -2100,38 +2184,50 @@ export default function SketchStudioPage() {
                     </div>
                   )}
 
-                  {/* Flipbook Styling & Audio Controls */}
+                  {/* Flipbook Staging, Art Style & Audio Controls */}
                   <div className="grid gap-2.5 sm:grid-cols-3">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-700 mb-1">Flipbook Staging</label>
                       <select
                         value={flipStyle}
-                        onChange={(e) =>
-                          setFlipStyle(e.target.value as "desk_cards" | "thumb_flip" | "cutout_puppets")
-                        }
+                        onChange={(e) => {
+                          const nextStyle = e.target.value as
+                            | "desk_cards"
+                            | "thumb_flip"
+                            | "cutout_puppets"
+                            | "solo_stickman";
+                          setFlipStyle(nextStyle);
+                          if (nextStyle === "solo_stickman") {
+                            setFlipArtStyle("stickman");
+                          }
+                        }}
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
                         <option value="desk_cards">🃏 Desk Cards (L-Marks + Card Spread)</option>
                         <option value="cutout_puppets">✂️ Paper-Cutout Puppets (Kalyani Style)</option>
                         <option value="thumb_flip">👍 Thumb-Flip Pad (Notebook)</option>
+                        <option value="solo_stickman">🏃 Solo 2D Stickman (Full Screen MP4)</option>
                       </select>
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-700 mb-1">Sketch Look</label>
                       <select
-                        value={flipArtStyle}
-                        onChange={(e) =>
-                          setFlipArtStyle(
-                            e.target.value as
-                              | "flat_comic"
-                              | "pencil_ink"
-                              | "color_pencil"
-                              | "oil_paint"
-                              | "oil_paint_warm"
-                              | "oil_paint_gfpgan"
-                              | "paper_sketch_blank"
-                          )
-                        }
+                        value={flipStyle === "solo_stickman" ? "stickman" : flipArtStyle}
+                        onChange={(e) => {
+                          const nextArt = e.target.value as
+                            | "flat_comic"
+                            | "pencil_ink"
+                            | "color_pencil"
+                            | "oil_paint"
+                            | "oil_paint_warm"
+                            | "oil_paint_gfpgan"
+                            | "paper_sketch_blank"
+                            | "stickman";
+                          setFlipArtStyle(nextArt);
+                          if (nextArt === "stickman" && flipStyle === "cutout_puppets") {
+                            setFlipStyle("solo_stickman");
+                          }
+                        }}
                         className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800"
                       >
                         <option value="flat_comic">🎨 Bold Cartoon / Doodle</option>
@@ -2139,6 +2235,7 @@ export default function SketchStudioPage() {
                         <option value="oil_paint_warm">✨ Oil Paint — Warm Face Polish ($0)</option>
                         <option value="oil_paint_gfpgan">💎 Oil Paint + GFPGAN v1.4 Face Restore ($0 Local)</option>
                         <option value="paper_sketch_blank">🗒️ 5-Color Paper Sketch (Blank Face)</option>
+                        <option value="stickman">🕺 2D Stickman Animation (5 Styles)</option>
                         <option value="color_pencil">🖍️ Colored Pencil</option>
                         <option value="pencil_ink">✏️ B&amp;W Pencil Ink</option>
                       </select>
@@ -2165,7 +2262,69 @@ export default function SketchStudioPage() {
                     </div>
                   </div>
 
-                  {flipStyle === "cutout_puppets" && (
+                  {(flipStyle === "solo_stickman" || flipArtStyle === "stickman") && (
+                    <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-extrabold text-emerald-950">
+                            🕺 2D Stickman Character Style &amp; Expression
+                          </p>
+                          <p className="text-[9px] text-emerald-800/80">
+                            Uses fast MediaPipe pose tracking — zero face likeness, works in Solo MP4, Thumb-Flip Pad &amp; Desk Cards.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStickmanShowFace((v) => !v)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-extrabold transition ${
+                            stickmanShowFace
+                              ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {stickmanShowFace ? "😊 Show Face: ON" : "⚪ Show Face: OFF"}
+                        </button>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                        {(
+                          [
+                            { id: "classic_hollow", label: "1. Classic Hollow", hint: "Bold outline · face toggle" },
+                            { id: "cap_mascot", label: "2. Cap Mascot", hint: "Sticker · thumb/fingers" },
+                            { id: "hiphop_thin", label: "3. Hip-Hop Thin", hint: "Minimal line · faceless" },
+                            { id: "sketch_mannequin", label: "4. Pencil Sketch", hint: "Crosshairs / soft face" },
+                            { id: "solid_line", label: "5. Solid Black", hint: "Classic GIF · faceless" },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setStickmanType(st.id)}
+                            className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                              stickmanType === st.id
+                                ? "border-emerald-600 bg-white ring-1 ring-emerald-500/30 text-emerald-950 shadow-xs"
+                                : "border-emerald-200/80 bg-white/60 text-slate-700 hover:bg-white"
+                            }`}
+                          >
+                            <span className="block text-[11px] font-extrabold">{st.label}</span>
+                            <span className="block text-[9px] text-slate-500 mt-0.5">{st.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[9px] text-emerald-900/75">
+                        {stickmanType === "hiphop_thin" || stickmanType === "solid_line"
+                          ? "Types 3 & 5 stay cleanly faceless to match their minimalist silhouettes."
+                          : stickmanType === "sketch_mannequin"
+                          ? stickmanShowFace
+                            ? "Show Face ON fades the + guide lines lightly and sketches soft eyes + smile."
+                            : "Show Face OFF keeps the bold classic + artist construction crosshairs."
+                          : stickmanShowFace
+                          ? "Show Face ON adds clean animated eyes & smile that gently shift when turning."
+                          : "Show Face OFF keeps the classic blank head silhouette."}
+                      </p>
+                    </div>
+                  )}
+
+                  {flipStyle === "cutout_puppets" && flipArtStyle !== "stickman" && (
                     <div className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-[11px] font-extrabold text-slate-900">
@@ -2187,6 +2346,7 @@ export default function SketchStudioPage() {
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {!(flipStyle === "solo_stickman" || flipArtStyle === "stickman") && (
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 flex-1">
                       <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 cursor-pointer">
                         <input
@@ -2281,6 +2441,7 @@ export default function SketchStudioPage() {
                         </span>
                       </label>
                     </div>
+                    )}
 
                   {flipStyle === "thumb_flip" && (
                     <div className="w-full rounded-xl border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
@@ -2331,7 +2492,9 @@ export default function SketchStudioPage() {
                     </div>
                   )}
 
-                  {flipSourceType === "video" && (flipIsolateSubject || flipStyle === "cutout_puppets") && (
+                  {flipSourceType === "video" &&
+                    !(flipStyle === "solo_stickman" || flipArtStyle === "stickman") &&
+                    (flipIsolateSubject || flipStyle === "cutout_puppets") && (
                     <div className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -2638,8 +2801,11 @@ export default function SketchStudioPage() {
                 </div>
               )}
             </div>
+            )}
 
-            {/* Step 1: Universal Art Prompt & Shorts Pack */}
+            {/* Tab 1: Universal Art Prompt & Shorts Pack */}
+            {activeStudioTab === "drawing" && (
+            <>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -3388,6 +3554,8 @@ export default function SketchStudioPage() {
                 </button>
               </div>
             </div>
+            </>
+            )}
           </div>
 
           {/* Right Column: Dynamic Preview, Trace Sheet & Library */}

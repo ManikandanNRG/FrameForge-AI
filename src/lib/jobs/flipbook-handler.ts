@@ -18,6 +18,7 @@ import {
   type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
   type FlipbookPadShape,
+  type FlipbookStickmanType,
   type FlipbookStudioBg,
   type FlipbookStyle,
   type Sam2ShotClick,
@@ -80,6 +81,8 @@ export interface FlipbookJobPayload {
   studioBg?: FlipbookStudioBg;
   faceStyle?: FlipbookFaceStyle;
   costumePalette?: FlipbookCostumePalette;
+  stickmanType?: FlipbookStickmanType;
+  stickmanShowFace?: boolean;
   isolationBackend: FlipbookIsolationBackend;
   sam2Clicks?: Sam2ShotClick[];
 }
@@ -92,6 +95,8 @@ export interface FlipbookJobSnapshot {
   title: string;
   flipStyle: FlipbookStyle;
   artStyle: FlipbookArtStyle;
+  stickmanType?: FlipbookStickmanType;
+  stickmanShowFace?: boolean;
   flipFps: number;
   isolationBackend: FlipbookIsolationBackend;
   sourceVideoPath: string | null;
@@ -238,6 +243,8 @@ export async function getFlipbookJobSnapshot(
     title: reqPayload.titleInput || "Cinema Flipbook",
     flipStyle: reqPayload.flipStyle,
     artStyle: reqPayload.artStyle,
+    stickmanType: reqPayload.stickmanType,
+    stickmanShowFace: reqPayload.stickmanShowFace,
     flipFps: reqPayload.flipFps,
     isolationBackend: reqPayload.isolationBackend,
     sourceVideoPath: reqPayload.inputVideoPath ?? null,
@@ -365,6 +372,8 @@ export function launchFlipbookJobInBackground(jobId: string): void {
         studioBg: reqPayload.studioBg,
         faceStyle: reqPayload.faceStyle,
         costumePalette: reqPayload.costumePalette,
+        stickmanType: reqPayload.stickmanType,
+        stickmanShowFace: reqPayload.stickmanShowFace,
         isolationBackend: reqPayload.isolationBackend,
         sam2Clicks: reqPayload.sam2Clicks,
         progressJsonPath: reqPayload.progressPath,

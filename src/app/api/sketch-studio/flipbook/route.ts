@@ -24,6 +24,7 @@ import {
   type FlipbookFaceStyle,
   type FlipbookIsolationBackend,
   type FlipbookPadShape,
+  type FlipbookStickmanType,
   type FlipbookStudioBg,
   type FlipbookStyle,
   type Sam2ShotClick,
@@ -34,7 +35,12 @@ const ALLOWED_VIDEO_EXT = new Set(["mp4", "mov", "webm", "mkv", "m4v"]);
 const ALLOWED_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp"]);
 const ALLOWED_AUDIO_EXT = new Set(["mp3", "wav", "m4a", "aac", "ogg"]);
 
-const VALID_FLIP_STYLES = new Set<FlipbookStyle>(["desk_cards", "thumb_flip", "cutout_puppets"]);
+const VALID_FLIP_STYLES = new Set<FlipbookStyle>([
+  "desk_cards",
+  "thumb_flip",
+  "cutout_puppets",
+  "solo_stickman",
+]);
 const VALID_ART_STYLES = new Set<FlipbookArtStyle>([
   "flat_comic",
   "pencil_ink",
@@ -43,6 +49,14 @@ const VALID_ART_STYLES = new Set<FlipbookArtStyle>([
   "oil_paint_warm",
   "oil_paint_gfpgan",
   "paper_sketch_blank",
+  "stickman",
+]);
+const VALID_STICKMAN_TYPES = new Set<FlipbookStickmanType>([
+  "classic_hollow",
+  "cap_mascot",
+  "hiphop_thin",
+  "sketch_mannequin",
+  "solid_line",
 ]);
 const VALID_ASPECTS = new Set<SketchAspectRatio>(["9:16", "16:9", "1:1"]);
 const VALID_FACE_STYLES = new Set<FlipbookFaceStyle>(["drawn", "ghibli_painted", "minimal_clean"]);
@@ -136,7 +150,14 @@ export const POST = apiHandler(async (req) => {
   const rawAudioMode = String(formData.get("audioMode") || "song_and_flip").trim() as FlipbookAudioMode;
 
   const flipStyle: FlipbookStyle = VALID_FLIP_STYLES.has(rawFlipStyle) ? rawFlipStyle : "desk_cards";
-  const artStyle: FlipbookArtStyle = VALID_ART_STYLES.has(rawArtStyle) ? rawArtStyle : "flat_comic";
+  const rawValidatedArtStyle: FlipbookArtStyle = VALID_ART_STYLES.has(rawArtStyle) ? rawArtStyle : "flat_comic";
+  const artStyle: FlipbookArtStyle = flipStyle === "solo_stickman" ? "stickman" : rawValidatedArtStyle;
+  const rawStickmanType = String(formData.get("stickmanType") || "classic_hollow").trim() as FlipbookStickmanType;
+  const stickmanType: FlipbookStickmanType = VALID_STICKMAN_TYPES.has(rawStickmanType)
+    ? rawStickmanType
+    : "classic_hollow";
+  const stickmanShowFace =
+    formData.get("stickmanShowFace") !== "0" && formData.get("stickmanShowFace") !== "false";
   const aspect: SketchAspectRatio = VALID_ASPECTS.has(rawAspect) ? rawAspect : "9:16";
   const audioMode: FlipbookAudioMode = VALID_AUDIO_MODES.has(rawAudioMode) ? rawAudioMode : "song_and_flip";
 
@@ -309,6 +330,8 @@ export const POST = apiHandler(async (req) => {
       studioBg,
       faceStyle,
       costumePalette,
+      stickmanType,
+      stickmanShowFace,
       previewOnly: true,
     });
     if (!prevRes.success || !existsSync(previewPath)) {
@@ -355,8 +378,10 @@ export const POST = apiHandler(async (req) => {
     studioBg,
     faceStyle,
     costumePalette,
-    isolationBackend: sourceType === "video" ? isolationBackend : "legacy",
-    sam2Clicks: sourceType === "video" ? sam2Clicks : undefined,
+    stickmanType,
+    stickmanShowFace,
+    isolationBackend: sourceType === "video" && artStyle !== "stickman" ? isolationBackend : "legacy",
+    sam2Clicks: sourceType === "video" && artStyle !== "stickman" ? sam2Clicks : undefined,
   };
 
   const job = await enqueue({

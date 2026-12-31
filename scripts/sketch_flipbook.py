@@ -4028,7 +4028,7 @@ def _draw_flipping_paper_wave(
     xs = np.linspace(0.0, 1.0, 28, dtype=np.float32)
     for si in range(n_sheets):
         sf = (si + 1) / float(n_sheets)
-        lift_amp = (18.0 + 46.0 * sf) * (0.65 + 0.35 * math.sin(min(1.0, flip_phase) * math.pi))
+        lift_amp = (6.0 + 18.0 * sf) * (0.65 + 0.35 * math.sin(min(1.0, flip_phase) * math.pi))
         pts_top: List[Tuple[float, float]] = []
         pts_bot: List[Tuple[float, float]] = []
         for u in xs:
@@ -4038,7 +4038,7 @@ def _draw_flipping_paper_wave(
             pts_top.append((28.0 + float(u) * cw, max(4.0, top_edge_y - wave_rise)))
             pts_bot.append((28.0 + float(u) * cw, top_edge_y + 4.0))
         poly = pts_top + list(reversed(pts_bot))
-        alpha_s = int(round(58 + 38 * (1.0 - sf)))
+        alpha_s = int(round(36 + 24 * (1.0 - sf)))
         dr.polygon(poly, fill=(252, 250, 246, alpha_s))
         dr.line(pts_top, fill=(240, 236, 228, min(190, alpha_s + 50)), width=max(2, 5 - si))
 
@@ -4292,61 +4292,57 @@ def _compose_thumb_flip_frame(
             ImageDraw.Draw(v_sh).line([(dx_v, 0), (dx_v, pad_h - 1)], fill=(26, 22, 18, a_v))
         canvas.alpha_composite(v_sh, dest=(spine_x - 2, py_c))
 
-    # 6.5 Multi-frame Physical Curved Turning-Page Flap sweeping cleanly Right -> Left across book!
+    # 6.5 Multi-frame Subtle Turning-Page Sheet sweeping cleanly Right -> Left (soft motion-blurred paper edge, zero tube/stick!)
     if is_mid_turn:
         turn_frac = float(np.clip(1.0 - flip_phase, 0.08, 0.92))
         crease_x = spine_x + int(round(pad_w * turn_frac))
-        # Natural diagonal arched paper leaf: top lifts & leads leftward ahead of bottom hinge
-        top_x_lead = spine_x + int(round(pad_w * max(0.02, turn_frac - 0.14)))
-        bot_x_hinge = spine_x + int(round(pad_w * min(0.96, turn_frac + 0.04)))
-        leaf_w = max(56, min(130, int(round(pad_w * (0.14 + 0.06 * math.sin(math.pi * turn_frac))))))
-        leaf_lift = int(round(48.0 * math.sin(math.pi * turn_frac) + 22.0 * (1.0 - turn_frac)))
+        top_x_lead = spine_x + int(round(pad_w * max(0.02, turn_frac - 0.035)))
+        bot_x_hinge = spine_x + int(round(pad_w * min(0.97, turn_frac + 0.012)))
+        leaf_w = max(20, min(48, int(round(pad_w * (0.052 + 0.020 * math.sin(math.pi * turn_frac))))))
+        leaf_lift = int(round(5.0 * math.sin(math.pi * turn_frac) + 2.0 * (1.0 - turn_frac)))
 
-        # Soft shadow beneath the lifted turning sheet onto the active page below
-        sh_x0 = max(spine_x, min(top_x_lead, crease_x) - leaf_w // 2 - 22)
-        sh_x1 = min(ox + base_right_x, max(bot_x_hinge, crease_x) + leaf_w // 2 + 22)
+        # Very soft wide shadow hint beneath the fast-moving sheet edge
+        sh_x0 = max(spine_x, min(top_x_lead, crease_x) - leaf_w // 2 - 12)
+        sh_x1 = min(ox + base_right_x, max(bot_x_hinge, crease_x) + leaf_w // 2 + 12)
         if sh_x1 > sh_x0 + 8:
-            sh_l = Image.new("RGBA", (sh_x1 - sh_x0, pad_h + leaf_lift + 36), (0, 0, 0, 0))
+            sh_l = Image.new("RGBA", (sh_x1 - sh_x0, pad_h + leaf_lift + 8), (0, 0, 0, 0))
             dr_sl = ImageDraw.Draw(sh_l)
-            mid_sh_x = (sh_l.width) * 0.45
+            mid_sh_x = sh_l.width * 0.50
             for sxi in range(sh_l.width):
-                dist_u = (sxi - mid_sh_x) / float(max(12, leaf_w * 0.65))
-                a_sh = int(round(62 * math.exp(-(dist_u * dist_u))))
-                dr_sl.line([(sxi, 14), (sxi, sh_l.height - 14)], fill=(22, 16, 10, a_sh))
-            canvas.alpha_composite(sh_l, dest=(sh_x0, py_c - leaf_lift // 2 - 12))
+                dist_u = (sxi - mid_sh_x) / float(max(10, leaf_w * 0.85))
+                a_sh = int(round(14 * math.exp(-(dist_u * dist_u))))
+                dr_sl.line([(sxi, 3), (sxi, sh_l.height - 3)], fill=(22, 16, 10, a_sh))
+            canvas.alpha_composite(sh_l, dest=(sh_x0, py_c - leaf_lift // 2 - 2))
 
-        # Opaque curved paper sheet (completely hides split_x seam behind solid white cardstock!)
-        p_x0 = max(spine_x - 8, top_x_lead - leaf_w // 2 - 16)
-        p_x1 = min(ox + base_right_x + 8, bot_x_hinge + leaf_w // 2 + 16)
-        if p_x1 > p_x0 + 16:
+        # Feathered translucent motion-blurred paper edge hiding the split_x seam cleanly (no hard roll/wand!)
+        p_x0 = max(spine_x - 4, top_x_lead - leaf_w // 2 - 14)
+        p_x1 = min(ox + base_right_x + 4, bot_x_hinge + leaf_w // 2 + 14)
+        if p_x1 > p_x0 + 8:
             pw_box = p_x1 - p_x0
-            ph_box = pad_h + leaf_lift + 42
+            ph_box = pad_h + leaf_lift + 10
             leaf_im = Image.new("RGBA", (pw_box, ph_box), (0, 0, 0, 0))
             dr_lf = ImageDraw.Draw(leaf_im)
-            # Sample arch curve at mid-leaf height cleanly
-            n_strip = 24
+            n_strip = 16
             for si in range(n_strip):
                 u0 = si / float(n_strip)
                 u1 = (si + 1) / float(n_strip)
-                # Diagonal curve from top_x_lead down to bot_x_hinge + arched outward belly
                 lx_top0 = (top_x_lead - p_x0) + (u0 - 0.5) * leaf_w
                 lx_top1 = (top_x_lead - p_x0) + (u1 - 0.5) * leaf_w
-                lx_bot0 = (bot_x_hinge - p_x0) + (u0 - 0.5) * (leaf_w * 0.72)
-                lx_bot1 = (bot_x_hinge - p_x0) + (u1 - 0.5) * (leaf_w * 0.72)
-                yt0 = 18.0 + leaf_lift * (1.0 - math.sin(u0 * math.pi * 0.82)) * 0.65
-                yt1 = 18.0 + leaf_lift * (1.0 - math.sin(u1 * math.pi * 0.82)) * 0.65
-                yb0 = yt0 + pad_h + 6.0 * math.sin(u0 * math.pi)
-                yb1 = yt1 + pad_h + 6.0 * math.sin(u1 * math.pi)
-                # Bright opaque white cardstock with gentle 3D shading + soft air-feather at outer edges
+                lx_bot0 = (bot_x_hinge - p_x0) + (u0 - 0.5) * (leaf_w * 0.92)
+                lx_bot1 = (bot_x_hinge - p_x0) + (u1 - 0.5) * (leaf_w * 0.92)
+                yt0 = 4.0 + leaf_lift * (1.0 - math.sin(u0 * math.pi)) * 0.25
+                yt1 = 4.0 + leaf_lift * (1.0 - math.sin(u1 * math.pi)) * 0.25
+                yb0 = yt0 + pad_h
+                yb1 = yt1 + pad_h
                 um = (u0 + u1) * 0.5
-                col_v = int(218 + 35 * math.sin(um * math.pi))
-                edge_a = 250 if 0.14 <= um <= 0.86 else int(round(250 * min(um / 0.14, (1.0 - um) / 0.14)))
+                # Smooth bell-curve feather peaking softly at 138 alpha — looks like natural fast paper motion blur
+                edge_a = int(round(138.0 * (math.sin(math.pi * um) ** 1.15)))
                 dr_lf.polygon(
                     [(lx_top0, yt0), (lx_top1, yt1), (lx_bot1, yb1), (lx_bot0, yb0)],
-                    fill=(col_v, col_v - 1, col_v - 3, max(0, min(252, edge_a))),
+                    fill=(250, 249, 245, max(0, min(145, edge_a))),
                 )
-            leaf_im = leaf_im.filter(ImageFilter.GaussianBlur(radius=2.6))
-            canvas.alpha_composite(leaf_im, dest=(p_x0, py_c - leaf_lift - 10))
+            leaf_im = leaf_im.filter(ImageFilter.GaussianBlur(radius=6.2))
+            canvas.alpha_composite(leaf_im, dest=(p_x0, py_c - leaf_lift - 2))
     elif flip_phase > 0.15:
         whip_w = max(36, int(round(pad_w * 0.42)))
         whip_band = Image.new("RGBA", (whip_w, pad_h + 24), (0, 0, 0, 0))

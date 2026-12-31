@@ -234,7 +234,7 @@ export default function SketchStudioPage() {
   const [aspect, setAspect] = useState<AspectRatioOption>("9:16");
   const [fitMode, setFitMode] = useState<FitModeOption>("contain");
   const [surface, setSurface] = useState<SurfaceOption>("paper");
-  const [drawMode, setDrawMode] = useState<DrawModeOption>("lines_color");
+  const [drawMode, setDrawMode] = useState<DrawModeOption>("pencil_color");
   const [pencilFocusPoints, setPencilFocusPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [pencilProgress, setPencilProgress] = useState<{
     percent: number;
@@ -415,6 +415,20 @@ export default function SketchStudioPage() {
   const [activeStill, setActiveStill] = useState<SketchMedia | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  function stripFlipbookSuffix(title: string): string {
+    return title.replace(/(\s*\(Flipbook\))+$/gi, "").trim();
+  }
+
+  function cleanFilenameTitle(filename: string): string {
+    return filename
+      .replace(/\.[^.]+$/, "")
+      .replace(/#[^\s]+/g, "")
+      .replace(/[^\p{L}\p{N}\s\-_'&]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 68);
+  }
+
   async function loadProjects() {
     setLoading(true);
     try {
@@ -423,8 +437,26 @@ export default function SketchStudioPage() {
       if (r.ok) {
         const list: SketchProject[] = d.data?.projects ?? [];
         setProjects(list);
+        const params =
+          typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+        const reqProjId = params?.get("projectId")?.trim() || "";
+        const reqTab = params?.get("tab")?.trim() || "";
+        if (reqTab === "flipbook" || reqTab === "doodle" || reqTab === "drawing") {
+          setActiveStudioTab(reqTab);
+        }
+        if (reqProjId) {
+          const found = list.find((p) => p.id === reqProjId);
+          if (found) {
+            selectProject(found, true);
+            if (!reqTab && /\(flipbook\)/i.test(found.title)) {
+              setActiveStudioTab("flipbook");
+            }
+            return;
+          }
+        }
         if (!activeProjectId && list[0]) {
-          selectProject(list[0]);
+          // Show latest render preview without overwriting the new-project name field!
+          selectProject(list[0], false);
         }
       }
     } catch {
@@ -622,10 +654,12 @@ export default function SketchStudioPage() {
     setAudioStyle(tpl.audioStyle);
   }
 
-  function selectProject(p: SketchProject) {
+  function selectProject(p: SketchProject, populateName = true) {
     setActiveProjectId(p.id);
     setTraceSheetPath(null);
-    if (!songOrMovie) setSongOrMovie(p.title);
+    if (populateName) {
+      setSongOrMovie(stripFlipbookSuffix(p.title));
+    }
     const shot = p.scenes?.[0]?.shots?.[0];
     const media = shot?.mediaVersions ?? [];
     const vid =
@@ -947,6 +981,10 @@ export default function SketchStudioPage() {
         setFlipStartSec(0);
         setFlipEndSec(Math.max(2, Math.round(info.durationSeconds * 10) / 10));
         setRightPreviewTab("source");
+        if (!songOrMovie.trim()) {
+          const suggested = cleanFilenameTitle(file?.name || info.filename);
+          if (suggested) setSongOrMovie(suggested);
+        }
       }
     } catch (err: any) {
       setError(err?.message || "Could not read video duration & audio.");
@@ -996,8 +1034,9 @@ export default function SketchStudioPage() {
 
   async function generateFlipbookThumbnail() {
     const reusePath = flipProbedVideo?.sourceVideoPath || detectedShotsResult?.sourceVideoPath || extractedVideo?.sourceVideoPath;
-    if (!flipVideoFile && !reusePath && !activeVideo?.storagePath) {
-      setError("Upload a video clip first to generate a thumbnail.");
+    const fallbackStillPath = sourceImagePathInput || activeStill?.storagePath || null;
+    if (!flipVideoFile && !reusePath && !fallbackStillPath && !activeVideo?.storagePath) {
+      setError("Upload a video clip (or select a sketch image) first to generate a thumbnail.");
       return;
     }
     setFlipThumbLoading(true);
@@ -1006,7 +1045,9 @@ export default function SketchStudioPage() {
       const form = new FormData();
       if (reusePath) form.append("existingVideoPath", reusePath);
       else if (flipVideoFile) form.append("video", flipVideoFile);
+      else if (fallbackStillPath) form.append("sourceImagePath", fallbackStillPath);
       if (activeVideo?.storagePath) form.append("renderedVideoPath", activeVideo.storagePath);
+      form.append("pointer", pointer === "clean" || pointer === "plotter" ? "hand_tan" : pointer);
       form.append("startSec", String(flipStartSec));
       form.append("endSec", String(flipEndSec));
       form.append("aspect", aspect);
@@ -1098,8 +1139,8 @@ export default function SketchStudioPage() {
       }
       form.append(
         "title",
-        songOrMovie.trim() ||
-          flipVideoFile?.name.replace(/\.[^.]+$/, "") ||
+        stripFlipbookSuffix(songOrMovie.trim()) ||
+          cleanFilenameTitle(flipVideoFile?.name || flipProbedVideo?.filename || "") ||
           "Cinema Flipbook"
       );
       form.append("flipStyle", flipStyle);
@@ -1593,6 +1634,18 @@ export default function SketchStudioPage() {
 
               {showVideoBuilder && (
                 <div className="space-y-3 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-[11px] font-bold text-slate-700 shrink-0">
+                      Project Name:
+                    </label>
+                    <input
+                      type="text"
+                      value={songOrMovie}
+                      onChange={(e) => setSongOrMovie(e.target.value)}
+                      placeholder="e.g. Pavazha Malli Collage (saved in cinemascenescetch)"
+                      className="flex-1 min-w-[200px] rounded-xl border border-indigo-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    />
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-3">
                     <label className="cursor-pointer flex items-center gap-2.5 flex-1 min-w-[200px]">
                       <input
@@ -1845,6 +1898,22 @@ export default function SketchStudioPage() {
 
               {showFlipbookStudio && (
                 <div className="space-y-3 pt-2 border-t border-slate-100">
+                  {/* Dedicated Project Name (saves cleanly under cinemascenescetch channel) */}
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2">
+                    <label className="text-[11px] font-extrabold text-amber-950 shrink-0">
+                      Project Name:
+                    </label>
+                    <input
+                      type="text"
+                      value={songOrMovie}
+                      onChange={(e) => setSongOrMovie(e.target.value)}
+                      placeholder="e.g. Ala Bolelo Dance (auto-filled on video upload)"
+                      className="flex-1 min-w-[200px] rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none"
+                    />
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5 shrink-0">
+                      cinemascenescetch
+                    </span>
+                  </div>
                   {/* Source Type Tabs */}
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -2042,8 +2111,8 @@ export default function SketchStudioPage() {
                               </span>
                             </div>
                             {audioShorter && (
-                              <p className="text-[9.5px] font-semibold text-rose-700">
-                                ⚠ Extracted audio ({srcAudDur?.toFixed(1)}s) is shorter than {totalOut.toFixed(1)}s MP4 — pick &ldquo;Loop Seamlessly&rdquo; or &ldquo;Sync to Dance Start&rdquo; below, or adjust in Video Editor.
+                              <p className="text-[9.5px] font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded px-2 py-1">
+                                ℹ Info (not an error): Source song is {srcAudDur?.toFixed(1)}s, while the output MP4 is {totalOut.toFixed(1)}s (includes {introDur.toFixed(1)}s Opening Hook + {holdDur.toFixed(1)}s Hold). Pick &ldquo;Sync song to Card #1&rdquo; to match beats, or adjust speed/audio in Video Editor.
                               </p>
                             )}
                           </div>
@@ -3488,6 +3557,20 @@ export default function SketchStudioPage() {
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
+                      onClick={() => {
+                        setDrawMode("pencil_color");
+                        setAspect("9:16");
+                      }}
+                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
+                        drawMode === "pencil_color"
+                          ? "border-indigo-700 bg-indigo-700 text-white"
+                          : "border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
+                      }`}
+                    >
+                      ✏️ Pencil then Colour
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDrawMode("lines_color")}
                       className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
                         drawMode === "lines_color"
@@ -3507,20 +3590,6 @@ export default function SketchStudioPage() {
                       }`}
                     >
                       Lines Only
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDrawMode("pencil_color");
-                        setAspect("9:16");
-                      }}
-                      className={`rounded-xl border px-2.5 py-2 text-[11px] font-bold transition ${
-                        drawMode === "pencil_color"
-                          ? "border-indigo-700 bg-indigo-700 text-white"
-                          : "border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
-                      }`}
-                    >
-                      ✏️ Pencil then Colour
                     </button>
                   </div>
                 </div>

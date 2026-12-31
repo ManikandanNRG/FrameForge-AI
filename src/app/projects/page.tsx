@@ -212,6 +212,32 @@ export default function ProjectsPage() {
     }
   }
 
+  async function handleRename(e: React.MouseEvent, proj: Project) {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextTitle = window.prompt("Rename project:", proj.title)?.trim();
+    if (!nextTitle || nextTitle === proj.title) return;
+    try {
+      const res = await fetch(`/api/projects/${proj.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: nextTitle }),
+      });
+      if (res.ok) {
+        setProjects((prev) => prev.map((item) => (item.id === proj.id ? { ...item, title: nextTitle } : item)));
+      }
+    } catch {}
+  }
+
+  function getProjectHref(p: Project): string {
+    const slug = (p.series?.slug || p.series?.title || "").toLowerCase();
+    if (slug === "cinemascenescetch") {
+      const isFlip = /\(flipbook\)|^flipbook\b/i.test(`${p.title || ""} ${p.description || ""}`);
+      return `/sketch-studio?projectId=${encodeURIComponent(p.id)}&tab=${isFlip ? "flipbook" : "drawing"}`;
+    }
+    return `/projects/${p.id}`;
+  }
+
   async function handleDelete(e: React.MouseEvent, proj: Project) {
     e.preventDefault();
     e.stopPropagation();
@@ -380,7 +406,7 @@ export default function ProjectsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredProjects.map((p) => (
-            <Link key={p.id} href={`/projects/${p.id}`} className="group block">
+            <Link key={p.id} href={getProjectHref(p)} className="group block">
               <div className="h-full rounded-2xl border border-slate-200 bg-white p-5 hover:border-amber-400 hover:shadow-md transition shadow-xs flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -388,6 +414,14 @@ export default function ProjectsPage() {
                       {p.series?.title || "Standalone"}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => handleRename(e, p)}
+                        title="Rename project"
+                        className="p-1 rounded-lg text-slate-300 hover:text-amber-600 hover:bg-amber-50 transition text-[11px]"
+                      >
+                        ✏️
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => handleDelete(e, p)}

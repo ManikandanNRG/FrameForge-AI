@@ -56,6 +56,8 @@ export const POST = apiHandler(async (req) => {
   const videoFile = formData.get("video");
   const existingVideoPath = String(formData.get("existingVideoPath") || "").trim();
   const renderedVideoPath = String(formData.get("renderedVideoPath") || "").trim();
+  const sourceImagePathInput = String(formData.get("sourceImagePath") || "").trim();
+  const pointer = String(formData.get("pointer") || "hand_tan").trim() || "hand_tan";
   const startSec = Math.max(0, Number(formData.get("startSec") ?? 0) || 0);
   const endSec = Math.max(startSec + 1, Number(formData.get("endSec") ?? 8) || 8);
   const rawThumbStyle = String(formData.get("thumbStyle") || "diagonal_split").trim() as SketchThumbnailStyle;
@@ -105,6 +107,16 @@ export const POST = apiHandler(async (req) => {
     await writeFile(saved, Buffer.from(await videoFile.arrayBuffer()));
     sourceVideoPath = saved;
   }
+  // Priority 1: Direct full-color source image (prevents grabbing a mid-render B&W/half-drawn frame!)
+  let validSourceImage: string | null = null;
+  if (!sourceVideoPath && sourceImagePathInput) {
+    const normImg = path.normalize(sourceImagePathInput);
+    if (!allowedRoots.some((r) => isWithinRoot(r, normImg))) {
+      throw forbidden("Source image path is outside registered media roots.");
+    }
+    if (existsSync(normImg)) validSourceImage = normImg;
+  }
+
   let validRenderedVideo: string | null = null;
   if (renderedVideoPath) {
     const normR = path.normalize(renderedVideoPath);
@@ -115,37 +127,34 @@ export const POST = apiHandler(async (req) => {
   }
 
   const pickVideo = sourceVideoPath || validRenderedVideo;
-  if (!pickVideo) {
-    throw badRequest("Upload or select a dance/action video clip first to generate a thumbnail.");
-  }
-
-  const ffmpegBin = findFfmpeg();
-  if (!ffmpegBin) throw badRequest("FFmpeg binary is not available on this machine.");
-
-  const midSec = Number.isFinite(sampleSecRaw) && sampleSecRaw >= 0
-    ? sampleSecRaw
-    : startSec + (endSec - startSec) * 0.42;
-  const heroFramePath = resolveSafe(thumbDir, `hero_frame_${Date.now()}.png`);
-  const extractRes = await runProc(ffmpegBin, [
-    "-y",
-    "-v",
-    "error",
-    "-ss",
-    Math.max(0, midSec).toFixed(3),
-    "-i",
-    pickVideo,
-    "-frames:v",
-    "1",
-    "-q:v",
-    "2",
-    heroFramePath,
-  ]);
-  if (extractRes.code !== 0 || !existsSync(heroFramePath)) {
-    throw badRequest("Failed to extract hero frame from video for thumbnail.");
+  if (!validSourceImage && !pickVideo) {
+    throw badRequest("Upload or select a dance/action video clip (or source artwork) first to generate a thumbnail.");
   }
 
   const thumbFilename = `fb-thumb-${thumbStyle}-v${Date.now()}.png`;
   const thumbPath = resolveSafe(thumbDir, thumbFilename);
+  let heroFramePath: string;
+
+  if (validSourceImage) {
+    heroFramePath = validSourceImage;
+  } else {
+    const ffmpegBin = findFfmpeg();
+    if (!ffmpegBin) throw badRequest("FFmpeg binary is not available on this machine.");
+
+    const useLastFinishedFrame = !sourceVideoPath && Boolean(validRenderedVideo);
+    const midSec = Number.isFinite(sampleSecRaw) && sampleSecRaw >= 0
+      ? sampleSecRaw
+      : startSec + (endSec - startSec) * 0.42;
+    heroFramePath = resolveSafe(thumbDir, `hero_frame_${Date.now()}.png`);
+    const extractArgs = useLastFinishedFrame
+      ? ["-y", "-v", "error", "-sseof", "-0.6", "-i", pickVideo!, "-frames:v", "1", "-q:v", "2", heroFramePath]
+      : ["-y", "-v", "error", "-ss", Math.max(0, midSec).toFixed(3), "-i", pickVideo!, "-frames:v", "1", "-q:v", "2", heroFramePath];
+    const extractRes = await runProc(ffmpegBin, extractArgs);
+    if (extractRes.code !== 0 || !existsSync(heroFramePath)) {
+      throw badRequest("Failed to extract hero frame from video for thumbnail.");
+    }
+  }
+
   const isStickman = artStyle === "stickman" || flipStyle === "solo_stickman";
 
   // Custom crisp Before/After Diagonal Split thumbnail for Stickman mode!
@@ -189,7 +198,9 @@ export const POST = apiHandler(async (req) => {
     outputVideoPath: thumbPath,
     aspect,
     surface: "paper",
-    pointer: "hand",
+    pointer: (["plotter", "hand", "hand_tan", "hand_light", "hand_dark", "feather_pen", "clean"].includes(pointer)
+      ? pointer
+      : "hand_tan") as "plotter" | "hand" | "hand_tan" | "hand_light" | "hand_dark" | "feather_pen" | "clean",
     drawMode: "lines_color",
     thumbnailOnly: true,
     thumbStyle,

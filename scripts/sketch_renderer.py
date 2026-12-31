@@ -30,9 +30,9 @@ ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
 }
 
 PEN_HOLD_PARAMS: Dict[str, Dict[str, float]] = {
-    "light": {"dog_r": 2.6, "dog_thresh": 6.4, "local_diff": 21.0, "dark_cut": 30.0, "ink_boost": 0.90, "min_path_len": 8},
-    "medium": {"dog_r": 2.3, "dog_thresh": 4.9, "local_diff": 16.0, "dark_cut": 42.0, "ink_boost": 0.96, "min_path_len": 5},
-    "strong": {"dog_r": 1.8, "dog_thresh": 2.6, "local_diff": 9.0, "dark_cut": 64.0, "ink_boost": 1.00, "min_path_len": 3},
+    "light": {"dog_r": 2.5, "dog_thresh": 6.8, "local_diff": 23.0, "dark_cut": 18.0, "ink_boost": 0.56, "min_path_len": 8},
+    "medium": {"dog_r": 2.2, "dog_thresh": 5.3, "local_diff": 18.0, "dark_cut": 26.0, "ink_boost": 0.66, "min_path_len": 5},
+    "strong": {"dog_r": 1.8, "dog_thresh": 3.0, "local_diff": 11.0, "dark_cut": 38.0, "ink_boost": 0.78, "min_path_len": 3},
 }
 
 # Precomputed soft circular and textured bristle brush kernels keyed by radius
@@ -136,7 +136,7 @@ def build_surface_canvas(surface: str, width: int, height: int) -> Tuple[np.ndar
         base = np.array([252, 252, 254], dtype=np.int16)
         grain = rng.integers(-1, 2, size=(height, width, 1), dtype=np.int16)
         board = np.clip(base[None, None, :] + grain, 248, 255).astype(np.uint8)
-        stroke_color = np.array([18, 20, 24], dtype=np.float32)
+        stroke_color = np.array([62, 64, 70], dtype=np.float32)
     elif surface == "chalkboard":
         base = np.array([26, 33, 30], dtype=np.int16)
         fine = rng.integers(-5, 6, size=(height, width, 1), dtype=np.int16)
@@ -148,7 +148,7 @@ def build_surface_canvas(surface: str, width: int, height: int) -> Tuple[np.ndar
         base = np.array([248, 245, 238], dtype=np.int16)
         grain = rng.integers(-2, 3, size=(height, width, 1), dtype=np.int16)
         board = np.clip(base[None, None, :] + grain, 236, 255).astype(np.uint8)
-        stroke_color = np.array([22, 20, 19], dtype=np.float32)
+        stroke_color = np.array([66, 62, 58], dtype=np.float32)
 
     return board, stroke_color, is_dark_board
 
@@ -872,10 +872,15 @@ def load_fitted_layers(
     full_ink_mask = np.zeros((height, width), dtype=bool)
     full_ink_mask[y0 : y0 + target_h, x0 : x0 + target_w] = ink_small
 
-    # Pure high-contrast ink alpha inside contours (clean white paper everywhere else)
+    # Soft feathered graphite contour alpha (smooth pencil feel instead of harsh binary black blotches!)
     ink_strength = np.zeros((height, width), dtype=np.float32)
-    stroke_wt = np.clip(np.maximum(dog / max(1.0, hp["dog_thresh"] * 1.35), (220.0 - gray) / 170.0), 0.55, 1.0)
+    wt_floor = 0.50 if is_dark_board else 0.24
+    wt_ceil = 1.0 if is_dark_board else 0.90
+    stroke_wt = np.clip(np.maximum(dog / max(1.0, hp["dog_thresh"] * 1.45), (215.0 - gray) / 185.0), wt_floor, wt_ceil)
     ink_strength[y0 : y0 + target_h, x0 : x0 + target_w] = np.where(ink_small, stroke_wt, 0.0)
+    if not is_dark_board:
+        ink_pil = Image.fromarray(np.clip(ink_strength * 255.0, 0, 255).astype(np.uint8), mode="L")
+        ink_strength = np.asarray(ink_pil.filter(ImageFilter.GaussianBlur(radius=0.55)), dtype=np.float32) / 255.0
 
     alpha = ink_strength[:, :, None] * hp["ink_boost"]
     ink_arr = np.clip(

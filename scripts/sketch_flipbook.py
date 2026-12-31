@@ -1906,11 +1906,11 @@ def _anonymize_face_oval(
 
 
 COSTUME_PALETTES: Dict[str, Dict] = {
-    "emerald_gold": {"hue": 76.0, "accent_hue": 22.0, "tint_s": 108.0, "sat_mult": 1.12},
-    "crimson_rose": {"hue": 173.0, "accent_hue": 23.0, "tint_s": 115.0, "sat_mult": 1.14},
-    "royal_violet": {"hue": 140.0, "accent_hue": 12.0, "tint_s": 104.0, "sat_mult": 1.12},
-    "warm_saffron": {"hue": 15.0, "accent_hue": 170.0, "tint_s": 118.0, "sat_mult": 1.15},
-    "peacock_teal": {"hue": 89.0, "accent_hue": 10.0, "tint_s": 110.0, "sat_mult": 1.12},
+    "emerald_gold": {"hue": 76.0, "accent_hue": 22.0, "tint_s": 108.0, "sat_mult": 1.12, "silk_rgb": (20.0, 122.0, 74.0), "keep_gold": True},
+    "crimson_rose": {"hue": 173.0, "accent_hue": 23.0, "tint_s": 115.0, "sat_mult": 1.14, "silk_rgb": (162.0, 26.0, 50.0), "keep_gold": True},
+    "royal_violet": {"hue": 140.0, "accent_hue": 12.0, "tint_s": 104.0, "sat_mult": 1.12, "silk_rgb": (98.0, 42.0, 152.0), "keep_gold": True},
+    "warm_saffron": {"hue": 15.0, "accent_hue": 170.0, "tint_s": 118.0, "sat_mult": 1.15, "silk_rgb": (208.0, 98.0, 22.0), "keep_gold": False},
+    "peacock_teal": {"hue": 89.0, "accent_hue": 10.0, "tint_s": 110.0, "sat_mult": 1.12, "silk_rgb": (16.0, 118.0, 126.0), "keep_gold": True},
 }
 
 # Minimal 2-tone flat alcohol-marker saree/outfit pairs for `paper_sketch_blank` (hi_rgb, lo_rgb)
@@ -2433,55 +2433,89 @@ def _recolor_costume_frame(
         | ((ycrcb[:, :, 1] >= 135.0) & (ycrcb[:, :, 1] <= 174.0) & (ycrcb[:, :, 2] >= 80.0) & (ycrcb[:, :, 2] <= 126.0) & (lab[:, :, 1] > 132.0) & (lab[:, :, 2] > 132.0))
     )
     chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
-    # Protect only truly neutral dark ink/hair (do NOT skip dark-navy / deep-burgundy dyed garments!)
+    # Protect earrings/hairline & only truly neutral dark ink/hair
     head_y_limit = int(round((face_info[0][1] + face_info[1][1] * 2.1) * h)) if face_info is not None else int(h * 0.38)
     in_head_band = np.arange(h)[:, None] <= head_y_limit
-    is_hair_or_ink = ((lab[:, :, 0] < 40.0) & (chroma < 14.0)) | (in_head_band & (lab[:, :, 0] < 82.0) & (chroma < 17.0))
+    is_hair_or_ink = ((lab[:, :, 0] < 40.0) & (chroma < 14.0)) | (in_head_band & (lab[:, :, 0] < 92.0) & (chroma < 20.0))
+    # Protect bright dangling earrings beside the face oval without clipping the collarbone saree pallu
+    earring_protect = np.zeros((h, w), dtype=bool)
+    if face_info is not None:
+        (fcx_n, fcy_n), (frx_n, fry_n), fang = face_info
+        e_u8 = np.zeros((h, w), dtype=np.uint8)
+        cv2.ellipse(e_u8, (int(round(fcx_n * w)), int(round((fcy_n - fry_n * 0.05) * h))),
+                    (max(12, int(round(frx_n * w * 2.15))), max(12, int(round(fry_n * h * 1.25)))), fang, 0, 360, 255, -1)
+        earring_protect = e_u8 > 0
 
-    raw_cloth = ((fg_mask > 0.28) & (~is_skin) & (~is_hair_or_ink)).astype(np.float32)
+    raw_cloth = ((fg_mask > 0.28) & (~is_skin) & (~is_hair_or_ink) & (~earring_protect)).astype(np.float32)
     cloth_alpha = np.clip(cv2.GaussianBlur(raw_cloth, (7, 7), 1.4), 0.0, 1.0) * np.clip((fg_mask - 0.18) / 0.45, 0.0, 1.0)
     if float(cloth_alpha.max()) < 0.05:
         return rgb_arr
 
-    # Detect dominant cloth hue inside vibrant cloth pixels, smoothly blending contrasting metallic/gold borders
+    # Detect whether the original garment is predominantly WHITE / CREAM (e.g. Kerala Kasavu / Onam saree)
     h_orig = hsv[:, :, 0]
     s_orig = hsv[:, :, 1]
     v_orig = hsv[:, :, 2]
-    sat_cloth = (cloth_alpha > 0.35) & (s_orig >= 46.0) & (v_orig >= 45.0)
-    dom_hue = None
-    if int(sat_cloth.sum()) > 120:
-        hist_h = np.bincount(np.clip(h_orig[sat_cloth].astype(np.int32), 0, 179), minlength=180)
-        dom_hue = float(np.argmax(hist_h))
+    fg_cloth_px = (cloth_alpha > 0.35) & (v_orig >= 60.0)
+    is_white_garment = False
+    if int(fg_cloth_px.sum()) > 120:
+        med_s = float(np.median(s_orig[fg_cloth_px]))
+        med_v = float(np.median(v_orig[fg_cloth_px]))
+        is_white_garment = (med_s < 48.0 and med_v > 145.0)
 
-    target_h = float(spec["hue"])
-    accent_h = float(spec["accent_hue"])
-    if dom_hue is not None:
-        dh = np.abs(h_orig - dom_hue)
-        dh = np.minimum(dh, 180.0 - dh)
-        # Smooth cosine blend between primary & contrasting border hue (zero sharp blotch seams)
-        accent_w = np.clip((dh - 20.0) / 18.0, 0.0, 1.0) * np.clip((s_orig - 38.0) / 40.0, 0.0, 1.0)
-        ang_p = target_h * (math.pi / 90.0)
-        ang_a = accent_h * (math.pi / 90.0)
-        vx_h = (1.0 - accent_w) * math.cos(ang_p) + accent_w * math.cos(ang_a)
-        vy_h = (1.0 - accent_w) * math.sin(ang_p) + accent_w * math.sin(ang_a)
-        new_h = (np.degrees(np.arctan2(vy_h, vx_h)) % 360.0) * 0.5
+    if is_white_garment:
+        # Rich silk-dye multiplicative model (prevents neon pink & keeps sculpted pleats + golden zari border!)
+        silk_rgb = np.array(spec.get("silk_rgb", (162.0, 26.0, 50.0)), dtype=np.float32)
+        # Preserve warm golden zari border naturally (yellow/gold hue 16..38 with real saturation)
+        keep_gold = bool(spec.get("keep_gold", True))
+        if keep_gold:
+            # Smoothly feather gold-zari border by true saturation so pale warm-white shadow folds dye seamlessly!
+            in_gold_hue = (h_orig >= 16.0) & (h_orig <= 36.0) & (v_orig >= 108.0)
+            gold_soft = np.clip((s_orig - 62.0) / 48.0, 0.0, 1.0) * in_gold_hue.astype(np.float32)
+            gold_w = np.clip(cv2.GaussianBlur(gold_soft, (15, 15), 3.6), 0.0, 1.0)
+        else:
+            gold_w = np.zeros((h, w), dtype=np.float32)
+
+        l_norm = np.clip(lab[:, :, 0] / 225.0, 0.08, 1.15)[..., None]
+        # Subtle sheen lift on bright folds + rich deep shadow contrast (real dyed silk feel!)
+        dyed_base = np.clip((l_norm ** 1.06) * silk_rgb * 1.18, 0.0, 255.0)
+        spec_lift = np.clip((l_norm - 0.90) * 3.2, 0.0, 0.32)
+        dyed_silk = dyed_base * (1.0 - spec_lift) + np.array([252.0, 240.0, 240.0], dtype=np.float32) * spec_lift
+        # Keep gold zari warm & luminous instead of muddy brown/pink
+        gold_boost = np.clip(rgb_arr.astype(np.float32) * np.array([1.05, 1.00, 0.85], dtype=np.float32), 0.0, 255.0)
+        rgb_matched = dyed_silk * (1.0 - gold_w[..., None]) + gold_boost * gold_w[..., None]
     else:
-        new_h = np.full_like(h_orig, target_h)
+        # Colored garment path: preserve original hue shifts cleanly while recoloring primary & accent hues
+        sat_cloth = (cloth_alpha > 0.35) & (s_orig >= 46.0) & (v_orig >= 45.0)
+        dom_hue = None
+        if int(sat_cloth.sum()) > 120:
+            hist_h = np.bincount(np.clip(h_orig[sat_cloth].astype(np.int32), 0, 179), minlength=180)
+            dom_hue = float(np.argmax(hist_h))
 
-    # Colorize bright neutral/white cloth cleanly (`tint_s`) while boosting dark & saturated pleats smoothly
-    is_neutral = s_orig < 34.0
-    neutral_w = np.clip((36.0 - s_orig) / 20.0, 0.0, 1.0)
-    colored_s = np.clip(np.maximum(s_orig * float(spec["sat_mult"]), 105.0), 0.0, 236.0)
-    new_s = colored_s * (1.0 - neutral_w) + float(spec["tint_s"]) * neutral_w
-    new_v = v_orig
+        target_h = float(spec["hue"])
+        accent_h = float(spec["accent_hue"])
+        if dom_hue is not None:
+            dh = np.abs(h_orig - dom_hue)
+            dh = np.minimum(dh, 180.0 - dh)
+            accent_w = np.clip((dh - 20.0) / 18.0, 0.0, 1.0) * np.clip((s_orig - 38.0) / 40.0, 0.0, 1.0)
+            ang_p = target_h * (math.pi / 90.0)
+            ang_a = accent_h * (math.pi / 90.0)
+            vx_h = (1.0 - accent_w) * math.cos(ang_p) + accent_w * math.cos(ang_a)
+            vy_h = (1.0 - accent_w) * math.sin(ang_p) + accent_w * math.sin(ang_a)
+            new_h = (np.degrees(np.arctan2(vy_h, vx_h)) % 360.0) * 0.5
+        else:
+            new_h = np.full_like(h_orig, target_h)
 
-    hsv_re = np.stack([np.clip(new_h, 0.0, 179.0), new_s, new_v], axis=2).astype(np.uint8)
-    rgb_re = cv2.cvtColor(cv2.cvtColor(hsv_re, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
+        neutral_w = np.clip((36.0 - s_orig) / 20.0, 0.0, 1.0)
+        colored_s = np.clip(np.maximum(s_orig * float(spec["sat_mult"]), 105.0), 0.0, 236.0)
+        new_s = colored_s * (1.0 - neutral_w) + float(spec["tint_s"]) * neutral_w
+        new_v = v_orig
 
-    # Preserve original fold luminance closely so pleats/shadows remain naturally sculpted
-    lab_re = cv2.cvtColor(cv2.cvtColor(rgb_re.astype(np.uint8), cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
-    lab_re[:, :, 0] = np.clip(lab[:, :, 0] * 0.72 + lab_re[:, :, 0] * 0.28, 12.0, 246.0)
-    rgb_matched = cv2.cvtColor(cv2.cvtColor(lab_re.astype(np.uint8), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
+        hsv_re = np.stack([np.clip(new_h, 0.0, 179.0), new_s, new_v], axis=2).astype(np.uint8)
+        rgb_re = cv2.cvtColor(cv2.cvtColor(hsv_re, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
+
+        lab_re = cv2.cvtColor(cv2.cvtColor(rgb_re.astype(np.uint8), cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2LAB).astype(np.float32)
+        lab_re[:, :, 0] = np.clip(lab[:, :, 0] * 0.72 + lab_re[:, :, 0] * 0.28, 12.0, 246.0)
+        rgb_matched = cv2.cvtColor(cv2.cvtColor(lab_re.astype(np.uint8), cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2RGB).astype(np.float32)
 
     out = rgb_arr.astype(np.float32) * (1.0 - cloth_alpha[:, :, None]) + rgb_matched * cloth_alpha[:, :, None]
     return np.clip(out, 0, 255).astype(np.uint8)
@@ -3808,7 +3842,8 @@ def _compose_cutout_puppet_frame(
         px -= (px + sk_r) - (tx1 - margin)
     insert_span = (max(tx0 + 6, px + sk_l), min(tx1 - 6, px + sk_r))
 
-    py = eff_stand_y + 14 + card_slip_y - pup_body.height - max(0, src_lift)
+    # Seat dancer cutout firmly inside the numbered stand slot (prevents floating gap or double-box slab!)
+    py = eff_stand_y + 14 + card_slip_y - pup_body.height
 
     # Tabletop ground contact shadow stays anchored directly under the shifted holder on the flat table
     ty1_sh = eff_stand_y + tab_h
@@ -3831,19 +3866,6 @@ def _compose_cutout_puppet_frame(
         offset_x=stand_dx_clamped,
         draw_table_shadow=False,
     )
-
-    body_bottom = py + pup_body.height
-    if body_bottom < eff_stand_y + 12:
-        sx0 = max(tx0 + 18, insert_span[0] + 6)
-        sx1 = min(tx1 - 18, insert_span[1] - 6)
-        if sx1 - sx0 < 44:
-            mid_s = (sx0 + sx1) // 2
-            sx0, sx1 = max(tx0 + 18, mid_s - 22), min(tx1 - 18, mid_s + 22)
-        if sx1 > sx0 + 12:
-            ImageDraw.Draw(assembly).rectangle(
-                (sx0, max(0, body_bottom - 6), sx1, eff_stand_y + 14),
-                fill=(246, 244, 240, 255),
-            )
 
     # Cast soft back-wall drop shadow (padded before blur so skirt edges never clip) faded cleanly above eff_stand_y
     sh_pad = 24

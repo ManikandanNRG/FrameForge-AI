@@ -446,6 +446,31 @@ export default function ProjectPage() {
             </div>
           </section>
 
+          {/* 1A. CINEMA SCENE SKETCH DIRECT SHORTCUT */}
+          {(project.series?.slug || project.series?.title || "").toLowerCase() === "cinemascenescetch" && (
+            <section className="rounded-2xl border border-rose-200 bg-rose-50/70 px-5 py-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-extrabold text-rose-950">
+                  This is a Cinema Scene Sketch Studio Project
+                </h2>
+                <p className="text-xs text-rose-800/90 mt-0.5">
+                  Created in the dedicated Drawing Sketch / Flipbook &amp; Stickman Studio — it doesn&apos;t use the 5-step story pipeline below.
+                </p>
+              </div>
+              <Link
+                href={`/sketch-studio?projectId=${encodeURIComponent(project.id)}&tab=${
+                  /\(flipbook\)|^flipbook\b/i.test(`${project.title || ""} ${project.sourceIdea || ""}`)
+                    ? "flipbook"
+                    : "drawing"
+                }`}
+              >
+                <Button className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs">
+                  Open in Sketch Studio →
+                </Button>
+              </Link>
+            </section>
+          )}
+
           {/* 1B. EXTERNAL & HYBRID PRODUCTION TRACKER */}
           <ExternalProductionSummaryCard projectId={projectId} />
 
